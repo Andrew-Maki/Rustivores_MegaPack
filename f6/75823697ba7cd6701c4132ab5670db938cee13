@@ -1,0 +1,31 @@
+DESIGN.md
+  s_2fe7d2631bedb9::t_314067407ed6c5 356-361
+  s_2fe7d2631bedb9::t_1d6e0480cea005 250-264,267-319
+  s_2fe7d2631bedb9::t_0aaf4e42e3656f 30
+  s_2fe7d2631bedb9::t_a1b41369df6db5 368-375
+RESUME_TOMORROW.md
+  s_2fe7d2631bedb9::t_4fa53330932f04 412-422,427-431
+  s_2fe7d2631bedb9::t_12f16ea5af5a73 329-331
+  s_2fe7d2631bedb9::t_ea1e8c27428d83 448-453,456-465
+  s_2fe7d2631bedb9::t_ce357ceddb6fd3 332-343,348,351
+  s_2fe7d2631bedb9::t_caa0c94e1b2798 31-32
+  s_2fe7d2631bedb9::t_9d1b03b4a7e8a5 407-409,466
+README.md
+  s_2fe7d2631bedb9::t_6e3bbf8129ddf3 8-10,12-13,16-29,43,48-54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f675823697ba7cd6701c4132ab5670db938cee13",
+  "prompts": {},
+  "sessions": {
+    "s_2fe7d2631bedb9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_dc807cbd8ffe5FHEGR6QpbWeub",
+        "model": "unknown"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
