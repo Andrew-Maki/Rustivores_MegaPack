@@ -238,6 +238,94 @@ omniscience.
 
 ---
 
+## Perception and behaviour
+
+The three senses and what each one produces. These are Andrew's rules,
+recorded as specification rather than as intent — everything below is meant to
+be implementable without further invention, and every number named here lands
+in a `Resource` with a `Default` and a dev-panel section.
+
+### Wind and scent
+
+There is one global wind: a direction and a speed, drifting slowly over the
+session. It is not decoration — it is the input to scent, so the player can
+read it and work with it, and a hunt played from downwind is a different hunt.
+
+An animal smells the player when the player is upwind of it, within a scent
+range scaled by that species' sensitivity. Being downwind of an animal is the
+safe approach; walking in from upwind announces you.
+
+What that detection produces depends on the animal:
+
+- **Herbivores move slowly away.** Not a panicked sprint — they walk off,
+  keeping their distance, and settle again once the scent fades. The player
+  who announces themselves does not lose the animal, but loses the shot.
+- **Dangerous species stalk the player instead.** Scent on the wind tells a
+  predator where a meal is, and it closes in rather than leaving. This is the
+  inversion that makes wind worth reading in both directions: the same mistake
+  that costs you a herbivore brings a predator to you.
+
+### Sight
+
+Sight cones with occlusion, so cover and terrain genuinely hide the player.
+
+- **Herbivores flee on sight**, and *how far* varies by individual, not just by
+  species: some break and run a long way, some stop and resume feeding not far
+  off. A single flee distance per species would make every encounter play the
+  same, so the distance is rolled per animal within a species range.
+- **Dangerous species close in**, per temperament — some posture first, some
+  simply come.
+
+### Sound
+
+Noise is a function of how fast the player is moving and what they are moving
+through, and the quiet end of the range is genuinely silent:
+
+- **Moving fast through brush rustles**, and anything within **30–50 m** hears
+  it. That radius is the mechanic: it is short enough that speed is usable
+  when nothing is nearby, and punishing when something is.
+- **Moving slowly makes no sound at all.** Not a reduced radius — nothing to
+  hear. Patience has to be mechanically rewarded, not merely less bad.
+
+Surface matters as well as speed, which is why the heightfield already
+classifies ground into eight surface types.
+
+### What follows from this
+
+Reading the wind, choosing an approach, and deciding whether to spend speed or
+silence *is* the hunt. The systems above are not atmosphere around a shooting
+gallery; they are the reason a shot is available or not.
+
+---
+
+## A hunt, start to finish
+
+The session loop, settled:
+
+1. **Choose a target species at the start**, from the roster available for that
+   world. The hunt is for that animal; the rest of the island is context,
+   hazard, or opportunity.
+2. **Spawn at the drop point.** `find_drop_zone` already picks one.
+3. **Find and take the target** — tranquilise it, or shoot it, depending on
+   loadout and objective. "Tranquilise it or die trying": failure is a real
+   outcome, and dangerous species on the island are not obliged to wait.
+4. **Survive from the drop point to the extraction point.** Staying alive is
+   the through-line, not a side condition.
+5. **The hunt ends** on reaching extraction, or when there are no creatures
+   left on the map, or on death.
+
+The extraction point is where the drop zone is, so arriving and leaving are
+the same place — which makes the return trip a route the player already knows,
+through terrain that has since noticed them.
+
+Two consequences worth stating. "No creatures left" as an end condition means
+clearing a map is a legitimate way to finish, so population counts are a
+pacing control rather than scenery. And because extraction is a *place*, the
+back half of a hunt is a journey under threat rather than a menu press — which
+is where the perception rules above earn their cost.
+
+---
+
 ## Systems architecture
 
 Shared systems, mode-specific rules. Nothing is built twice.
@@ -248,8 +336,14 @@ Shared systems, mode-specific rules. Nothing is built twice.
 - **AI** — utility-scored behaviour selection over perception state;
   temperament data decides whether a given stimulus produces flight,
   threat display, or pursuit.
-- **Navigation** — navmesh with body-volume clearance tests, which is what
-  makes the compound-escape mechanic emergent.
+- **Navigation** — creatures walk the heightfield directly on the islands: it
+  already answers "how high is the ground here" and "how steep is it", which
+  is all an animal on open terrain needs. Candidate headings are sampled and
+  scored, the same pattern used to site volcanoes and lakes, so cliffs, water
+  and lava are avoided without a precomputed map of walkable space. A
+  **navmesh** — that precomputed map — is deferred until there is geometry the
+  heightfield cannot describe: compound walls and doorways, and Detroit's
+  streets and interiors. See "Why no navmesh yet" below.
 - **Terrain** — procedural chunked heightmaps with splat-mapped PBR
   materials, LOD rings, and GPU-instanced foliage.
 - **Weapons** — projectile ballistics with drop and travel time, hit regions,
@@ -258,6 +352,37 @@ Shared systems, mode-specific rules. Nothing is built twice.
 - **Audio** — separate SFX and music buses, each independently mutable and
   volume-adjustable, as required.
 
+### Why no navmesh yet
+
+A navmesh is a precomputed map of the walkable floor — the ground chopped into
+polygons an animal is allowed to stand on, with the connections between them,
+so pathfinding can plan a route through doorways and around obstacles without
+testing the world geometry every step. It is the standard answer for levels
+built out of walls and props, and it is genuinely needed for Detroit and for
+the island compounds.
+
+It is not needed for an open island, and adopting it now would cost real work
+for no gameplay. The islands are a single heightfield with no overhangs, no
+bridges and no interiors: every point has exactly one ground height, which the
+heightfield already returns, along with the slope and the surface type. An
+animal deciding where to step needs those three facts and nothing else. Local
+steering — sample a handful of candidate headings, score them on slope, water,
+lava and how directly they serve the current goal, take the best — gets a
+creature across that terrain, and it is the same scored-candidate pattern
+already proven in volcano and lake siting.
+
+What that trades away is long-range planning: local steering can walk an
+animal into a dead-end bay or a box canyon and leave it oscillating. On this
+terrain, with 3 km of open ground and no concave structures sharper than a
+crescent bay, the risk is low and the fallback is cheap. If it bites, a coarse
+grid over the heightfield for long-range planning is a smaller, better-targeted
+fix than a navmesh, and the fast way to find out is to put one animal on an
+island and watch where it gets stuck.
+
+The decision to revisit is therefore scheduled, not open-ended: compounds and
+Detroit need a navmesh, and the creature code should keep pathfinding behind a
+small interface so it can be swapped without touching behaviour.
+
 ## Art & licensing
 
 No original Carnivores assets. Nothing is extracted, converted, or shipped
@@ -265,14 +390,46 @@ from the retail games.
 
 - **World** — terrain, water, sky, weather and foliage are generated in code
   and shaders. Entirely original.
-- **Creatures** — CC0 (public domain) model libraries, re-rigged and
-  re-textured as needed. Individual creatures can be upgraded later without
-  touching any gameplay system.
+- **Creatures** — built in code first, from the same `MeshBuilder` that
+  produces the palms, ferns and conifers, and animated by moving jointed parts
+  rather than by a skinned rig. CC0 model libraries remain the upgrade path and
+  the licence policy is unchanged; what changed is the *order*. See "Creatures
+  are procedural first" below.
 - **Surfaces** — CC0 PBR texture sets.
 - **Audio** — CC0 sound libraries plus procedural synthesis.
 
 Every third-party asset is recorded in `assets/CREDITS.md` with its source
 and licence, so the repository stays publishable.
+
+### Creatures are procedural first
+
+The milestone is one species behaving correctly end to end — perceiving,
+deciding, moving, fleeing or stalking. Sourcing a CC0 model, verifying its
+licence, picking a format, rigging it, authoring a clip set and writing the
+first asset-loading code in the project is a substantial amount of work that
+answers none of those questions, and it would sit on the critical path in
+front of all of them.
+
+So the first creatures are built the way the plants are: `MeshBuilder` already
+assembles trunks, fronds and blades, and a theropod is a body, neck, head,
+tail and four limbs — boxes and tapered segments, parented as a hierarchy and
+animated by rotating the joints from code. No asset pipeline, no rigging, no
+licence audit, no loader, and a walk cycle is a few sine waves. The originals
+ran ~200-triangle creatures, so this is not even obviously a downgrade against
+the source material.
+
+It also sidesteps the thing that would otherwise go wrong: gameplay code
+written around whatever a particular downloaded model happens to provide. A
+creature here is a set of parts and dimensions the game owns, which is what
+the species data file describes anyway, so a CC0 model later becomes a
+different mesh behind the same joints rather than a rewrite. That is already
+the stated plan — "individual creatures can be upgraded later without touching
+any gameplay system" — and procedural meshes are simply the cheapest way to
+hold that line while the behaviour is being built.
+
+Visual quality is explicitly not a release gate (see above), which is what
+makes this affordable. The bar is a recognisable silhouette that reads at
+distance and animates convincingly enough to judge stalking and fleeing by.
 
 ### Why this will still look far better than the originals
 
@@ -376,12 +533,13 @@ floor spec with budget to spare.
   textures in place of vertex colour, atmospheric scattering in place of the
   flat sky and linear fog, and skirts or stitching to close the hairline
   cracks between terrain LOD levels.
-- **M2 — Life.** One species end to end: navigation, perception, utility AI,
-  flight and pursuit behaviour.
+- **M2 — Life.** One species end to end: a procedural Allosaurus, wind,
+  perception to the rules in "Perception and behaviour", utility AI, flight
+  and pursuit, and local steering over the heightfield.
 - **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
   extraction, scoring.
 - **M4 — Vertical slice.** A compound with the raptor-incursion mechanic,
-  3–4 species, two weapons, the full drop-in → stalk → kill → extract loop.
+  3–4 species, two weapons, the full loop in "A hunt, start to finish".
 - **M5 — Hub.** Lodge, mission and loadout selection, trophy progression,
   save profiles, settings including the audio toggles.
 - **M6 — Objectives.** Tranquilise-and-tag, cull, photograph, recovery.

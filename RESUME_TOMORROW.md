@@ -26,7 +26,8 @@ Local commits on `main`:
 | `f17b205` | Quality presets, saved settings, benchmark, near-field grass |
 | `ee03c0c` | Crescent islands, broad ground colour variation |
 | `772d077` | Record that visuals are a second pass, not a release gate |
-| _latest_ | 30 fps floor spec, lakes on volcano-free islands |
+| `0f11073` | 30 fps floor spec, lakes on volcano-free islands |
+| _latest_ | Specify perception, the hunt loop, navigation and creature assets |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -313,16 +314,32 @@ selection, and flight-versus-pursuit from temperament data. It is the
 foundation both Hunt and Siege modes sit on, so it is worth building
 carefully rather than fast.
 
-The panel that M2 needed now exists, and the rosters are settled, so:
+The panel exists, the rosters are settled, and as of 2026-12-02 the perception
+rules, the session loop, the navigation approach and the creature-asset
+approach are all specified in DESIGN.md. So M2 is now unblocked, in this
+order:
 
-1. **CC0 asset pipeline** — the first real creature mesh, plus `CREDITS.md`
-   discipline. M2 needs something to animate. Start with one island predator;
-   `Allosaurus` is the obvious first, being the entry-level carnivore.
-2. **M2 systems**, tuned through the panel. New behaviour params go in a
-   `Resource` with `Default` and get a section in `devpanel.rs`; keep the
-   live-versus-structural split in mind.
-3. **Audio**, which is a Hunt-mode perception mechanic rather than polish:
-   footstep noise by surface, and the SFX/music buses.
+1. **A procedural Allosaurus**, built with `plants.rs`'s `MeshBuilder`: body,
+   neck, head, tail and limbs as parented parts, animated by rotating joints
+   from code. No CC0 download, no rig, no glTF loader — see "Creatures are
+   procedural first" in DESIGN.md. Entry-level carnivore, and the one species
+   that spawns whether or not it is the target.
+2. **Wind**, because two of the three senses depend on it and neither exists
+   in any form today. One global direction and speed, drifting slowly, visible
+   in the HUD so the player can read it.
+3. **Perception**, to the rules now written down: upwind scent detection,
+   sight cones with occlusion, and movement noise that is 30-50 m when moving
+   fast through brush and *nothing* when moving slowly.
+4. **Behaviour** — herbivores drift away from scent and flee on sight with a
+   per-animal flee distance; dangerous species stalk towards scent. Utility
+   scoring over perception state.
+5. **Navigation** by local steering over the heightfield: score candidate
+   headings on slope, water, lava and goal. Keep it behind a small interface,
+   because compounds and Detroit will need a navmesh later.
+6. **Audio**, the other half of the sound mechanic, plus the SFX/music buses.
+
+Every new tunable goes in a `Resource` with a `Default` and gets a
+`devpanel.rs` section; mind the live-versus-structural split.
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
@@ -374,6 +391,27 @@ Settled 2026-12-02, later the same day:
    it's fine no matter where it's placed" — so siting is deliberately not
    fussy and lagoons are acceptable.
 
+7. **The perception rules**, from Andrew, now specified in DESIGN.md under
+   "Perception and behaviour". Herbivores drift slowly away from scent and
+   flee on sight with a per-animal flee distance ("some may not run far");
+   dangerous species stalk towards scent instead. Fast movement through brush
+   is audible at **30-50 m**; slow movement makes **no sound at all** — not a
+   smaller radius, nothing.
+8. **The session loop.** Target species chosen at the start; spawn at the drop
+   point; tranquilise or shoot it "or die trying"; survive to the extraction
+   point. The hunt ends at extraction, or when no creatures are left on the
+   map, or on death. Extraction is the drop zone, so the return is a known
+   route through terrain that has noticed you.
+9. **No navmesh for the islands.** Creatures walk the heightfield directly by
+   scored local steering; a navmesh waits for compounds and Detroit, which
+   have geometry a heightfield cannot describe. Keep pathfinding behind a
+   small interface. Rationale in DESIGN.md, "Why no navmesh yet".
+10. **Creatures are procedural first.** Built from `plants.rs`'s
+    `MeshBuilder` and animated by rotating jointed parts, not downloaded and
+    rigged. The CC0 policy and the upgrade path are unchanged; the point is
+    that M2 is about behaviour, and an asset pipeline in front of it buys
+    nothing. Rationale in DESIGN.md, "Creatures are procedural first".
+
 Still genuinely open:
 
 1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
@@ -384,3 +422,11 @@ Still genuinely open:
    shadows on. Nobody knows yet how many animated animals fit in that, which
    is also what decides whether integrated graphics can have shadows — see
    DESIGN.md on `Quality::for_adapter`.
+3. **The species numbers.** The rules are settled; the values are not. Sight
+   range and cone angle, scent range and how far it carries downwind, flee
+   distance ranges, stalk distances, walk and run speeds, mass, trophy value.
+   These are per-species and want a data file plus panel sliders rather than a
+   guess in code, and the first pass can be invented and then tuned by eye
+   now that there is a dev panel to tune them in.
+4. **Tranquilisers.** The objective is to tranquilise, so dose, onset time and
+   how long an animal stays down are mechanics, not flavour. Undefined.
