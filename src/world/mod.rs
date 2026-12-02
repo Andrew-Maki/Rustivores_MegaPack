@@ -68,6 +68,7 @@ pub struct WorldStats {
     pub ferns: usize,
     pub boulders: usize,
     pub has_volcano: bool,
+    pub has_lake: bool,
 }
 
 /// Rebuild control. The dev panel writes `requested`; the builder clears it.
@@ -184,6 +185,7 @@ fn build_world(
         ferns: scatter.ferns,
         boulders: scatter.boulders,
         has_volcano: field.volcano().is_some(),
+        has_lake: field.lake().is_some(),
     };
     rebuild.last_build = started.elapsed();
     rebuild.built_from = Some(BuiltFrom::capture(
@@ -195,13 +197,19 @@ fn build_world(
 
     info!(
         "Island built in {:.2?}: {chunks} chunks, {} palms, {} conifers, {} ferns, \
-         {} boulders, volcano {}{}",
+         {} boulders, {}{}",
         rebuild.last_build,
         scatter.palms,
         scatter.conifers,
         scatter.ferns,
         scatter.boulders,
-        if rebuild.stats.has_volcano { "yes" } else { "no" },
+        if rebuild.stats.has_volcano {
+            "volcano".to_string()
+        } else if let Some(lake) = field.lake() {
+            format!("lake {:.0} m across", lake.radius * 2.0)
+        } else {
+            "no landmark".to_string()
+        },
         if regenerating {
             format!(" (rebuild, cleared {cleared} entities)")
         } else {

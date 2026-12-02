@@ -22,7 +22,7 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Progression | Trophy points unlock weapons and gear; persistent save profile |
 | Modes | **Hunt** (three islands, simulation rules) and **Siege** (Detroit, action rules) |
 | Platform | Windows 10 / 11, native |
-| Perf floor | 1080p @ 60 fps on Intel UHD integrated graphics |
+| Perf floor | 1080p @ 30 fps on Intel UHD integrated graphics |
 | Perf ceiling | Scales up automatically on discrete GPUs |
 | Tuning | Hot-reloaded data files + in-game panel. **Never** source edits. |
 | Island size | 3 km square |
@@ -100,6 +100,23 @@ and it exists partly to make the volcano mean something tactically: a predator
 chasing you across the flank is a situation with two ways to die.
 
 The Detroit generator never places one.
+
+**Islands without a volcano get a lake instead,** so every island has one
+feature worth walking towards. Like the volcano it is cut into the
+heightfield, but unlike the volcano it needed no renderer, no material and no
+new rules: the basin is simply dug below sea level, so the sea plane that
+already spans twelve world widths fills it, surface classification already
+calls the floor seabed and keeps foliage out of the water, and drop-zone
+finding already refuses to put the player below the waterline. A lake *above*
+sea level would have needed its own water surface, its own shoreline rule and
+its own foliage exclusion.
+
+Siting wants low, flat, enclosed ground — the one hard requirement is a dry
+rim, so the lake has a shore of its own. Low flat ground on these islands is
+usually coastal, so lakes often read as a lagoon or a cove rather than an
+inland lake, which is fine and deliberate; forcing them inland bought nothing
+a player would notice and added a siting rule that could start rejecting
+seeds as the terrain parameters move.
 
 **Island outlines are randomised too.** A quarter of seeds come out as a
 crescent — a cookie with a bite taken out of it — rather than a disc, with a
@@ -267,8 +284,24 @@ work, and none of which depends on hand-sculpted hero assets.
 
 ## Performance
 
-Target: **1080p / 60 fps on Intel UHD integrated graphics** as the
+Target: **1080p / 30 fps on Intel UHD integrated graphics** as the
 guaranteed floor.
+
+30, not 60. These are games from 1998–2002 and 30 fps is what they ran at, so
+holding 60 on the weakest supported hardware was a self-imposed constraint
+with nothing behind it. It is not a licence to be slow — the game holds 60 on
+the iGPU today at the low preset, and should keep doing so — but it decides
+what counts as *failing*, and that matters now rather than later: animated
+creatures are the next large cost and the 60 fps bar left nothing to pay for
+them with. At the 30 fps bar the same machine has at least 43% of its frame
+budget spare in play, measured, and that spare budget is what M2 spends.
+
+The benchmark enforces both halves of this, because the two failure modes
+look nothing alike: a steady 29.5 fps with no late frames is a slideshow, and
+60 fps average with frequent late frames is a stutter. A run has to clear the
+floor on *average* and keep missed frames under 5%. The average-fps half was
+added after a `high` preset run on the iGPU passed at 29.5 fps average — no
+single frame was late enough to count against a 50 ms threshold.
 
 The development machine has both an Intel UHD iGPU and an NVIDIA RTX A2000
 Laptop GPU, with DisplayLink USB displays attached. DisplayLink outputs
@@ -285,27 +318,35 @@ gets the same game rather than an easier one.
 
 ### What the floor spec actually costs
 
-Measured at a true 1920×1080 on the 3 km island, by `--benchmark`:
+Measured at a true 1920×1080 on the 3 km island, by `--benchmark`, against
+the 30 fps floor:
 
 | Adapter | Preset | Result |
 | --- | --- | --- |
 | RTX A2000 | high (auto) | holds 60, 0.0% missed |
-| Intel UHD | high | 28–33 fps, 82–100% missed |
-| Intel UHD | medium | 32–43 fps |
-| Intel UHD | low (auto) | holds 60, 0.0% missed |
+| Intel UHD | high | 29.5–38 fps — **fails**, below the floor at the crater rim |
+| Intel UHD | medium | 38–53 fps, shadows on, ≥23% budget spare |
+| Intel UHD | low (auto) | holds 60, ≥43% budget spare |
 
 **Shadow maps are the entire cliff on integrated graphics.** The medium
 preset's values hold 60 on the Intel UHD with shadows off and collapse to
-32–43 fps with them on. Shortening the shadow distance from 350 m to 120 m
+38–53 fps with them on. Shortening the shadow distance from 350 m to 120 m
 changed nothing; dropping from four cascades to one reached only 45–56 fps;
 and removing all 13,000 fern shadow casters changed nothing measurable. So
 the cost is fragment-side shadow sampling, not the casters or the range, and
 no amount of tuning substitutes for turning shadows off at the bottom tier.
 
+The 30 fps floor means **medium now passes on integrated graphics**, so an
+iGPU could have shadows. Auto-detection still picks low for it on purpose:
+nothing is alive in the world yet, and the difference between the two presets
+is roughly the budget M2's creatures need. Revisit once their real cost is
+known — the choice is one line in `Quality::for_adapter`, and `--quality
+medium` tries it immediately.
+
 Stutter is acceptable — this is a remake of an early-2000s game. The
 benchmark's verdict therefore tolerates 5% missed frames and judges only
-phases the player can actually reach on foot; a sustained 30 fps fails, an
-occasional hitch does not.
+phases the player can actually reach on foot; an occasional hitch does not
+fail a run, and a sustained average below the floor does.
 
 ### Detail belongs in the foreground
 
@@ -329,7 +370,8 @@ the result is indistinguishable from having scattered the island.
 - **M0 — Boot.** ✅ Window, renderer, 3D pipeline, adapter readout, FPS overlay.
 - **M1 — Island.** ✅ Procedural terrain with LOD, sea, sky and fog,
   first-person movement colliding against the heightfield, procedural palms /
-  araucaria / fern undergrowth / boulders, and the volcano. Holds 60 fps.
+  araucaria / fern undergrowth / boulders, and a volcano or a lake. Clears the
+floor spec with budget to spare.
   Still outstanding before M1 is visually finished: splat-mapped PBR terrain
   textures in place of vertex colour, atmospheric scattering in place of the
   flat sky and linear fog, and skirts or stitching to close the hairline

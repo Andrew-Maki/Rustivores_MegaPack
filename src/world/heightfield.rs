@@ -82,6 +82,8 @@ pub struct TerrainParams {
     /// surface type looks like painted plastic. 0 disables it.
     pub ground_variation: f32,
     pub volcano: VolcanoParams,
+    /// The lake dug on islands that rolled no volcano.
+    pub lake: LakeParams,
 }
 
 /// An active volcano, cut into the heightfield rather than placed on top of it.
@@ -161,6 +163,44 @@ pub struct VolcanoSite {
     pub crater_floor: f32,
 }
 
+/// A lake, placed on islands that rolled no volcano so that every island has
+/// one feature worth walking towards.
+///
+/// There is no lake water mesh and no lake material. The basin is simply dug
+/// below sea level, so the sea plane that already spans twelve world widths
+/// fills it, surface classification already calls the floor seabed and keeps
+/// foliage out of it, and drop-zone finding already refuses to put the player
+/// below the waterline. A lake above sea level would have needed its own
+/// water surface, its own shoreline rule and its own foliage exclusion; this
+/// needed none of the three.
+#[derive(Clone, Copy, Debug)]
+pub struct LakeSite {
+    pub center: Vec2,
+    pub radius: f32,
+    /// Altitude of the lake's surface, which is sea level by construction.
+    pub surface: f32,
+}
+
+/// Shape of the lake dug on volcano-free islands.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct LakeParams {
+    /// Radius of the basin in metres, measured to where it stops disturbing
+    /// the terrain at all.
+    pub radius: f32,
+    /// Depth of the water at the centre, below sea level.
+    pub depth: f32,
+}
+
+impl Default for LakeParams {
+    fn default() -> Self {
+        Self {
+            radius: 230.0,
+            depth: 24.0,
+        }
+    }
+}
+
 impl Default for TerrainParams {
     fn default() -> Self {
         Self {
@@ -186,6 +226,7 @@ impl Default for TerrainParams {
             bay_offset: 0.46,
             bay_depth: 38.0,
             volcano: VolcanoParams::default(),
+            lake: LakeParams::default(),
         }
     }
 }
@@ -226,6 +267,7 @@ pub enum IslandShape {
 pub struct Heightfield {
     heights: Vec<f32>,
     volcano: Option<VolcanoSite>,
+    lake: Option<LakeSite>,
 }
 
 impl Default for Heightfield {
@@ -237,6 +279,7 @@ impl Default for Heightfield {
         Self {
             heights: vec![SEA_LEVEL; GRID_VERTS * GRID_VERTS],
             volcano: None,
+            lake: None,
         }
     }
 }
@@ -321,10 +364,19 @@ impl Heightfield {
         let mut field = Self {
             heights,
             volcano: None,
+            lake: None,
         };
 
+        // One landmark per island, and never both: a volcano is the better
+        // feature, so the lake is what the other islands get instead of
+        // nothing. The volcano can still fail to find a site it fits on, in
+        // which case the island falls back to a lake rather than ending up
+        // featureless.
         if params.volcano.rolled_for(params.seed) {
             field.volcano = field.raise_volcano(&params.volcano, params.seed);
+        }
+        if field.volcano.is_none() {
+            field.lake = field.sink_lake(&params.lake, params.seed);
         }
 
         field
@@ -380,6 +432,124 @@ impl Heightfield {
             rim_height: ground + params.height,
             crater_floor: ground + params.height - params.crater_depth,
         })
+    }
+
+    /// Dig a basin below sea level, which the sea plane then fills.
+    ///
+    /// Lerps the terrain towards a target depth profile rather than subtracting
+    /// from it, so the centre is guaranteed to end up underwater whatever the
+    /// ground was doing beforehand, while the rim is left completely untouched
+    /// and the shore comes out smooth. Subtracting a fixed depth instead would
+    /// leave a dry hollow where the ground happened to be high, and punch a
+    /// hole through to the seabed where it was already low.
+    fn sink_lake(&mut self, params: &LakeParams, seed: u32) -> Option<LakeSite> {
+        let center = self.find_lake_site(params, seed)?;
+
+        let min = ((center - Vec2::splat(params.radius) - Vec2::splat(WORLD_MIN)) / GRID_SPACING)
+            .floor()
+            .max(Vec2::ZERO);
+        let max = ((center + Vec2::splat(params.radius) - Vec2::splat(WORLD_MIN)) / GRID_SPACING)
+            .ceil()
+            .min(Vec2::splat((GRID_VERTS - 1) as f32));
+
+        for j in (min.y as usize)..=(max.y as usize) {
+            for i in (min.x as usize)..=(max.x as usize) {
+                let x = WORLD_MIN + i as f32 * GRID_SPACING;
+                let z = WORLD_MIN + j as f32 * GRID_SPACING;
+                let d = Vec2::new(x, z).distance(center) / params.radius;
+
+                if d >= 1.0 {
+                    continue;
+                }
+
+                // 0 at the rim, 1 at the centre, smooth at both ends.
+                let t = 1.0 - d;
+                let w = t * t * (3.0 - 2.0 * t);
+                let target = SEA_LEVEL - params.depth * w;
+
+                let h = &mut self.heights[j * GRID_VERTS + i];
+                *h = *h * (1.0 - w) + target * w;
+            }
+        }
+
+        Some(LakeSite {
+            center,
+            radius: params.radius,
+            surface: SEA_LEVEL,
+        })
+    }
+
+    /// Find a hollow to flood.
+    ///
+    /// Wants low, flat, enclosed ground. The first version of this scored "rim
+    /// much higher than the middle", reasoning that a deep bowl was the most
+    /// lake-like site — which selected mountainsides, and the carve then dug a
+    /// 140 m pit with a pond at the bottom of it. What makes a lake read as a
+    /// lake is a *low* rim: gentle shores, beaches, and the far bank visible
+    /// across the water rather than a wall of hillside.
+    ///
+    /// Placement is deliberately not fussy beyond that. Low flat ground on
+    /// these islands is usually coastal, so lakes tend to land near the shore
+    /// and sometimes read as a lagoon or a cove rather than an inland lake.
+    /// That is a recorded decision, not an accident: a cove is fine. An
+    /// earlier version demanded a wide ring of land all the way round to force
+    /// them inland, which worked — every seed still found a site — but bought
+    /// nothing the player would notice in exchange for a siting rule that
+    /// could start rejecting seeds the moment the terrain parameters moved.
+    ///
+    /// Scored rather than filtered, for the same reason the volcano's search
+    /// is: the only hard requirement is that the ring just outside the basin
+    /// stays above the waterline, so the lake has a shore of its own.
+    fn find_lake_site(&self, params: &LakeParams, seed: u32) -> Option<Vec2> {
+        let max_radius = WORLD_SIZE * 0.5 - params.radius - 60.0;
+        let near = WORLD_SIZE * 0.05;
+        let span = WORLD_SIZE * 0.35;
+        /// Altitude the surrounding land ideally sits at: high enough to hold
+        /// the water in, low enough that the shore is a beach and not a cliff.
+        const IDEAL_RIM: f32 = 22.0;
+
+        let mut best: Option<(f32, Vec2)> = None;
+
+        for attempt in 0..512u32 {
+            let angle = unit(hash3(seed, attempt, 0x1a4e_0001)) * std::f32::consts::TAU;
+            let distance = near + unit(hash3(seed, attempt, 0x1a4e_0002)) * span;
+            if distance > max_radius {
+                continue;
+            }
+
+            let center = Vec2::new(angle.cos(), angle.sin()) * distance;
+
+            let mut enclosed = true;
+            let mut rim_total = 0.0;
+            let mut rim_min = f32::MAX;
+            let mut rim_max = f32::MIN;
+            for s in 0..16 {
+                let a = s as f32 / 16.0 * std::f32::consts::TAU;
+                let direction = Vec2::new(a.cos(), a.sin());
+                let rim = center + direction * params.radius * 1.08;
+                let h = self.height_at(rim.x, rim.y);
+                if h < 8.0 {
+                    enclosed = false;
+                    break;
+                }
+                rim_total += h;
+                rim_min = rim_min.min(h);
+                rim_max = rim_max.max(h);
+            }
+            if !enclosed {
+                continue;
+            }
+
+            // Close to the ideal altitude, and as even as possible all the way
+            // round so one side is not a cliff face.
+            let score = -(rim_total / 16.0 - IDEAL_RIM).abs() - (rim_max - rim_min) * 0.6;
+
+            if best.is_none_or(|(b, _)| score > b) {
+                best = Some((score, center));
+            }
+        }
+
+        best.map(|(_, center)| center)
     }
 
     /// Hunt for a site and keep the best one found.
@@ -450,6 +620,10 @@ impl Heightfield {
 
     pub fn volcano(&self) -> Option<&VolcanoSite> {
         self.volcano.as_ref()
+    }
+
+    pub fn lake(&self) -> Option<&LakeSite> {
+        self.lake.as_ref()
     }
 
     /// Height at a grid sample, clamped at the borders.
@@ -683,6 +857,62 @@ mod tests {
             highest_on_arm > params.beach_height,
             "the arm should carry real elevation, found {highest_on_arm} m",
         );
+    }
+
+    /// The whole point of the lake is that no island ends up with nothing to
+    /// walk towards, and that is exactly the kind of guarantee that would
+    /// break quietly: a siting rule that rejects every candidate produces a
+    /// featureless island rather than an error. Every tightening of
+    /// `find_lake_site` should be run past this.
+    #[test]
+    fn every_island_gets_either_a_volcano_or_a_lake() {
+        for seed in 0..64u32 {
+            let params = TerrainParams {
+                seed,
+                ..TerrainParams::default()
+            };
+            let field = Heightfield::generate(&params);
+
+            assert!(
+                field.volcano().is_some() || field.lake().is_some(),
+                "seed {seed} has no landmark at all",
+            );
+            assert!(
+                !(field.volcano().is_some() && field.lake().is_some()),
+                "seed {seed} has both a volcano and a lake",
+            );
+        }
+    }
+
+    /// A basin that does not reach below sea level holds no water, because the
+    /// lake is rendered by the sea plane rather than by anything of its own.
+    /// Dug too deep or sited badly and it breaches the coast instead.
+    #[test]
+    fn a_lake_holds_water_and_keeps_its_shore() {
+        // A seed that rolls no volcano, so it gets a lake.
+        let params = TerrainParams {
+            seed: 2,
+            ..TerrainParams::default()
+        };
+        let field = Heightfield::generate(&params);
+        let lake = *field.lake().expect("seed 2 rolls no volcano, so it has a lake");
+
+        assert!(
+            field.height_at(lake.center.x, lake.center.y) < lake.surface,
+            "the middle of the lake should be under water, found {} m",
+            field.height_at(lake.center.x, lake.center.y),
+        );
+
+        // Dry land the whole way round, or it is an inlet rather than a lake.
+        for step in 0..32 {
+            let a = step as f32 / 32.0 * std::f32::consts::TAU;
+            let rim = lake.center + Vec2::from_angle(a) * lake.radius * 1.08;
+            let h = field.height_at(rim.x, rim.y);
+            assert!(
+                h > lake.surface,
+                "the lake's rim should be dry all the way round, found {h} m at {a:.2} rad",
+            );
+        }
     }
 
     /// A volcano roll that ignored the seed, or clustered, would quietly make

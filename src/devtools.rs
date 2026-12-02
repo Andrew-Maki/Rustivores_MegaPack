@@ -6,6 +6,7 @@
 //! ```sh
 //! cargo run -- --shot                 # capture, then exit
 //! cargo run -- --shot --view-volcano   # aerial vantage over the volcano
+//! cargo run -- --shot --view-lake      # from the shore of a volcano-free island's lake
 //! cargo run -- --shot --dev-panel      # with the tuning panel open
 //! cargo run -- --regen-test            # regenerate the island repeatedly
 //! cargo run -- --aerial                # look at the whole island from above
@@ -44,6 +45,11 @@ struct AutoShot {
 
 #[derive(Resource)]
 struct FrameVolcano {
+    done: bool,
+}
+
+#[derive(Resource)]
+struct FrameLake {
     done: bool,
 }
 
@@ -143,26 +149,34 @@ struct Stats {
     average_fps: f32,
     low_1_percent_fps: f32,
     worst_frame_ms: f32,
-    /// Share of frames that took longer than the 60 fps budget.
+    /// Share of frames that took longer than the floor-spec budget.
     over_budget: f32,
 }
 
-/// 60 fps in milliseconds. The target frame rate is also the ceiling: this is a
-/// remake of an early-2000s game, it is vsynced to the panel, and there is no
-/// value in chasing numbers above the refresh rate.
-const FRAME_BUDGET_MS: f32 = 1000.0 / 60.0;
+/// The frame rate the floor spec actually requires, as opposed to the refresh
+/// rate the game runs at when it can.
+///
+/// 30, not 60. This is a remake of games from 1998-2002 and 30 fps is what
+/// they ran at; a recorded decision rather than a concession. It matters more
+/// than it looks, because it is the difference between the Intel UHD having no
+/// headroom and having roughly double the budget it needs — and animated
+/// creatures are the next thing to spend that on.
+const FLOOR_SPEC_FPS: f32 = 30.0;
+/// The floor-spec budget in milliseconds.
+const FRAME_BUDGET_MS: f32 = 1000.0 / FLOOR_SPEC_FPS;
 /// What counts as a missed frame, as a multiple of the budget.
 ///
-/// Not 1.0. Under vsync the measured delta jitters either side of 16.7 ms, so
-/// counting everything above the budget counted noise — 27% of frames on an
-/// adapter that had in fact dropped none. Missing a vsync interval costs a
-/// whole frame, so 1.5× is the first threshold that means something.
+/// Not 1.0. Under vsync the measured delta jitters either side of the refresh
+/// interval, so counting everything above the budget counted noise — 27% of
+/// frames on an adapter that had in fact dropped none. Missing a vsync
+/// interval costs a whole frame, so 1.5× is the first threshold that means
+/// something.
 const MISSED_FRAME_FACTOR: f32 = 1.5;
 /// Share of genuinely missed frames tolerated before a run counts as failing.
 ///
 /// Deliberately generous. This is a remake of an early-2000s game and the
 /// occasional hitch is acceptable; what matters is that it does not spend its
-/// time below the refresh rate. A sustained 30 fps fails, a stutter does not.
+/// time below the floor. A sustained slideshow fails, a stutter does not.
 const DROPPED_FRAME_TOLERANCE: f32 = 0.05;
 
 impl Stats {
@@ -187,7 +201,12 @@ impl Stats {
     }
 
     fn holds_frame_rate(&self) -> bool {
-        self.over_budget <= DROPPED_FRAME_TOLERANCE
+        // Both conditions matter, and missing either one is a different kind of
+        // bad. A low missed-frame count with a sub-floor average is a steady
+        // slideshow, which passed the missed-frame test alone because no single
+        // frame was late enough to count — measured at 29.5 fps average with
+        // 0.0% missed. A good average with many misses is a stutter.
+        self.over_budget <= DROPPED_FRAME_TOLERANCE && self.average_fps >= FLOOR_SPEC_FPS
     }
 }
 
@@ -264,6 +283,10 @@ impl Plugin for DevToolsPlugin {
         if has("--view-volcano") {
             app.insert_resource(FrameVolcano { done: false })
                 .add_systems(Update, frame_volcano);
+        }
+        if has("--view-lake") {
+            app.insert_resource(FrameLake { done: false })
+                .add_systems(Update, frame_lake);
         }
         if has("--aerial") {
             app.insert_resource(FrameIsland { done: false })
@@ -374,6 +397,9 @@ fn benchmark(
 
     let mut gameplay_holds = true;
     let mut stress_holds = true;
+    // Slowest average frame among the phases the player can actually reach,
+    // which is what the headroom line below is measured against.
+    let mut slowest_gameplay_ms = 0.0f32;
     for (name, gameplay, stats) in &state.results {
         info!(
             "{:<32} {:>8.1} {:>9.1} {:>9.1} ms {:>11.1}%   ({} frames)",
@@ -386,6 +412,8 @@ fn benchmark(
         );
         if *gameplay {
             gameplay_holds &= stats.holds_frame_rate();
+            slowest_gameplay_ms =
+                slowest_gameplay_ms.max(1000.0 / stats.average_fps.max(f32::EPSILON));
         } else {
             stress_holds &= stats.holds_frame_rate();
         }
@@ -393,22 +421,41 @@ fn benchmark(
 
     info!("");
     info!(
-        "Average fps is pinned to the 60 Hz refresh rate, which is also the target: \
-         Windows composites windowed apps, so no present mode escapes it. Judge by \
-         'missed' — frames that took longer than {:.1} ms, meaning a whole vsync \
-         interval was lost.",
+        "The floor spec is {:.0} fps. Average fps is pinned to the refresh rate because \
+         Windows composites windowed apps, so no present mode escapes it — judge by \
+         'missed', frames that took longer than {:.1} ms.",
+        FLOOR_SPEC_FPS,
         FRAME_BUDGET_MS * MISSED_FRAME_FACTOR
     );
     if gameplay_holds {
-        info!("VERDICT: holds 60 fps in play on this adapter.");
+        info!(
+            "VERDICT: holds {:.0} fps in play on this adapter.",
+            FLOOR_SPEC_FPS
+        );
     } else {
-        warn!("VERDICT: does NOT hold 60 fps in play on this adapter.");
+        warn!(
+            "VERDICT: does NOT hold {:.0} fps in play on this adapter.",
+            FLOOR_SPEC_FPS
+        );
     }
     if !stress_holds {
         info!(
             "The [stress] phase missed frames. That is an aerial vantage the player \
              cannot reach on foot, so it does not block the floor spec — but it would \
              if a map or flying view is ever added."
+        );
+    }
+
+    // What is left for creatures. Stated as a lower bound on purpose: vsync
+    // caps the measured frame time, so the real spare budget is at least this
+    // and probably more. It is still the number worth watching as M2 lands.
+    if gameplay_holds {
+        let spare = (1.0 - slowest_gameplay_ms / FRAME_BUDGET_MS).max(0.0) * 100.0;
+        info!(
+            "Headroom: at least {spare:.0}% of the {FRAME_BUDGET_MS:.1} ms budget was spare in \
+             the slowest phase the player can reach. A lower bound, because vsync caps \
+             the frame times this is measured from. That is the budget animated \
+             creatures have to fit into."
         );
     }
     exit.write(AppExit::Success);
@@ -530,6 +577,70 @@ fn lava_test(
 ///
 /// Runs in `Update` rather than `PostStartup` so it is guaranteed to happen
 /// after the player has spawned.
+/// Stand on the shore of the lake and look across it.
+///
+/// On the ground rather than airborne, unlike the volcano's vantage: a lake is
+/// a thing you walk up to, and the shoreline is the part that has to look
+/// right.
+fn frame_lake(
+    mut state: ResMut<FrameLake>,
+    field: Res<Heightfield>,
+    params: Res<PlayerParams>,
+    player: Single<(&mut Player, &mut Transform)>,
+) {
+    if state.done {
+        return;
+    }
+    state.done = true;
+
+    let Some(site) = field.lake().copied() else {
+        warn!("--view-lake: this island has no lake, showing it from above instead");
+        aerial_vantage(&field, params.stand_eye_height, player);
+        return;
+    };
+
+    // Try every bearing and keep the flattest shore. A fixed bearing put the
+    // camera at the foot of a hillside that filled half the frame, which says
+    // nothing about the lake.
+    let mut best: Option<(f32, Vec2)> = None;
+    for s in 0..32 {
+        let bearing = Vec2::from_angle(s as f32 / 32.0 * std::f32::consts::TAU);
+        // Walk out from the centre until the ground is dry: the beach.
+        let mut shore = None;
+        for step in 0..40 {
+            let candidate = site.center + bearing * (site.radius * (0.70 + step as f32 * 0.02));
+            if field.height_at(candidate.x, candidate.y) > site.surface + 2.0 {
+                shore = Some(candidate);
+                break;
+            }
+        }
+        let Some(shore) = shore else { continue };
+
+        // Lowest shore wins: that is the one with the open approach, and it
+        // keeps the camera near the waterline so the lake fills the frame
+        // instead of being a puddle seen from above.
+        let height = field.height_at(shore.x, shore.y);
+        if best.is_none_or(|(h, _)| height < h) {
+            best = Some((height, shore));
+        }
+    }
+
+    let spot = best.map_or(site.center + Vec2::from_angle(2.1) * site.radius, |(_, s)| s);
+
+    let eye = Vec3::new(spot.x, field.height_at(spot.x, spot.y) + 8.0, spot.y);
+    let target = Vec3::new(site.center.x, site.surface, site.center.y);
+
+    place_camera(player, params.stand_eye_height, eye, target);
+    info!(
+        "--view-lake: lake {:.0} m across at {:.0}, {:.0}; watching from the shore at {:.0}, {:.0}",
+        site.radius * 2.0,
+        site.center.x,
+        site.center.y,
+        spot.x,
+        spot.y
+    );
+}
+
 fn frame_volcano(
     mut state: ResMut<FrameVolcano>,
     field: Res<Heightfield>,

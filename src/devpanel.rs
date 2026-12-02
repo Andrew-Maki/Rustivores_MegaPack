@@ -27,7 +27,7 @@ use crate::devtools;
 use crate::player::{self, PlayerParams, PlayerVitals, UiFocus};
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::{GrassParams, GrassPatch};
-use crate::world::heightfield::{TerrainParams, VolcanoParams, WORLD_SIZE};
+use crate::world::heightfield::{LakeParams, TerrainParams, VolcanoParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
 use crate::settings::{Quality, SettingsIo};
 use crate::world::terrain::{DropZone, TerrainRenderParams};
@@ -199,7 +199,13 @@ fn panel_ui(
                 stats.palms + stats.conifers,
                 stats.ferns,
                 stats.boulders,
-                if stats.has_volcano { "yes" } else { "none" },
+                if stats.has_volcano {
+            "volcano"
+        } else if stats.has_lake {
+            "lake"
+        } else {
+            "none"
+        },
             ));
             if stale {
                 ui.colored_label(
@@ -299,6 +305,24 @@ fn panel_ui(
                 });
                 if ui.button("reset section").clicked() {
                     terrain.volcano = VolcanoParams::default();
+                    released = true;
+                }
+            });
+
+            egui::CollapsingHeader::new("Lake").show(ui, |ui| {
+                ui.label("dug on islands that rolled no volcano, so every island has a landmark");
+                let lake = &mut terrain.lake;
+                released |= slide(ui, &mut lake.radius, 80.0..=600.0, "basin radius", " m");
+                released |= slide(ui, &mut lake.depth, 4.0..=80.0, "depth at centre", " m");
+                ui.label(if stats.has_volcano {
+                    "this seed rolled a volcano, so it has no lake"
+                } else if stats.has_lake {
+                    "this seed has a lake"
+                } else {
+                    "this seed found nowhere to put one — widen the basin or reroll the seed"
+                });
+                if ui.button("reset section").clicked() {
+                    terrain.lake = LakeParams::default();
                     released = true;
                 }
             });

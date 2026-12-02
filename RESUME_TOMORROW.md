@@ -4,7 +4,8 @@ Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
 Last session: **2026-12-02**. Milestone **M1 complete**, plus the **dev tuning
-panel**, a **3 km island**, **randomised volcanoes** and **lethal lava**.
+panel**, a **3 km island**, **randomised volcanoes or lakes** and **lethal
+lava**.
 Committed locally, **nothing pushed** — and by decision, nothing will be until
 the gameplay of all three settings is finalised.
 
@@ -22,7 +23,10 @@ Local commits on `main`:
 | `933d870` | CLAUDE.md |
 | `ebfddc2` | Dev tuning panel, rebuildable world, input ownership fix |
 | `0629a6d` | 3 km island, randomised volcanoes, lethal lava, verified rosters |
-| _latest_ | Quality presets, saved settings, benchmark, near-field grass |
+| `f17b205` | Quality presets, saved settings, benchmark, near-field grass |
+| `ee03c0c` | Crescent islands, broad ground colour variation |
+| `772d077` | Record that visuals are a second pass, not a release gate |
+| _latest_ | 30 fps floor spec, lakes on volcano-free islands |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -54,8 +58,9 @@ cargo run -- --regen-test      # regenerate the island 3× with shots, then exit
 cargo run -- --lava-test       # stand in the crater and verify lava kills
 cargo run -- --seed 2          # pin a specific island (2 and 3 have no volcano)
 cargo run -- --seed 3          # a crescent island; 9, 14 and 15 are too
+cargo run -- --shot --view-lake # the lake on a volcano-free island (2, 3, 6, 11, 12)
 cargo run -- --benchmark       # fly a fixed path, report frame times, then exits
-cargo run -- --igpu            # force the Intel UHD, to test the floor spec
+cargo run -- --igpu            # force the Intel UHD, to test the 30 fps floor spec
 cargo run -- --quality low     # force a preset, ignoring the save file
 ```
 
@@ -133,7 +138,7 @@ src/
                        UiFocus (what the UI has taken), PlayerVitals, lava burns
   world/
     mod.rs             build_world: the one place the island is generated
-    heightfield.rs     THE source of truth: island generation, volcano
+    heightfield.rs     THE source of truth: island generation, volcano, lake
                        carving, surface classification, drop-zone finding
     terrain.rs         chunked meshing, 4 LODs, DropZone resource
     plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer,
@@ -176,7 +181,7 @@ The panel distinguishes the two, and so should any new tunable:
 
 - **Live:** `SkyParams`, `PlayerParams`, and lava glow/scroll/light. Read every
   frame, or applied by a `resource_changed` system. The slider moves the game.
-- **Structural:** `TerrainParams` (including `VolcanoParams`, the island
+- **Structural:** `TerrainParams` (including `VolcanoParams`, `LakeParams`, the island
   outline and the bay), `FoliageParams`, and the lava flow's geometry. Baked
   into meshes, so they need a rebuild. `WorldRebuild::built_from` records what
   the island on screen was generated from, which is how the panel knows to
@@ -204,10 +209,15 @@ The panel distinguishes the two, and so should any new tunable:
 
 **Shadows are the whole performance story on integrated graphics.** The medium
 preset's values hold 60 fps on the Intel UHD with shadows off and fall to
-32-43 fps with them on. Shortening shadow distance 350 m to 120 m changed
+38-53 fps with them on. Shortening shadow distance 350 m to 120 m changed
 nothing. Four cascades to one reached only 45-56 fps. Removing all 13,000 fern
 casters changed nothing measurable. It is fragment-side sampling cost, so the
 low preset turns shadows off and that is not a knob worth re-tuning.
+
+Note that 38-53 fps **passes** the 30 fps floor, so integrated graphics could
+have shadows. `Quality::for_adapter` still gives it the low preset on purpose,
+because the gap between the two presets is roughly what M2's creatures will
+need. Worth revisiting once their cost is known; `--quality medium` tries it.
 
 ### Input ownership
 
@@ -321,10 +331,10 @@ being picked up opportunistically — terrain texturing in particular is a large
 job that buys no gameplay. The exceptions are readability (anything the player
 must see to make a decision) and audio, both of which are mechanics.
 
-Re-run `cargo run -- --benchmark --igpu` whenever content lands. The floor
-spec is met today with no headroom to spare on the Intel UHD, so animated
-creatures will land against a budget that is already spent — which is another
-reason not to spend it on scenery first.
+Re-run `cargo run -- --benchmark --igpu` whenever content lands. The floor is
+30 fps and it is met with at least 43% of the frame budget spare on the Intel
+UHD at the low preset, so animated creatures have real room to land in — that
+headroom is the whole reason the floor is 30 rather than 60.
 
 ---
 
@@ -348,19 +358,29 @@ All four questions that were open yesterday are now settled, 2026-12-02:
    centreline so the contact test reads the same geometry the renderer drew;
    `cargo run -- --lava-test` proves it still kills. Eruptions remain
    unimplemented and unasked-for.
-4. **Island size.** 3 km square. Builds in ~220 ms, and holds 60 fps on both
+4. **Island size.** 3 km square. Builds in ~240 ms, and holds 60 fps on both
    the A2000 (high preset) and the Intel UHD (low preset).
+
+Settled 2026-12-02, later the same day:
+
+5. **The floor spec is 30 fps, not 60.** Andrew: "if you are getting 30 fps ..
+   that should be good enough for a late 1990s/early 2000s game play." The
+   benchmark enforces it, and it is what makes M2 affordable — at least 43% of
+   the frame budget is spare on the Intel UHD in play, where at 60 fps there
+   was none.
+6. **Volcano-free islands get a lake,** not a different landmark and not
+   nothing. Andrew: "volcano free don't need a replacement landmark. unless
+   you want to put in a lake in it's place", then "it can be a coastal cove.
+   it's fine no matter where it's placed" — so siting is deliberately not
+   fussy and lagoons are acceptable.
 
 Still genuinely open:
 
-1. **Headroom on the floor spec, once creatures arrive.** The floor is met
-   today: `--benchmark --igpu` holds 60 fps in play on the Intel UHD at the
-   low preset, 0.0% missed. But that is with shadows off and nothing alive in
-   the world, and the same machine manages only 28-33 fps at the high preset.
-   Animated skinned meshes are the next big cost and nothing is budgeted for
-   them.
-2. **Should volcano-free islands get a different landmark?** 40% of islands now
-   have no focal feature at all, which may make them feel samey.
-3. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
+1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
    five city dinosaurs against human agents. The roster is recorded for it, but
    whether the mode is in scope is undecided.
+2. **What a creature costs.** The 30 fps floor leaves at least 43% of the
+   budget spare on the iGPU at the low preset, and roughly 23% at medium with
+   shadows on. Nobody knows yet how many animated animals fit in that, which
+   is also what decides whether integrated graphics can have shadows — see
+   DESIGN.md on `Quality::for_adapter`.
