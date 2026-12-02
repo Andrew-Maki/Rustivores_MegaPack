@@ -1,0 +1,19 @@
+CLAUDE.md
+  s_39b67a32a37f1f::t_3e047fa1c01431 1-61
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "933d8709bf2a4253ecdb9de9f6979f735b48b43a",
+  "prompts": {},
+  "sessions": {
+    "s_39b67a32a37f1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a84579ac-35ac-4a19-979f-6ba4e73d994f",
+        "model": "claude-opus-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
