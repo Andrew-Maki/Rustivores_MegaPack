@@ -13,6 +13,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use crate::world::WorldRebuild;
 use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
+use crate::world::volcano::{LavaHazard, LavaParams};
 
 /// Movement and look feel, exposed for the dev panel.
 #[derive(Resource, Clone, Debug)]
@@ -26,6 +27,7 @@ pub struct PlayerParams {
     pub crouch_eye_height: f32,
     /// Radians of rotation per pixel of mouse movement.
     pub look_sensitivity: f32,
+    pub max_health: f32,
 }
 
 impl Default for PlayerParams {
@@ -39,6 +41,28 @@ impl Default for PlayerParams {
             stand_eye_height: 1.75,
             crouch_eye_height: 1.05,
             look_sensitivity: 0.0022,
+            max_health: 100.0,
+        }
+    }
+}
+
+/// Runtime condition, as opposed to the tunables in [`PlayerParams`].
+///
+/// A deliberately thin stand-in for the real vitals system M3 will need for
+/// wounding. It exists now because lava is lethal, and "lethal" has to mean
+/// something.
+#[derive(Resource)]
+pub struct PlayerVitals {
+    pub health: f32,
+    /// Seconds of continuous contact with something harmful, for the HUD.
+    pub burning_for: f32,
+}
+
+impl Default for PlayerVitals {
+    fn default() -> Self {
+        Self {
+            health: 100.0,
+            burning_for: 0.0,
         }
     }
 }
@@ -74,14 +98,30 @@ pub struct PlayerPlugin;
 
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
+        // An unattended run must not steal the pointer from whatever the human
+        // is actually doing.
+        let interactive = !crate::devtools::is_automated();
+
         app.init_resource::<PlayerParams>()
             .init_resource::<UiFocus>()
+            .init_resource::<PlayerVitals>()
             // PostStartup so the world builder has run and we can pick a spawn
             // point that is actually on dry land.
-            .add_systems(PostStartup, (spawn_player, grab_cursor))
+            .add_systems(PostStartup, spawn_player)
+            .add_systems(
+                PostStartup,
+                grab_cursor.run_if(move || interactive),
+            )
             .add_systems(
                 Update,
-                (toggle_cursor, look, movement, reposition_to_drop_zone).chain(),
+                (
+                    toggle_cursor,
+                    look,
+                    movement,
+                    burn_in_lava,
+                    reposition_to_drop_zone,
+                )
+                    .chain(),
             );
     }
 }
@@ -289,6 +329,53 @@ fn movement(
     }
 
     transform.translation = position;
+}
+
+/// Lava kills.
+///
+/// Contact is tested against [`LavaHazard`] — the traced flow centreline and
+/// the crater, not the drawn meshes — and only while standing on the ground, so
+/// walking the rim is safe and `F8` flight is immune. Death reuses the
+/// drop-zone respawn, which is also what a rebuild uses.
+fn burn_in_lava(
+    time: Res<Time>,
+    params: Res<PlayerParams>,
+    lava: Res<LavaParams>,
+    hazard: Res<LavaHazard>,
+    mut vitals: ResMut<PlayerVitals>,
+    mut rebuild: ResMut<WorldRebuild>,
+    player: Option<Single<(&Transform, &Player)>>,
+) {
+    let Some(player) = player else {
+        return;
+    };
+    let (transform, player) = *player;
+
+    let touching = lava.lethal
+        && !player.noclip
+        && player.grounded
+        && hazard.touches(transform.translation.xz());
+
+    if !touching {
+        vitals.burning_for = 0.0;
+        return;
+    }
+
+    let dt = time.delta_secs();
+    vitals.burning_for += dt;
+    vitals.health -= lava.damage_per_second * dt;
+
+    if vitals.health > 0.0 {
+        return;
+    }
+
+    warn!(
+        "Burned to death in lava after {:.1} s — respawning at the drop zone",
+        vitals.burning_for
+    );
+    vitals.health = params.max_health;
+    vitals.burning_for = 0.0;
+    rebuild.reposition_player = true;
 }
 
 /// Drop the player back at the drop zone after the island is regenerated — the

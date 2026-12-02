@@ -12,11 +12,15 @@ use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use crate::util::{hash3, unit};
 
 /// Island extent in metres, square and centred on the origin.
-pub const WORLD_SIZE: f32 = 2048.0;
+///
+/// 3 km. Cost scales with the square of this: grid memory, generation time and
+/// foliage count all go up together, so it is not a free knob — which is why it
+/// is a decision in DESIGN.md rather than a slider.
+pub const WORLD_SIZE: f32 = 3072.0;
 /// Distance between grid samples in metres.
 pub const GRID_SPACING: f32 = 4.0;
 /// Grid cells per side (`WORLD_SIZE / GRID_SPACING`).
-pub const GRID_CELLS: usize = 512;
+pub const GRID_CELLS: usize = 768;
 /// Grid samples per side.
 pub const GRID_VERTS: usize = GRID_CELLS + 1;
 /// World-space coordinate of grid sample 0 on both axes.
@@ -63,10 +67,12 @@ pub struct TerrainParams {
 /// Because the cone *is* terrain, collision, foliage exclusion, surface
 /// classification and the minimap all understand it without special cases.
 ///
-/// Islands get one; the Cityscape generator never calls this.
+/// Presence is rolled per seed: a landmark that is on every island stops being
+/// a landmark. The Cityscape generator never calls this.
 #[derive(Clone, Debug, PartialEq)]
 pub struct VolcanoParams {
-    pub enabled: bool,
+    /// Probability that an island has one at all. 0 never, 1 always.
+    pub chance: f32,
     /// Radius of the cone's base in metres.
     pub radius: f32,
     /// Height of the rim above the ground it grew out of.
@@ -77,10 +83,18 @@ pub struct VolcanoParams {
     pub crater_depth: f32,
 }
 
+impl VolcanoParams {
+    /// Whether this seed's island gets a volcano. Derived from the seed rather
+    /// than an RNG so that a given seed always produces the same island.
+    pub fn rolled_for(&self, seed: u32) -> bool {
+        unit(hash3(seed, 0, 0x5A1D_0CA1)) < self.chance
+    }
+}
+
 impl Default for VolcanoParams {
     fn default() -> Self {
         Self {
-            enabled: true,
+            chance: 0.6,
             radius: 190.0,
             height: 95.0,
             crater_fraction: 0.24,
@@ -217,7 +231,7 @@ impl Heightfield {
             volcano: None,
         };
 
-        if params.volcano.enabled {
+        if params.volcano.rolled_for(params.seed) {
             field.volcano = field.raise_volcano(&params.volcano, params.seed);
         }
 
@@ -284,12 +298,18 @@ impl Heightfield {
     /// that the cone's whole base sits on dry land.
     fn find_volcano_site(&self, params: &VolcanoParams, seed: u32) -> Option<Vec2> {
         let max_radius = WORLD_SIZE * 0.5 - params.radius - 60.0;
+        // Fractions of the island rather than fixed metres: hard-coded distances
+        // were tuned for a 2 km world and silently searched only the inner half
+        // of a 3 km one, which parked the volcano among the central peaks
+        // instead of giving it open ground.
+        let near = WORLD_SIZE * 0.09;
+        let span = WORLD_SIZE * 0.33;
 
         let mut best: Option<(f32, Vec2)> = None;
 
         for attempt in 0..512u32 {
             let angle = unit(hash3(seed, attempt, 0x1707_0001)) * std::f32::consts::TAU;
-            let distance = 180.0 + unit(hash3(seed, attempt, 0x1707_0002)) * 540.0;
+            let distance = near + unit(hash3(seed, attempt, 0x1707_0002)) * span;
             if distance > max_radius {
                 continue;
             }
@@ -491,4 +511,63 @@ impl Surface {
 fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A volcano roll that ignored the seed, or clustered, would quietly make
+    /// every island look the same — and four consecutive seeds all rolling one
+    /// is not enough evidence by eye.
+    #[test]
+    fn volcano_chance_is_honoured_across_seeds() {
+        const SEEDS: u32 = 4096;
+
+        for (chance, tolerance) in [(0.0, 0.0), (0.25, 0.03), (0.6, 0.03), (1.0, 0.0)] {
+            let params = VolcanoParams {
+                chance,
+                ..VolcanoParams::default()
+            };
+            let hits = (0..SEEDS)
+                .filter(|&seed| params.rolled_for(seed.wrapping_mul(2_654_435_761)))
+                .count();
+            let rate = hits as f32 / SEEDS as f32;
+
+            assert!(
+                (rate - chance).abs() <= tolerance,
+                "chance {chance} produced {rate} over {SEEDS} seeds",
+            );
+        }
+    }
+
+    /// The grid constants have to agree with the world size, or the last strip
+    /// of the island is generated but never meshed.
+    #[test]
+    fn grid_matches_world_size() {
+        assert_eq!(GRID_CELLS as f32 * GRID_SPACING, WORLD_SIZE);
+    }
+
+    /// Drop zones must be on dry, walkable land — the player spawns there with
+    /// no chance to react.
+    #[test]
+    fn drop_zone_is_on_land() {
+        for seed in [0xC0FFEE, 1, 7919, 0x5EED, 123_456] {
+            let params = TerrainParams {
+                seed,
+                ..TerrainParams::default()
+            };
+            let field = Heightfield::generate(&params);
+            let spot = field.find_drop_zone();
+
+            assert!(
+                spot.y > SEA_LEVEL,
+                "seed {seed} dropped the player at {spot:?}, which is under water",
+            );
+            assert!(
+                (field.height_at(spot.x, spot.z) - spot.y).abs() < 0.5,
+                "seed {seed} dropped the player off the ground surface",
+            );
+        }
+    }
 }

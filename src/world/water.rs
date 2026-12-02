@@ -21,8 +21,11 @@ fn spawn_water(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    // Extends well past the island so the player never sees the water's edge.
-    let extent = WORLD_SIZE * 3.0;
+    // Far enough out that the plane's own square corner is never visible, even
+    // from an aerial vantage with the fog pushed back. It is one quad, so the
+    // size costs nothing; the previous 3× was visible as a hard edge against
+    // the sky once the island grew and the fog moved out with it.
+    let extent = WORLD_SIZE * 12.0;
 
     commands.spawn((
         Mesh3d(meshes.add(Plane3d::default().mesh().size(extent, extent))),

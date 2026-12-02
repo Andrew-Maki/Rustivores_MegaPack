@@ -23,7 +23,7 @@ use bevy::prelude::*;
 use foliage::FoliageParams;
 use heightfield::{Heightfield, TerrainParams};
 use terrain::DropZone;
-use volcano::LavaParams;
+use volcano::{LavaHazard, LavaParams};
 
 /// Marker for every entity the world builder owns.
 ///
@@ -115,6 +115,7 @@ fn build_world(
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut field: ResMut<Heightfield>,
     mut drop_zone: ResMut<DropZone>,
+    mut hazard: ResMut<LavaHazard>,
     mut rebuild: ResMut<WorldRebuild>,
     terrain_params: Res<TerrainParams>,
     foliage_params: Res<FoliageParams>,
@@ -152,7 +153,7 @@ fn build_world(
         &foliage_params,
         drop_zone.0,
     );
-    volcano::spawn_lava(
+    *hazard = volcano::spawn_lava(
         &mut commands,
         &mut meshes,
         &mut materials,

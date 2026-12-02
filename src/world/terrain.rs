@@ -14,13 +14,14 @@ use crate::util::{hash_grid, unit};
 
 use super::WorldEntity;
 use super::heightfield::{
-    GRID_SPACING, Heightfield, Surface, TerrainParams, WORLD_MIN,
+    GRID_CELLS, GRID_SPACING, Heightfield, Surface, TerrainParams, WORLD_MIN,
 };
 
 /// Grid cells per chunk edge. At 4 m spacing this is a 128 m chunk.
 const CHUNK_CELLS: usize = 32;
-/// Chunks per world edge.
-const CHUNKS_PER_SIDE: usize = 16;
+/// Chunks per world edge. Derived, not written down: a mismatch with the grid
+/// would silently leave a strip of the island unmeshed.
+const CHUNKS_PER_SIDE: usize = GRID_CELLS / CHUNK_CELLS;
 
 /// Vertex stride per LOD. Must divide `CHUNK_CELLS`.
 const LOD_STRIDES: [usize; 4] = [1, 2, 4, 8];

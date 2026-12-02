@@ -10,6 +10,8 @@ use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, GlobalAmbient
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
+use super::heightfield::WORLD_SIZE;
+
 /// Lighting and haze, exposed for the dev panel. Colours are sRGB triples
 /// because that is what an egui colour picker edits directly.
 #[derive(Resource, Clone, Debug)]
@@ -45,8 +47,12 @@ impl Default for SkyParams {
             ambient_color: [0.68, 0.78, 0.95],
             sky_color: [0.58, 0.72, 0.86],
             fog_color: [0.69, 0.79, 0.90],
-            fog_start: 450.0,
-            fog_end: 1850.0,
+            // Proportional to the island rather than fixed metres. These were
+            // once 450 m and 1850 m, tuned by eye on a 2 km island; growing the
+            // world to 3 km left the far side of it lost in haze and an aerial
+            // view of the whole thing impossible.
+            fog_start: WORLD_SIZE * 0.22,
+            fog_end: WORLD_SIZE * 0.95,
             shadow_distance: 700.0,
         }
     }

@@ -8,6 +8,9 @@
 //! cargo run -- --shot --view-volcano   # aerial vantage over the volcano
 //! cargo run -- --shot --dev-panel      # with the tuning panel open
 //! cargo run -- --regen-test            # regenerate the island repeatedly
+//! cargo run -- --aerial                # look at the whole island from above
+//! cargo run -- --lava-test             # verify that lava kills
+//! cargo run -- --seed 2                # pin a specific island
 //! ```
 //!
 //! `--shot` exits once the file is on disk. An automated check that waits for a
@@ -18,9 +21,10 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::player::{Player, PlayerParams};
+use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::WorldRebuild;
-use crate::world::heightfield::{Heightfield, TerrainParams};
+use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
+use crate::world::sky::SkyParams;
 
 const SHOT_DIR: &str = "userdata/screenshots";
 /// Delay before the automatic capture. Long enough for terrain to mesh, assets
@@ -40,6 +44,11 @@ struct FrameVolcano {
     done: bool,
 }
 
+#[derive(Resource)]
+struct FrameIsland {
+    done: bool,
+}
+
 /// Drives `--regen-test`: a handful of fresh islands, one screenshot each, to
 /// exercise the rebuild path (clearing the old world, regenerating mid-frame,
 /// and putting the player back on solid ground) without a human clicking.
@@ -50,12 +59,47 @@ struct RegenTest {
     shot_pending: bool,
 }
 
+/// Drives `--lava-test`: stand the player in the crater and let the hazard
+/// kill them. The one way to verify a gameplay rule that cannot be clicked
+/// from a screenshot script.
+#[derive(Resource)]
+struct LavaTest {
+    placed: bool,
+}
+
+/// Whether this is an unattended run: one of the flags that drives itself and
+/// exits on its own.
+///
+/// Such a run must not take the mouse or the keyboard focus. Locking the cursor
+/// for a test the human did not ask to watch takes their pointer away from
+/// whatever they were doing until the process exits — which is exactly what it
+/// did before this existed.
+pub fn is_automated() -> bool {
+    std::env::args().any(|arg| matches!(arg.as_str(), "--shot" | "--regen-test" | "--lava-test"))
+}
+
 pub struct DevToolsPlugin;
 
 impl Plugin for DevToolsPlugin {
     fn build(&self, app: &mut App) {
         let args: Vec<String> = std::env::args().collect();
         let has = |name: &str| args.iter().any(|arg| arg == name);
+
+        // `--seed N` pins the island, which is how a specific case — an island
+        // with no volcano, a bad drop zone — gets reproduced on demand. Runs
+        // before the world is built, so it simply replaces the default params.
+        if let Some(seed) = args
+            .iter()
+            .position(|arg| arg == "--seed")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|value| value.parse::<u32>().ok())
+        {
+            info!("--seed: generating island {seed}");
+            app.insert_resource(TerrainParams {
+                seed,
+                ..default()
+            });
+        }
 
         if has("--shot") {
             app.init_resource::<AutoShot>()
@@ -65,6 +109,10 @@ impl Plugin for DevToolsPlugin {
             app.insert_resource(FrameVolcano { done: false })
                 .add_systems(Update, frame_volcano);
         }
+        if has("--aerial") {
+            app.insert_resource(FrameIsland { done: false })
+                .add_systems(Update, frame_island);
+        }
         if has("--regen-test") {
             app.insert_resource(RegenTest {
                 remaining: 3,
@@ -73,7 +121,76 @@ impl Plugin for DevToolsPlugin {
             })
             .add_systems(Update, regen_test);
         }
+        if has("--lava-test") {
+            app.insert_resource(LavaTest { placed: false })
+                .add_systems(Update, lava_test);
+        }
         app.add_systems(Update, manual_screenshot);
+    }
+}
+
+/// Put the player in the crater after a second, then report their health every
+/// frame it changes until they die and respawn.
+fn lava_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    params: Res<PlayerParams>,
+    vitals: Res<PlayerVitals>,
+    mut state: ResMut<LavaTest>,
+    mut exit: MessageWriter<AppExit>,
+    player: Single<(&mut Player, &mut Transform)>,
+) {
+    let now = time.elapsed_secs();
+
+    if !state.placed {
+        if now < 1.0 {
+            return;
+        }
+        state.placed = true;
+
+        let Some(site) = field.volcano().copied() else {
+            warn!("--lava-test: this island has no volcano — reroll the seed");
+            exit.write(AppExit::Success);
+            return;
+        };
+
+        let (mut player, mut transform) = player.into_inner();
+        player.noclip = false;
+        player.vertical_velocity = 0.0;
+        transform.translation = Vec3::new(
+            site.center.x,
+            field.height_at(site.center.x, site.center.y) + player.eye_height,
+            site.center.y,
+        );
+        info!(
+            "--lava-test: standing in the crater at {:.0}, {:.0}",
+            site.center.x, site.center.y
+        );
+        return;
+    }
+
+    if vitals.burning_for > 0.0 {
+        info!(
+            "--lava-test: burning for {:.2} s, health {:.0}",
+            vitals.burning_for, vitals.health
+        );
+        return;
+    }
+
+    // Burning stopped and health is full again: the hazard killed us and the
+    // respawn put us somewhere safe, which is the whole behaviour under test.
+    if now > 2.0 {
+        let survived = (vitals.health - params.max_health).abs() < 0.01;
+        info!(
+            "--lava-test: no longer burning, health {:.0} — {}",
+            vitals.health,
+            if survived {
+                "died and respawned"
+            } else {
+                "never took damage, THIS IS A FAILURE"
+            }
+        );
+        exit.write(AppExit::Success);
     }
 }
 
@@ -93,7 +210,8 @@ fn frame_volcano(
     state.done = true;
 
     let Some(site) = field.volcano().copied() else {
-        warn!("--view-volcano: this island has no volcano");
+        warn!("--view-volcano: this island has no volcano, showing it from above instead");
+        aerial_vantage(&field, params.stand_eye_height, player);
         return;
     };
 
@@ -103,19 +221,69 @@ fn frame_volcano(
     let spot = site.center + Vec2::from_angle(0.9) * site.radius * 2.4;
     let eye = Vec3::new(spot.x, site.rim_height + 95.0, spot.y);
     let target = Vec3::new(site.center.x, site.crater_floor, site.center.y);
-    let direction = (target - eye).normalize();
 
+    place_camera(player, params.stand_eye_height, eye, target);
+    info!("--view-volcano: watching from {:.0}, {:.0}", spot.x, spot.y);
+}
+
+/// Look at the whole island from one corner — the vantage for judging terrain
+/// shape, coastline and forest cover, and the fallback when there is no
+/// volcano to frame.
+///
+/// Pushes the fog back, because at this range the haze hides exactly what the
+/// view exists to show. This is a diagnostic vantage, not a representative
+/// one: do not judge the game's look from it.
+fn frame_island(
+    mut state: ResMut<FrameIsland>,
+    mut sky: ResMut<SkyParams>,
+    field: Res<Heightfield>,
+    params: Res<PlayerParams>,
+    player: Single<(&mut Player, &mut Transform)>,
+) {
+    if state.done {
+        return;
+    }
+    state.done = true;
+
+    sky.fog_start = WORLD_SIZE * 1.5;
+    sky.fog_end = WORLD_SIZE * 3.0;
+
+    aerial_vantage(&field, params.stand_eye_height, player);
+}
+
+fn aerial_vantage(
+    field: &Heightfield,
+    eye_height: f32,
+    player: Single<(&mut Player, &mut Transform)>,
+) {
+    let centre = Vec2::ZERO;
+    let back = Vec2::from_angle(0.8) * WORLD_SIZE * 0.52;
+    let eye = Vec3::new(back.x, 900.0, back.y);
+    let target = Vec3::new(centre.x, field.height_at(centre.x, centre.y), centre.y);
+
+    place_camera(player, eye_height, eye, target);
+    info!("aerial vantage from {:.0}, {:.0}", back.x, back.y);
+}
+
+/// Point the camera at something, in flight mode so gravity cannot drag it out
+/// of frame before a capture fires.
+fn place_camera(
+    player: Single<(&mut Player, &mut Transform)>,
+    eye_height: f32,
+    eye: Vec3,
+    target: Vec3,
+) {
+    let direction = (target - eye).normalize();
     let (mut player, mut transform) = player.into_inner();
+
     player.noclip = true;
     let horizontal = Vec2::new(direction.x, direction.z).normalize_or(Vec2::NEG_Y);
     player.yaw = (-horizontal.x).atan2(-horizontal.y);
     player.pitch = direction.y.asin();
-    player.eye_height = params.stand_eye_height;
+    player.eye_height = eye_height;
 
     transform.translation = eye;
     transform.rotation = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
-
-    info!("--view-volcano: watching from {:.0}, {:.0}", spot.x, spot.y);
 }
 
 fn manual_screenshot(mut commands: Commands, keys: Res<ButtonInput<KeyCode>>) {
@@ -210,5 +378,13 @@ fn capture(commands: &mut Commands, path: &str) {
     info!("saving screenshot to {path}");
     commands
         .spawn(Screenshot::primary_window())
-        .observe(save_to_disk(path.to_string()));
+        // The owned `String` is not redundant, whatever clippy says: the
+        // observer `save_to_disk` returns is an `impl FnMut`, which under
+        // edition 2024 captures the lifetime of its argument, so passing `&str`
+        // fails with "borrowed data escapes outside of function". Verified by
+        // trying it.
+        .observe(save_to_disk(
+            #[allow(clippy::unnecessary_to_owned)]
+            path.to_string(),
+        ));
 }

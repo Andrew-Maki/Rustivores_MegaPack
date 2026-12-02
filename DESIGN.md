@@ -25,6 +25,8 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Perf floor | 1080p @ 60 fps on Intel UHD integrated graphics |
 | Perf ceiling | Scales up automatically on discrete GPUs |
 | Tuning | Hot-reloaded data files + in-game panel. **Never** source edits. |
+| Island size | 3 km square |
+| Publication | Stays local until the gameplay of all three settings — islands, glacier, Detroit — is finalised. Nothing is pushed before then. |
 
 ### Two modes, one engine
 
@@ -60,15 +62,29 @@ scripted beat: predator navigation is driven by body-size volume tests
 against the navmesh, so any sufficiently tight or elevated space is genuinely
 safe, including ones we never explicitly designed as such.
 
-**Every island has an active volcano.** Placed randomly per seed, it is cut
-into the heightfield rather than dropped on as a prop, so terrain collision,
-foliage exclusion, surface classification and the minimap all understand it
-with no special cases. A molten crater and a lava flow traced down the real
-downhill gradient sit on top. Siting is scored rather than filtered — a
-volcano lost among the island's peaks is not a landmark, so candidates are
-ranked on how far they tower over their surroundings.
+**Volcanoes are randomised per island.** Some seeds have one, some do not —
+a landmark that is always present stops being a landmark. When one is placed
+it is cut into the heightfield rather than dropped on as a prop, so terrain
+collision, foliage exclusion, surface classification and the minimap all
+understand it with no special cases. A molten crater and a lava flow traced
+down the real downhill gradient sit on top. Siting is scored rather than
+filtered — a volcano lost among the island's peaks is not a landmark, so
+candidates are ranked on how far they tower over their surroundings.
+
+**Lava is lethal.** Walking into the crater or across the flow kills you in
+about a second and a half. It is the one environmental hazard on the islands,
+and it exists partly to make the volcano mean something tactically: a predator
+chasing you across the flank is a situation with two ways to die.
 
 The Detroit generator never places one.
+
+### Island size
+
+3 km square, chosen as a compromise: 2 km read as smaller than the originals
+felt, and cost scales quadratically with the edge length — grid memory,
+generation time and foliage count all go up by the square. At 3 km an island
+generates in roughly 200 ms, which keeps the dev panel's regenerate button
+responsive enough to tune with.
 
 ### 3. The glacier island (Ice Age era)
 
@@ -89,21 +105,61 @@ place without being a replica.
 
 ## Species
 
-Rosters are a **design choice, not a reconstruction** — I have not verified
-the exact creature lists of the originals, and the Cityscape lineup in
-particular is treated as our own selection of urban-appropriate species.
+Rosters follow the source games, per the lists at
+[TV Tropes — Characters/Carnivores](https://tvtropes.org/pmwiki/pmwiki.php/Characters/Carnivores)
+and [Wikipedia — Carnivores: Cityscape](https://en.wikipedia.org/wiki/Carnivores:_Cityscape).
+
+**What we take and what we do not.** These are real extinct taxa —
+*Ceratosaurus* is a fact, not anyone's intellectual property, and modelling
+one ourselves from CC0 references is fine. The source games' invented proper
+nouns are a different matter and are not used: not the planet's name, not the
+hunting corporation, not map or character names. Our own naming throughout.
 
 Each species is a data file, not code: body dimensions, mass, locomotion
 speeds, senses (visual acuity and arc, scent sensitivity, hearing range),
 temperament thresholds, herd behaviour, and trophy value.
 
-- **Mesozoic islands** — raptor packs, mid-size theropods, apex predators,
-  and herding herbivores that are dangerous mainly when provoked or when
-  you are caught between a parent and its young.
-- **Glacier island** — mammoth, sabre-tooth cats, woolly rhinoceros, giant
-  deer, pack hunters.
-- **Detroit** — fast pack raptors exploiting alleys and stairwells, a flyer
-  that owns the rooftops, and one apex predator used as a set piece.
+### Islands (Carnivores 1998 / Carnivores 2 1999)
+
+Herbivores, roughly in order of difficulty: **Stegosaurus**,
+**Ankylosaurus**, **Pachycephalosaurus**, **Parasaurolophus**,
+**Triceratops**, **Chasmosaurus**. The ceratopsians are the dangerous ones —
+they charge when wounded rather than fleeing.
+
+Predators: **Allosaurus** (the entry-level carnivore, and spawns whether or
+not you are hunting it), **Velociraptor** (small, fast, the first real
+threat), **Spinosaurus**, **Ceratosaurus** (attacks without warning), and
+**Tyrannosaurus rex** as the apex — extreme senses, will cross an entire
+island to reach you.
+
+Ambient, unhuntable: **Moschops**, **Dimetrodon**, **Gallimimus**,
+**Brachiosaurus**, **Dimorphodon**, **Pteranodon**.
+
+### Glacier (Carnivores: Ice Age 2001)
+
+Quarry: **Megacerops**, **wild boar**, **dire wolf**, **woolly rhinoceros**,
+**Megaloceros**, **Smilodon**, **woolly mammoth**, **cave bear**,
+**Gastornis**, and the **Yeti** as the bonus animal — a cryptid rather than
+an extinct species, and the hardest hunt in the setting. The mobile ports add
+**Titanis**, **Paraceratherium**, **Doedicurus**, **Hyaenodon** and
+**Andrewsarchus**, which are a good second wave if the roster needs
+extending.
+
+Ambient: **Archaeopteryx**.
+
+### Detroit (Carnivores: Cityscape 2002)
+
+Cityscape's five dinosaurs are the ones loose in the city:
+**Coelophysis** (fastest, weakest, attacks in numbers), **Oviraptor** (also
+mobs the player), **Nanotyrannus** (fast and strong), **Suchomimus** (the
+all-rounder), and **Giganotosaurus** (strongest and slowest).
+
+Ambient: **Alphadon** at street and sewer level, **Tapejara** on the
+rooftops, **Tylosaurus** in the water.
+
+Cityscape also let you *play as* a dinosaur against human agents. That is a
+mode decision rather than a species one, and it is deferred — noted here
+because the roster above is exactly the set it would need.
 
 ## Weapons & gear
 
@@ -111,6 +167,12 @@ Weapons span the eras and modes: a sidearm, shotgun, bolt-action and
 semi-automatic rifles, a crossbow for silent kills, and a tranquiliser rifle
 for tag objectives. Hunt mode restricts loadout slots hard; Siege mode opens
 them up.
+
+Siege mode's armoury follows Cityscape's: a pistol with unlimited ammunition
+as the fallback, shotgun, sniper rifle, assault rifle, a high-energy rifle,
+and a grenade launcher, plus night-vision and thermal optics. Thermal is the
+interesting one, because it interacts with our perception model in both
+directions.
 
 Gear is about information and survival: binoculars and rangefinder, a motion
 tracker, scent masking, a decoy caller, a thermal scope, a flare, and a

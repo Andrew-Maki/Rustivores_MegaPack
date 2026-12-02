@@ -18,6 +18,10 @@ fn main() {
             primary_window: Some(Window {
                 title: "Rustivores MegaPack".into(),
                 resolution: (1600u32, 900u32).into(),
+                // Unattended runs stay out of the way: no keyboard focus, and
+                // (see `PlayerPlugin`) no cursor grab either, so a screenshot
+                // or a self-test does not interrupt whatever is on screen.
+                focused: !devtools::is_automated(),
                 ..default()
             }),
             ..default()

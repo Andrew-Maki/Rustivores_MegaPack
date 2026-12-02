@@ -3,8 +3,10 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-02**. Milestone **M1 complete** plus the **dev tuning
-panel**, committed locally, **nothing pushed yet**.
+Last session: **2026-12-02**. Milestone **M1 complete**, plus the **dev tuning
+panel**, a **3 km island**, **randomised volcanoes** and **lethal lava**.
+Committed locally, **nothing pushed** — and by decision, nothing will be until
+the gameplay of all three settings is finalised.
 
 ---
 
@@ -18,12 +20,13 @@ Local commits on `main`:
 | `61eb445` | M1: procedural island, plants, volcano, dev tooling |
 | `3b2f62a` | Resume notes, line-ending normalisation |
 | `933d870` | CLAUDE.md |
-| _latest_ | Dev tuning panel, rebuildable world, input ownership fix |
+| `ebfddc2` | Dev tuning panel, rebuildable world, input ownership fix |
+| _latest_ | 3 km island, randomised volcanoes, lethal lava, verified rosters |
 
-`git remote` is already set to
-`https://github.com/Andrew-Maki/Rustivores_MegaPack.git`, but **nothing has
-been pushed** — that is waiting on an explicit go-ahead, since the first
-commit sets the repo's public face.
+`git remote` is set to
+`https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
+been pushed**. That is now a recorded decision rather than an open question:
+publication waits until the islands, the glacier and Detroit all play.
 
 ### Verify it still works
 
@@ -32,24 +35,38 @@ cd C:\tools\rustivores
 cargo run
 ```
 
-Expect a window, a green island with palms and conifers, ~60 fps, and an
-NVIDIA RTX A2000 adapter line in the HUD. Rebuilds of our own code take
-~15 s; Bevy itself is cached.
+Expect a window, a green 3 km island with palms and conifers, 60–70 fps, and
+an NVIDIA RTX A2000 adapter line in the HUD. The island builds in ~220 ms:
+576 chunks and around 20,000 foliage entities. Rebuilds of our own code take
+~15 s; Bevy itself is cached. `cargo test` runs three generation tests.
 
 Controls: `WASD` move, `Shift` sprint, `Ctrl` crouch, `Space` jump,
 `F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc` release mouse.
+With the panel open, **right-drag to look** — see Input ownership below.
 
 ```sh
 cargo run -- --shot            # screenshot to userdata/screenshots/auto.png, then exits
-cargo run -- --view-volcano    # start airborne, overlooking the volcano
+cargo run -- --view-volcano    # airborne, overlooking the volcano
+cargo run -- --aerial          # the whole island from above, fog pushed back
 cargo run -- --dev-panel       # start with the tuning panel open
 cargo run -- --regen-test      # regenerate the island 3× with shots, then exits
+cargo run -- --lava-test       # stand in the crater and verify lava kills
+cargo run -- --seed 2          # pin a specific island (2 and 3 have no volcano)
 ```
 
 `--shot --view-volcano` together is the fastest way to eyeball a terrain or
-lighting change without flying there by hand. **`--shot` now exits on its
-own**; it used to leave the window open forever, which makes an "automated"
-check into a babysitting job.
+lighting change without flying there by hand; `--shot --aerial` is the one for
+judging terrain shape and coastline.
+
+**Two rules these flags exist to enforce, both learned the hard way:**
+
+1. **`--shot` exits on its own.** It used to leave the window open forever,
+   turning an "automated" check into a babysitting job — twelve minutes of one
+   session went to watching an idle window.
+2. **Unattended runs (`--shot`, `--regen-test`, `--lava-test`) never take the
+   mouse or the keyboard focus.** They skip the cursor grab and spawn the
+   window unfocused. Before that, every automated run locked the pointer away
+   from whatever the human was doing until the process exited.
 
 ---
 
@@ -98,10 +115,10 @@ src/
   main.rs              app + plugin registration
   util.rs              position hashing (deterministic variation)
   devpanel.rs          F1 tuning panel: a slider for every tunable
-  devtools.rs          screenshots, --shot, --view-volcano, --regen-test
+  devtools.rs          screenshots and the self-driving verification flags
   hud.rs               fps / adapter / position / surface readout
   player/mod.rs        first-person controller, heightfield collision, noclip,
-                       UiFocus (what the UI has taken from the player)
+                       UiFocus (what the UI has taken), PlayerVitals, lava burns
   world/
     mod.rs             build_world: the one place the island is generated
     heightfield.rs     THE source of truth: island generation, volcano
@@ -109,7 +126,7 @@ src/
     terrain.rs         chunked meshing, 4 LODs, DropZone resource
     plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer
     foliage.rs         scatter rules and placement
-    volcano.rs         crater lava, flow tracing, emissive animation
+    volcano.rs         crater lava, flow tracing, emissive animation, LavaHazard
     sky.rs             sun, ambient, distance fog — all applied live
     water.rs           sea plane
 ```
@@ -135,9 +152,9 @@ dependency order, all inside one system body. Consequences worth knowing:
 - Everything generated carries the `WorldEntity` marker. A rebuild despawns
   all of them first. **Anything you spawn from terrain data must carry it**
   or it will survive as a ghost of the previous island.
-- A full rebuild — 9,000-odd entities cleared, terrain remeshed at 4 LODs,
-  forest rescattered, lava re-traced — takes **~90 ms**. Cheap enough that the
-  panel can regenerate on slider release.
+- A full rebuild — 22,000-odd entities cleared, 576 chunks remeshed at 4 LODs,
+  forest rescattered, lava re-traced — takes **~200 ms** at 3 km. Cheap enough
+  that the panel can regenerate on slider release.
 
 ### Live versus structural parameters
 
@@ -184,7 +201,9 @@ Visual, in rough order of payoff:
 4. **Terrain detail is limited by a 4 m grid**, so features smaller than ~8 m
    cannot exist in geometry. Normal maps are the cheap answer.
 5. **Lava is a scrolling UV + emissive pulse**, not a flow shader. Reads fine
-   at distance, thin up close. No steam where it meets the sea.
+   at distance, thin up close. No steam where it meets the sea. It is lethal
+   to stand in, but there is no visual or audio feedback for burning beyond a
+   HUD line.
 6. **No audio at all yet** — including the SFX/music buses and their toggles,
    which are a stated requirement.
 
@@ -194,11 +213,32 @@ Dev panel limitations, all deliberate:
    their `Default`. Presets — save/load a named set of params as RON under
    `userdata/` — are the obvious next step and would make the panel a design
    tool rather than an exploration toy.
-8. **Only `--regen-test` exercises the panel automatically.** Nothing clicks a
-   slider in CI; the widgets themselves were verified by hand and by
-   screenshot.
-9. **`WORLD_SIZE` and the grid constants are still constants**, so island size
-   is the one structural value the panel cannot touch (see open question 4).
+8. **Nothing clicks a slider automatically.** `--regen-test` and `--lava-test`
+   drive the systems behind the panel, not the widgets; those were verified by
+   hand and by screenshot.
+9. **`WORLD_SIZE` and the grid constants are still constants.** Island size is
+   the one structural value the panel cannot touch, by design — it is a
+   decision in DESIGN.md, not a knob.
+
+Found while scaling up to 3 km, worth knowing:
+
+10. **Scale-dependent constants are a recurring trap.** Three were tuned by eye
+    on a 2 km island and silently went wrong at 3 km: the volcano siting search
+    radius (only searched the inner half of the island, parking the cone among
+    the central peaks), the fog distances (the far side of the island vanished
+    into haze), and `CHUNKS_PER_SIDE` (now derived from `GRID_CELLS`, with a
+    test asserting the grid matches the world size). **Anything expressed in
+    metres is suspect; prefer a fraction of `WORLD_SIZE`.** Expect more of
+    these in `find_drop_zone`'s ring spacing and the LOD distances.
+11. **The square edge of the seabed is visible from the air** with the fog
+    pushed back, because the heightfield is a bounded 3 km square with open
+    water beyond it. Invisible in play — fog hides it at ground level — so it
+    is only a defect in the `--aerial` diagnostic view. A sloped-off apron
+    around the grid edge would fix it if an aerial map view ever ships.
+12. **Island interiors read as uniform ridged terrain** — few flat valleys or
+    plains, which hurts both readability and stalking gameplay. This is a
+    tuning job, and it is exactly what the panel is for: the `base`/`ridge`
+    frequency and `ridge_strength` sliders are the levers.
 
 ---
 
@@ -211,10 +251,11 @@ selection, and flight-versus-pursuit from temperament data. It is the
 foundation both Hunt and Siege modes sit on, so it is worth building
 carefully rather than fast.
 
-The panel that M2 needed now exists, so the order is:
+The panel that M2 needed now exists, and the rosters are settled, so:
 
 1. **CC0 asset pipeline** — the first real creature mesh, plus `CREDITS.md`
-   discipline. M2 needs something to animate.
+   discipline. M2 needs something to animate. Start with one island predator;
+   `Allosaurus` is the obvious first, being the entry-level carnivore.
 2. **M2 systems**, tuned through the panel. New behaviour params go in a
    `Resource` with `Default` and get a section in `devpanel.rs`; keep the
    live-versus-structural split in mind.
@@ -225,20 +266,36 @@ without them a good set of tuned numbers is lost the moment the game closes.
 
 ---
 
-## 6. Open questions
+## 6. Decisions taken, and what is still open
 
-1. **Push to GitHub now?** Local commits are ready; the remote is configured.
-   Needs a yes.
-2. **Species rosters.** `DESIGN.md` records them as our own design choices,
-   not reconstructions — the exact creature lists of the originals,
-   especially Cityscape's, were not reliably recalled and were not verified.
-   If specific animals from any of the four games are wanted, name them.
-3. **Volcano behaviour.** Currently a static landmark that is always present
-   on an island. Open: should it ever erupt, should lava be lethal to walk
-   into, and should some islands simply not have one? (The panel can already
-   turn it off per island.)
-4. **Island size.** 2 km square. The originals felt larger. Changing it means
-   `WORLD_SIZE` plus the grid constants, and it costs memory and generation
-   time quadratically — a 4 km island would be ~360 ms to build rather than
-   ~90 ms, which is still tolerable. Worth deciding before content is built
-   on top.
+All four questions that were open yesterday are now settled, 2026-12-02:
+
+1. **Publication.** Nothing is pushed until the gameplay of the Ice Age, the
+   Cityscape and the tropical island settings is finalised. Recorded in
+   DESIGN.md's locked decisions. Keep committing locally.
+2. **Species rosters.** Taken from the source games, per the lists at
+   [TV Tropes](https://tvtropes.org/pmwiki/pmwiki.php/Characters/Carnivores)
+   and [Wikipedia](https://en.wikipedia.org/wiki/Carnivores:_Cityscape), and
+   written into DESIGN.md per setting. These are real extinct taxa, which are
+   nobody's IP; the games' invented proper nouns — the planet, the hunting
+   corporation, map and character names — are **not** used, and ours should be
+   our own.
+3. **Volcanoes and lava.** Volcanoes are rolled per seed (`VolcanoParams::
+   chance`, default 0.6, so ~40% of islands have none) and lava is lethal
+   (~1.5 s to kill). `LavaHazard` holds the crater and the traced flow
+   centreline so the contact test reads the same geometry the renderer drew;
+   `cargo run -- --lava-test` proves it still kills. Eruptions remain
+   unimplemented and unasked-for.
+4. **Island size.** 3 km square. Builds in ~220 ms, 60–70 fps on the A2000.
+
+Still genuinely open:
+
+1. **Perf on the floor spec.** Everything above was measured on the RTX A2000.
+   The stated floor is 1080p/60 on Intel UHD integrated graphics, and a 3 km
+   island with ~20,000 foliage entities has never been run on it. This needs
+   testing on the iGPU before more content lands on the current scale.
+2. **Should volcano-free islands get a different landmark?** 40% of islands now
+   have no focal feature at all, which may make them feel samey.
+3. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
+   five city dinosaurs against human agents. The roster is recorded for it, but
+   whether the mode is in scope is undecided.

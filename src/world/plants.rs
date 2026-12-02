@@ -48,8 +48,8 @@ impl MeshBuilder {
     pub fn build(self) -> Mesh {
         let mut normals = vec![Vec3::ZERO; self.positions.len()];
 
-        for tri in self.indices.chunks_exact(3) {
-            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+        for &[a, b, c] in self.indices.as_chunks::<3>().0 {
+            let (a, b, c) = (a as usize, b as usize, c as usize);
             let face = (self.positions[b] - self.positions[a])
                 .cross(self.positions[c] - self.positions[a]);
             normals[a] += face;

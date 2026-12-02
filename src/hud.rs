@@ -9,7 +9,7 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 
-use crate::player::Player;
+use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::terrain::surface_name;
 
@@ -44,11 +44,14 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
+#[allow(clippy::too_many_arguments)]
 fn update_hud(
     diagnostics: Res<DiagnosticsStore>,
     adapter: Res<RenderAdapterInfo>,
     field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
+    params: Res<PlayerParams>,
+    vitals: Res<PlayerVitals>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
@@ -76,6 +79,20 @@ fn update_hud(
             ground,
             surface_name(surface),
             if player.grounded { "" } else { "   [airborne]" },
+        ));
+    }
+
+    // Only shown once something has hurt you, so the readout stays quiet in
+    // normal play but is unmissable while you are standing in lava.
+    if vitals.health < params.max_health {
+        out.push_str(&format!(
+            "health {:>3.0}%{}\n",
+            vitals.health / params.max_health * 100.0,
+            if vitals.burning_for > 0.0 {
+                "   *** BURNING ***"
+            } else {
+                ""
+            },
         ));
     }
 

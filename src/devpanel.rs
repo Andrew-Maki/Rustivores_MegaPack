@@ -24,7 +24,7 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::devtools;
-use crate::player::{self, PlayerParams, UiFocus};
+use crate::player::{self, PlayerParams, PlayerVitals, UiFocus};
 use crate::world::foliage::FoliageParams;
 use crate::world::heightfield::{TerrainParams, VolcanoParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
@@ -150,6 +150,7 @@ fn panel_ui(
     mut lava: ResMut<LavaParams>,
     mut sky: ResMut<SkyParams>,
     mut movement: ResMut<PlayerParams>,
+    mut vitals: ResMut<PlayerVitals>,
     drop_zone: Res<DropZone>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
@@ -245,11 +246,16 @@ fn panel_ui(
 
             egui::CollapsingHeader::new("Volcano").show(ui, |ui| {
                 let volcano = &mut terrain.volcano;
-                released |= ui.checkbox(&mut volcano.enabled, "has a volcano").changed();
+                released |= slide(ui, &mut volcano.chance, 0.0..=1.0, "chance per island", "");
                 released |= slide(ui, &mut volcano.radius, 60.0..=500.0, "base radius", " m");
                 released |= slide(ui, &mut volcano.height, 20.0..=260.0, "cone height", " m");
                 released |= slide(ui, &mut volcano.crater_fraction, 0.05..=0.60, "crater fraction", "");
                 released |= slide(ui, &mut volcano.crater_depth, 0.0..=120.0, "crater depth", " m");
+                ui.label(if stats.has_volcano {
+                    "this seed rolled a volcano"
+                } else {
+                    "this seed has no volcano — reroll the seed or raise the chance"
+                });
                 if ui.button("reset section").clicked() {
                     terrain.volcano = VolcanoParams::default();
                     released = true;
@@ -305,8 +311,8 @@ fn panel_ui(
                 slide(ui, &mut sky.shadow_distance, 100.0..=2000.0, "shadow distance", " m");
 
                 ui.add_space(4.0);
-                slide(ui, &mut sky.fog_start, 0.0..=2000.0, "fog start", " m");
-                slide(ui, &mut sky.fog_end, 100.0..=4000.0, "fog end", " m");
+                slide(ui, &mut sky.fog_start, 0.0..=3000.0, "fog start", " m");
+                slide(ui, &mut sky.fog_end, 100.0..=6000.0, "fog end", " m");
 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
@@ -324,7 +330,16 @@ fn panel_ui(
             });
 
             egui::CollapsingHeader::new("Lava").show(ui, |ui| {
-                ui.label("glow, pulse and light are live; the flow's shape needs a rebuild");
+                ui.label("glow, pulse, light and lethality are live; the flow's shape needs a rebuild");
+                ui.checkbox(&mut lava.lethal, "lava is lethal");
+                slide(ui, &mut lava.damage_per_second, 1.0..=300.0, "damage", "/s");
+                ui.label(format!(
+                    "{:.1} s to kill at {:.0} health",
+                    movement.max_health / lava.damage_per_second.max(0.001),
+                    movement.max_health,
+                ));
+
+                ui.add_space(4.0);
                 slide(ui, &mut lava.glow, 0.0..=6.0, "glow", "");
                 slide(ui, &mut lava.scroll_speed, 0.0..=1.0, "scroll speed", "");
                 slide_log(ui, &mut lava.crater_light, 10_000.0..=30_000_000.0, "light");
@@ -349,6 +364,16 @@ fn panel_ui(
                 slide(ui, &mut movement.stand_eye_height, 0.5..=3.0, "eye height", " m");
                 slide(ui, &mut movement.crouch_eye_height, 0.3..=2.0, "crouch eye", " m");
                 slide_log(ui, &mut movement.look_sensitivity, 0.0002..=0.02, "look sensitivity");
+
+                ui.add_space(4.0);
+                slide(ui, &mut movement.max_health, 10.0..=500.0, "max health", "");
+                ui.horizontal(|ui| {
+                    ui.label(format!("health now {:.0}", vitals.health));
+                    if ui.button("heal").clicked() {
+                        vitals.health = movement.max_health;
+                        vitals.burning_for = 0.0;
+                    }
+                });
 
                 if ui.button("reset section").clicked() {
                     *movement = PlayerParams::default();

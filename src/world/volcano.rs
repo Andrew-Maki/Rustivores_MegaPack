@@ -26,6 +26,12 @@ pub struct LavaParams {
     pub glow: f32,
     /// Lumens for the crater's light.
     pub crater_light: f32,
+    /// Whether standing in lava kills you.
+    pub lethal: bool,
+    /// Health per second lost while in contact with it. At the default health
+    /// of 100 this kills in about a second and a half — long enough to read as
+    /// a mistake you made, short enough that it is never survivable.
+    pub damage_per_second: f32,
 }
 
 impl Default for LavaParams {
@@ -37,7 +43,38 @@ impl Default for LavaParams {
             scroll_speed: 0.05,
             glow: 1.75,
             crater_light: 6_000_000.0,
+            lethal: true,
+            damage_per_second: 65.0,
         }
+    }
+}
+
+/// Where the lava actually is, in queryable form.
+///
+/// The meshes alone cannot answer "am I standing in lava" — the crater pool is
+/// a fan and the flow is a ribbon traced down the flank. Keeping the traced
+/// centreline means the player's contact test, and later creature navigation
+/// avoiding the flow, both read the same geometry the renderer drew.
+#[derive(Resource, Default)]
+pub struct LavaHazard {
+    /// Crater centre and radius.
+    pub crater: Option<(Vec2, f32)>,
+    /// Flow centreline: sample position and half-width in metres.
+    pub flow: Vec<(Vec2, f32)>,
+}
+
+impl LavaHazard {
+    /// Whether a ground position is in contact with lava.
+    pub fn touches(&self, p: Vec2) -> bool {
+        if let Some((centre, radius)) = self.crater
+            && p.distance_squared(centre) < radius * radius
+        {
+            return true;
+        }
+
+        self.flow
+            .iter()
+            .any(|&(point, width)| p.distance_squared(point) < width * width)
     }
 }
 
@@ -62,28 +99,38 @@ pub struct VolcanoPlugin;
 
 impl Plugin for VolcanoPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LavaParams>().add_systems(
-            Update,
-            (
-                animate_lava,
-                apply_light_intensity.run_if(resource_changed::<LavaParams>),
-            ),
-        );
+        app.init_resource::<LavaParams>()
+            .init_resource::<LavaHazard>()
+            .add_systems(
+                Update,
+                (
+                    animate_lava,
+                    apply_light_intensity.run_if(resource_changed::<LavaParams>),
+                ),
+            );
     }
 }
 
-/// Spawn the molten crater and its flow. Called by the world builder, since
-/// both are traced from the heightfield the builder has just produced.
+/// Spawn the molten crater and its flow, and record where they are so the
+/// player can be burned by them. Called by the world builder, since both are
+/// traced from the heightfield the builder has just produced.
 pub(super) fn spawn_lava(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
     materials: &mut Assets<StandardMaterial>,
     field: &Heightfield,
     params: &LavaParams,
-) {
+) -> LavaHazard {
     let Some(site) = field.volcano().copied() else {
         info!("No volcano on this island");
-        return;
+        return LavaHazard::default();
+    };
+
+    let mut hazard = LavaHazard {
+        // Slightly inside the drawn rim, so the kill volume never reaches
+        // past the glow the player can see.
+        crater: Some((site.center, site.crater_radius * 0.92)),
+        flow: Vec::new(),
     };
 
     // `emissive_exposure_weight: 0.0` keeps the glow independent of the
@@ -127,9 +174,9 @@ pub(super) fn spawn_lava(
     ));
 
     match build_flow(field, &site, params) {
-        Some((mesh, end)) => {
+        Some(flow) => {
             commands.spawn((
-                Mesh3d(meshes.add(mesh)),
+                Mesh3d(meshes.add(flow.mesh)),
                 MeshMaterial3d(flow_material.clone()),
                 Lava,
                 WorldEntity,
@@ -138,6 +185,7 @@ pub(super) fn spawn_lava(
 
             // A second, dimmer light partway down keeps the flow from going
             // dark once it leaves the crater's falloff.
+            let end = flow.end;
             commands.spawn((
                 PointLight {
                     color: Color::srgb(1.0, 0.38, 0.10),
@@ -150,6 +198,8 @@ pub(super) fn spawn_lava(
                 WorldEntity,
                 Name::new("Lava flow light"),
             ));
+
+            hazard.flow = flow.path;
         }
         None => warn!("Volcano has no viable lava flow route"),
     }
@@ -160,9 +210,16 @@ pub(super) fn spawn_lava(
     });
 
     info!(
-        "Volcano at {:.0}, {:.0} — rim {:.0} m, crater floor {:.0} m",
-        site.center.x, site.center.y, site.rim_height, site.crater_floor
+        "Volcano at {:.0}, {:.0} — rim {:.0} m, crater floor {:.0} m, \
+         {} lava flow samples",
+        site.center.x,
+        site.center.y,
+        site.rim_height,
+        site.crater_floor,
+        hazard.flow.len(),
     );
+
+    hazard
 }
 
 /// Keep the lava lights in step with the brightness slider.
@@ -211,13 +268,16 @@ fn build_pool(site: &VolcanoSite) -> Mesh {
     builder.build()
 }
 
+/// A traced lava flow: its mesh, the centreline for hazard queries, and where
+/// it petered out so a light can be hung there.
+struct Flow {
+    mesh: Mesh,
+    path: Vec<(Vec2, f32)>,
+    end: Vec2,
+}
+
 /// Trace a ribbon down the steepest descent from a breach in the crater rim.
-/// Returns the mesh and where the flow ended, for light placement.
-fn build_flow(
-    field: &Heightfield,
-    site: &VolcanoSite,
-    params: &LavaParams,
-) -> Option<(Mesh, Vec2)> {
+fn build_flow(field: &Heightfield, site: &VolcanoSite, params: &LavaParams) -> Option<Flow> {
     let seed = hash_grid(site.center.x as i32, site.center.y as i32, 0xf103);
     let angle = unit(seed) * std::f32::consts::TAU;
 
@@ -226,6 +286,7 @@ fn build_flow(
 
     let mut builder = MeshBuilder::new();
     let mut previous: Option<[u32; 2]> = None;
+    let mut path: Vec<(Vec2, f32)> = Vec::with_capacity(params.flow_steps);
     let mut v = 0.0;
     let mut steps_taken = 0usize;
 
@@ -281,6 +342,7 @@ fn build_flow(
             builder.quad(prev[0], prev[1], row[1], row[0]);
         }
         previous = Some(row);
+        path.push((p, width));
 
         p += dir * params.flow_step_length;
         steps_taken = step;
@@ -291,7 +353,11 @@ fn build_flow(
         return None;
     }
 
-    Some((builder.build(), p))
+    Some(Flow {
+        mesh: builder.build(),
+        path,
+        end: p,
+    })
 }
 
 /// Scroll the lava's texture coordinates and breathe its glow. Cheap stand-in
