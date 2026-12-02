@@ -1,0 +1,10 @@
+/target
+**/*.rs.bk
+*.pdb
+
+# Raw third-party asset downloads before conversion. Converted, license-cleared
+# assets live in assets/ and ARE committed.
+/assets/_incoming/
+
+# Local player data: settings, save profiles, trophy room.
+/userdata/

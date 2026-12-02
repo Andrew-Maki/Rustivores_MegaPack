@@ -1,0 +1,23 @@
+[package]
+name = "rustivores"
+version = "0.1.0"
+edition = "2024"
+description = "A modern remake combining Carnivores, Carnivores 2, Carnivores Ice Age and Carnivores Cityscape"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[dependencies]
+bevy = "0.20.1"
+
+# Bevy in an unoptimised debug build is unusably slow, but optimising our own
+# crate wrecks incremental compile times. Optimise dependencies hard, our code
+# lightly: fast iteration with a playable frame rate.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -1,0 +1,194 @@
+# Rustivores MegaPack — Design Record
+
+A modern Rust remake that combines all four classic Carnivores games into a
+single title: **Carnivores** (1998), **Carnivores 2** (1999), **Carnivores:
+Ice Age** (2001) and **Carnivores: Cityscape** (2002).
+
+Not a faithful port. No original game data is used, read, or redistributed —
+every asset here is either authored procedurally or sourced from
+public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
+
+---
+
+## Locked decisions
+
+| Area | Decision |
+|---|---|
+| Language / engine | Rust + [Bevy](https://bevyengine.org) 0.20 |
+| Physics | avian3d 0.8 |
+| Dev tooling | bevy_egui + bevy-inspector-egui live tuning panel |
+| View | First person, mouse + keyboard, single player |
+| Structure | Lodge hub → choose world, area, objective, loadout |
+| Progression | Trophy points unlock weapons and gear; persistent save profile |
+| Modes | **Hunt** (three islands, simulation rules) and **Siege** (Detroit, action rules) |
+| Platform | Windows 10 / 11, native |
+| Perf floor | 1080p @ 60 fps on Intel UHD integrated graphics |
+| Perf ceiling | Scales up automatically on discrete GPUs |
+| Tuning | Hot-reloaded data files + in-game panel. **Never** source edits. |
+
+### Two modes, one engine
+
+The source games disagree about what kind of game this is. The three island
+games are patient stalking simulators; Cityscape is an urban action shooter.
+Rather than averaging them into something that is neither, the two rulesets
+stay explicitly separate and share their underlying systems.
+
+**Hunt mode** — islands. Slow and quiet. Wind direction carries your scent,
+footstep noise propagates by surface type, animals perceive you through
+sight/scent/sound and react by fleeing, posturing, or charging. Ammunition is
+scarce. Large predators kill you in one or two hits. Success is measured by
+stealth and shot placement, not kill count.
+
+**Siege mode** — Detroit. Same perception and locomotion systems, different
+rules on top: tighter sightlines, verticality, more ammunition, objective
+timers, civilian-evacuation and containment goals. Dinosaurs read as a
+hazard loose in a city rather than as game animals.
+
+---
+
+## Worlds
+
+### 1–2. The islands (Carnivores / Carnivores 2 era)
+
+Two large islands of temperate and tropical Mesozoic terrain, each with
+**two walled compounds**. Compounds are nominally safe: ammunition, a
+re-outfit bench, and an extraction pad. But the gate seals imperfectly, and a
+raptor that gets inside will hunt you through the compound until you reach
+geometry it cannot follow you onto — a roof, a catwalk, a pipe gap too narrow
+for its body. That "too small or too high" escape is a real mechanic, not a
+scripted beat: predator navigation is driven by body-size volume tests
+against the navmesh, so any sufficiently tight or elevated space is genuinely
+safe, including ones we never explicitly designed as such.
+
+### 3. The glacier island (Ice Age era)
+
+A larger, harsher island. Pleistocene megafauna, period flora, snow and ice
+surfaces that change footing and noise propagation, whiteout weather that
+cuts visibility both ways. Cold is a resource: time away from shelter costs
+you.
+
+### 4. Detroit (Cityscape era)
+
+A **procedurally generated downtown** on a Detroit-flavoured preset —
+the I-75 highway trench, a riverfront edge, a stadium district, Greektown-ish
+dense blocks and Corktown-ish low warehouse blocks. Parameterised and
+regenerated per run rather than built from real map data, so it reads as the
+place without being a replica.
+
+---
+
+## Species
+
+Rosters are a **design choice, not a reconstruction** — I have not verified
+the exact creature lists of the originals, and the Cityscape lineup in
+particular is treated as our own selection of urban-appropriate species.
+
+Each species is a data file, not code: body dimensions, mass, locomotion
+speeds, senses (visual acuity and arc, scent sensitivity, hearing range),
+temperament thresholds, herd behaviour, and trophy value.
+
+- **Mesozoic islands** — raptor packs, mid-size theropods, apex predators,
+  and herding herbivores that are dangerous mainly when provoked or when
+  you are caught between a parent and its young.
+- **Glacier island** — mammoth, sabre-tooth cats, woolly rhinoceros, giant
+  deer, pack hunters.
+- **Detroit** — fast pack raptors exploiting alleys and stairwells, a flyer
+  that owns the rooftops, and one apex predator used as a set piece.
+
+## Weapons & gear
+
+Weapons span the eras and modes: a sidearm, shotgun, bolt-action and
+semi-automatic rifles, a crossbow for silent kills, and a tranquiliser rifle
+for tag objectives. Hunt mode restricts loadout slots hard; Siege mode opens
+them up.
+
+Gear is about information and survival: binoculars and rangefinder, a motion
+tracker, scent masking, a decoy caller, a thermal scope, a flare, and a
+**corner minimap** showing your position, terrain, compound locations, and
+detected animal contacts — contact fidelity depends on which detection gear
+you brought, so the map is a reward for a loadout choice rather than free
+omniscience.
+
+---
+
+## Systems architecture
+
+Shared systems, mode-specific rules. Nothing is built twice.
+
+- **Perception** — a single sense-resolution system (sight cones with
+  occlusion, scent advected by wind, sound attenuated by surface and
+  distance) consumed by both modes' AI.
+- **AI** — utility-scored behaviour selection over perception state;
+  temperament data decides whether a given stimulus produces flight,
+  threat display, or pursuit.
+- **Navigation** — navmesh with body-volume clearance tests, which is what
+  makes the compound-escape mechanic emergent.
+- **Terrain** — procedural chunked heightmaps with splat-mapped PBR
+  materials, LOD rings, and GPU-instanced foliage.
+- **Weapons** — projectile ballistics with drop and travel time, hit regions,
+  and wound modelling (a badly placed shot produces a wounded animal that
+  runs and must be tracked, not an instant kill).
+- **Audio** — separate SFX and music buses, each independently mutable and
+  volume-adjustable, as required.
+
+## Art & licensing
+
+No original Carnivores assets. Nothing is extracted, converted, or shipped
+from the retail games.
+
+- **World** — terrain, water, sky, weather and foliage are generated in code
+  and shaders. Entirely original.
+- **Creatures** — CC0 (public domain) model libraries, re-rigged and
+  re-textured as needed. Individual creatures can be upgraded later without
+  touching any gameplay system.
+- **Surfaces** — CC0 PBR texture sets.
+- **Audio** — CC0 sound libraries plus procedural synthesis.
+
+Every third-party asset is recorded in `assets/CREDITS.md` with its source
+and licence, so the repository stays publishable.
+
+### Why this will still look far better than the originals
+
+The originals ran ~200-triangle creatures with 64×64 textures on a software
+rasteriser. The visual leap here comes from real-time shadows, physically
+based materials, volumetric fog and atmospheric scattering, dense instanced
+vegetation, and coherent art direction — all of which is code and shader
+work, and none of which depends on hand-sculpted hero assets.
+
+## Performance
+
+Target: **1080p / 60 fps on Intel UHD integrated graphics** as the
+guaranteed floor.
+
+The development machine has both an Intel UHD iGPU and an NVIDIA RTX A2000
+Laptop GPU, with DisplayLink USB displays attached. DisplayLink outputs
+cannot be driven by the discrete GPU directly, so frame rates measured on
+those screens are not representative. The engine therefore requests a
+discrete adapter explicitly and reports the adapter actually selected
+on-screen, so performance work is never done against a phantom.
+
+Quality tiers (shadow resolution and cascade count, foliage density, draw
+distance, SSAO, post-processing) are auto-detected from the adapter and
+overridable in settings.
+
+---
+
+## Roadmap
+
+- **M0 — Boot.** Window, renderer, 3D pipeline, adapter readout, FPS overlay.
+- **M1 — Island.** Procedural terrain, water, sky, first-person movement,
+  collision, foliage.
+- **M2 — Life.** One species end to end: navigation, perception, utility AI,
+  flight and pursuit behaviour.
+- **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
+  extraction, scoring.
+- **M4 — Vertical slice.** A compound with the raptor-incursion mechanic,
+  3–4 species, two weapons, the full drop-in → stalk → kill → extract loop,
+  plus the live tuning panel.
+- **M5 — Hub.** Lodge, mission and loadout selection, trophy progression,
+  save profiles, settings including the audio toggles.
+- **M6 — Objectives.** Tranquilise-and-tag, cull, photograph, recovery.
+- **M7 — Second island & glacier.** Ice Age rules, weather, cold.
+- **M8 — Detroit.** City generator and Siege mode.
+
+Current milestone: **M0**.
