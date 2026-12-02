@@ -20,6 +20,21 @@ cargo run --release  # optimised build
 The first build compiles Bevy from source and takes several minutes.
 Subsequent builds are fast.
 
+### Controls
+
+`WASD` move, `Shift` sprint, `Ctrl` crouch, `Space` jump, `Esc` release the
+mouse, `F12` screenshot, `F8` toggle noclip flight.
+
+### Development flags
+
+```sh
+cargo run -- --shot           # screenshot after 2.5s, then keep running
+cargo run -- --view-volcano   # start at an aerial vantage over the volcano
+```
+
+Screenshots and other local data are written to `userdata/`, which is not
+committed.
+
 ## Relationship to the original games
 
 This is an independent reimplementation and **not** affiliated with or

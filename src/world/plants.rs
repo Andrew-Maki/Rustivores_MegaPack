@@ -1,0 +1,277 @@
+//! Procedural plant meshes.
+//!
+//! Palms, tree ferns and conifers are generated in code rather than authored,
+//! which keeps the island free of asset dependencies and lets every plant be
+//! reshaped from the dev panel later.
+//!
+//! All the parts of one plant are merged into a single mesh. A palm crown is
+//! eleven fronds, and spawning those as eleven entities per tree would multiply
+//! entity and draw counts by an order of magnitude for no visual gain.
+
+use bevy::asset::RenderAssetUsages;
+use bevy::prelude::*;
+use bevy::render::mesh::{Indices, PrimitiveTopology};
+
+use std::f32::consts::{PI, TAU};
+
+use crate::util::{hash3, unit};
+
+/// Accumulates triangles, then computes smooth normals from the index buffer on
+/// build so generators never have to supply normals by hand.
+#[derive(Default)]
+pub struct MeshBuilder {
+    positions: Vec<Vec3>,
+    uvs: Vec<Vec2>,
+    indices: Vec<u32>,
+}
+
+impl MeshBuilder {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn push(&mut self, p: Vec3, uv: Vec2) -> u32 {
+        self.positions.push(p);
+        self.uvs.push(uv);
+        (self.positions.len() - 1) as u32
+    }
+
+    pub fn tri(&mut self, a: u32, b: u32, c: u32) {
+        self.indices.extend_from_slice(&[a, b, c]);
+    }
+
+    pub fn quad(&mut self, a: u32, b: u32, c: u32, d: u32) {
+        self.tri(a, b, c);
+        self.tri(a, c, d);
+    }
+
+    pub fn build(self) -> Mesh {
+        let mut normals = vec![Vec3::ZERO; self.positions.len()];
+
+        for tri in self.indices.chunks_exact(3) {
+            let (a, b, c) = (tri[0] as usize, tri[1] as usize, tri[2] as usize);
+            let face = (self.positions[b] - self.positions[a])
+                .cross(self.positions[c] - self.positions[a]);
+            normals[a] += face;
+            normals[b] += face;
+            normals[c] += face;
+        }
+
+        let normals: Vec<[f32; 3]> = normals
+            .into_iter()
+            .map(|n| n.normalize_or(Vec3::Y).to_array())
+            .collect();
+
+        Mesh::new(
+            PrimitiveTopology::TriangleList,
+            RenderAssetUsages::RENDER_WORLD,
+        )
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_POSITION,
+            self.positions
+                .iter()
+                .map(|p| p.to_array())
+                .collect::<Vec<_>>(),
+        )
+        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+        .with_inserted_attribute(
+            Mesh::ATTRIBUTE_UV_0,
+            self.uvs.iter().map(|uv| uv.to_array()).collect::<Vec<_>>(),
+        )
+        .with_inserted_indices(Indices::U32(self.indices))
+    }
+}
+
+/// One frond, grown along local +Z from the origin.
+///
+/// Three vertices per step rather than two: the raised midrib gives the frond a
+/// shallow V channel, which is what stops it reading as a flat paper strip from
+/// every angle.
+fn add_frond(
+    builder: &mut MeshBuilder,
+    transform: Mat4,
+    length: f32,
+    half_width: f32,
+    droop: f32,
+    segments: usize,
+) {
+    let mut previous: Option<[u32; 3]> = None;
+
+    for step in 0..=segments {
+        let t = step as f32 / segments as f32;
+
+        // Quadratic sag, so the frond leaves the trunk straight and only bends
+        // over toward the tip.
+        let sag = -droop * t * t;
+        // Widest at roughly a third of the way out, tapering to a point.
+        let serration = 0.86 + 0.14 * (t * segments as f32 * PI).sin().abs();
+        let w = half_width * (PI * t.powf(0.7)).sin() * serration;
+        let rib = w * 0.30;
+
+        let left = transform.transform_point3(Vec3::new(-w, sag, t * length));
+        let mid = transform.transform_point3(Vec3::new(0.0, sag + rib, t * length));
+        let right = transform.transform_point3(Vec3::new(w, sag, t * length));
+
+        let row = [
+            builder.push(left, Vec2::new(0.0, t)),
+            builder.push(mid, Vec2::new(0.5, t)),
+            builder.push(right, Vec2::new(1.0, t)),
+        ];
+
+        if let Some(prev) = previous {
+            builder.quad(prev[0], prev[1], row[1], row[0]);
+            builder.quad(prev[1], prev[2], row[2], row[1]);
+        }
+        previous = Some(row);
+    }
+}
+
+/// A palm crown: fronds fanned around the trunk top, the lower ones hanging as
+/// spent fronds so the silhouette is not a tidy umbrella.
+pub fn palm_crown(fronds: usize, length: f32, half_width: f32, droop: f32, seed: u32) -> Mesh {
+    let mut builder = MeshBuilder::new();
+
+    for i in 0..fronds {
+        let r1 = unit(hash3(seed, i as u32, 0x11));
+        let r2 = unit(hash3(seed, i as u32, 0x22));
+        let r3 = unit(hash3(seed, i as u32, 0x33));
+
+        let azimuth = i as f32 / fronds as f32 * TAU + (r1 - 0.5) * 0.45;
+        // Most fronds arch upward and out; the last couple hang down, dying.
+        let dying = i + 2 >= fronds;
+        let elevation = if dying {
+            -0.75 - r2 * 0.4
+        } else {
+            0.10 + r2 * 0.55
+        };
+
+        let rotation = Quat::from_rotation_y(azimuth) * Quat::from_rotation_x(-elevation);
+        let transform = Mat4::from_rotation_translation(rotation, Vec3::ZERO);
+
+        add_frond(
+            &mut builder,
+            transform,
+            length * (0.78 + r3 * 0.42),
+            half_width * (0.85 + r1 * 0.3),
+            droop * (0.7 + r2 * 0.7),
+            9,
+        );
+    }
+
+    builder.build()
+}
+
+/// A low fern: shorter, more upright fronds splaying from a single crown at
+/// ground level.
+pub fn fern(fronds: usize, length: f32, half_width: f32, seed: u32) -> Mesh {
+    let mut builder = MeshBuilder::new();
+
+    for i in 0..fronds {
+        let r1 = unit(hash3(seed, i as u32, 0x44));
+        let r2 = unit(hash3(seed, i as u32, 0x55));
+
+        let azimuth = i as f32 / fronds as f32 * TAU + (r1 - 0.5) * 0.7;
+        let elevation = 0.35 + r2 * 0.55;
+
+        let rotation = Quat::from_rotation_y(azimuth) * Quat::from_rotation_x(-elevation);
+        let transform = Mat4::from_rotation_translation(rotation, Vec3::ZERO);
+
+        add_frond(
+            &mut builder,
+            transform,
+            length * (0.7 + r2 * 0.55),
+            half_width * (0.8 + r1 * 0.45),
+            // Strong droop relative to length, so tips curl over.
+            length * 0.55,
+            7,
+        );
+    }
+
+    builder.build()
+}
+
+/// How far the top of a trunk is displaced from its base by its lean. The
+/// caller needs this to seat the crown, so the lean is a parameter rather than
+/// something the generator invents internally.
+pub fn palm_top_offset(height: f32, lean_dir: Vec2) -> Vec3 {
+    let offset = lean_dir * height * 0.11;
+    Vec3::new(offset.x, height, offset.y)
+}
+
+/// A palm trunk: a leaning, ringed, tapering column.
+pub fn palm_trunk(height: f32, base_radius: f32, tip_radius: f32, lean_dir: Vec2) -> Mesh {
+    const RINGS: usize = 9;
+    const SIDES: usize = 7;
+
+    let mut builder = MeshBuilder::new();
+    let mut previous: Option<Vec<u32>> = None;
+
+    for ring in 0..=RINGS {
+        let t = ring as f32 / RINGS as f32;
+
+        // Leans more the higher it goes, as a palm does under its own crown.
+        let offset = lean_dir * t * t * height * 0.11;
+        let centre = Vec3::new(offset.x, t * height, offset.y);
+
+        // Taper, a swollen base, and the characteristic leaf-scar rings.
+        let taper = base_radius + (tip_radius - base_radius) * t;
+        let swell = 1.0 + 0.30 * (-t * 7.0).exp();
+        let rings = 1.0 + 0.045 * (t * height * 2.2).sin();
+        let radius = taper * swell * rings;
+
+        let row: Vec<u32> = (0..SIDES)
+            .map(|side| {
+                let angle = side as f32 / SIDES as f32 * TAU;
+                let p = centre + Vec3::new(angle.cos() * radius, 0.0, angle.sin() * radius);
+                builder.push(p, Vec2::new(side as f32 / SIDES as f32, t * height * 0.3))
+            })
+            .collect();
+
+        if let Some(prev) = &previous {
+            for side in 0..SIDES {
+                let next = (side + 1) % SIDES;
+                builder.quad(prev[side], prev[next], row[next], row[side]);
+            }
+        }
+        previous = Some(row);
+    }
+
+    builder.build()
+}
+
+/// A layered conifer, in the shape of the araucarias that actually shared the
+/// landscape with these animals. Reads far better than a single cone.
+pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
+    const SIDES: usize = 9;
+    let mut builder = MeshBuilder::new();
+
+    for layer in 0..layers {
+        let f = layer as f32 / layers as f32;
+        let base_y = height * (0.22 + f * 0.58);
+        let layer_height = height * 0.34 * (1.0 - f * 0.45);
+        let layer_radius = radius * (1.0 - f * 0.62);
+
+        let apex = builder.push(Vec3::new(0.0, base_y + layer_height, 0.0), Vec2::new(0.5, 1.0));
+
+        let rim: Vec<u32> = (0..SIDES)
+            .map(|side| {
+                let angle = side as f32 / SIDES as f32 * TAU;
+                // Droop the skirt slightly for a softer silhouette.
+                let p = Vec3::new(
+                    angle.cos() * layer_radius,
+                    base_y - layer_height * 0.12,
+                    angle.sin() * layer_radius,
+                );
+                builder.push(p, Vec2::new(side as f32 / SIDES as f32, 0.0))
+            })
+            .collect();
+
+        for side in 0..SIDES {
+            let next = (side + 1) % SIDES;
+            builder.tri(apex, rim[next], rim[side]);
+        }
+    }
+
+    builder.build()
+}
+

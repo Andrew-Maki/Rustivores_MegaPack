@@ -1,0 +1,294 @@
+//! Lava.
+//!
+//! The cone is terrain (see `heightfield`); this module adds what sits on top
+//! of it: the molten crater, a flow running down one flank, and the light they
+//! cast. The flow is traced along the heightfield's actual downhill gradient
+//! rather than authored, so it always runs the way water would.
+
+use bevy::prelude::*;
+
+use crate::util::{hash3, hash_grid, unit};
+
+use super::heightfield::{Heightfield, VolcanoSite};
+use super::plants::MeshBuilder;
+
+#[derive(Resource, Clone, Debug)]
+pub struct LavaParams {
+    /// Half-width of the flow at the crater breach, in metres.
+    pub flow_width: f32,
+    pub flow_steps: usize,
+    pub flow_step_length: f32,
+    /// Metres per second the molten surface appears to travel.
+    pub scroll_speed: f32,
+    /// Emissive multiplier in post-exposure units, where 1.0 is clipping
+    /// white. Keep red just above 1.0 for a hot core that still reads orange.
+    pub glow: f32,
+    /// Lumens for the crater's light.
+    pub crater_light: f32,
+}
+
+impl Default for LavaParams {
+    fn default() -> Self {
+        Self {
+            flow_width: 7.0,
+            flow_steps: 110,
+            flow_step_length: 7.0,
+            scroll_speed: 0.05,
+            glow: 1.75,
+            crater_light: 6_000_000.0,
+        }
+    }
+}
+
+/// Handles kept so the lava can be animated after spawn.
+#[derive(Resource)]
+struct LavaMaterials {
+    pool: Handle<StandardMaterial>,
+    flow: Handle<StandardMaterial>,
+}
+
+#[derive(Component)]
+pub struct Lava;
+
+pub struct VolcanoPlugin;
+
+impl Plugin for VolcanoPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<LavaParams>()
+            .add_systems(PostStartup, spawn_lava)
+            .add_systems(Update, animate_lava);
+    }
+}
+
+fn spawn_lava(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    field: Res<Heightfield>,
+    params: Res<LavaParams>,
+) {
+    let Some(site) = field.volcano().copied() else {
+        info!("No volcano on this island");
+        return;
+    };
+
+    // `emissive_exposure_weight: 0.0` keeps the glow independent of the
+    // camera's daylight exposure, which is what stops lava looking like flat
+    // orange paint in full sun.
+    let molten = |glow: f32| StandardMaterial {
+        base_color: Color::srgb(0.18, 0.045, 0.02),
+        emissive: LinearRgba::rgb(glow, glow * 0.21, glow * 0.035),
+        emissive_exposure_weight: 0.0,
+        perceptual_roughness: 0.55,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    };
+
+    let pool_material = materials.add(molten(params.glow));
+    let flow_material = materials.add(molten(params.glow * 0.8));
+
+    commands.spawn((
+        Mesh3d(meshes.add(build_pool(&site))),
+        MeshMaterial3d(pool_material.clone()),
+        Lava,
+        Name::new("Crater lava"),
+    ));
+
+    // Light thrown by the crater. Shadows left off: a shadow-casting point
+    // light here would cost several hundred draw calls for no visible gain at
+    // this distance.
+    commands.spawn((
+        PointLight {
+            color: Color::srgb(1.0, 0.42, 0.13),
+            intensity: params.crater_light,
+            range: 420.0,
+            ..default()
+        },
+        Transform::from_xyz(
+            site.center.x,
+            site.crater_floor + 14.0,
+            site.center.y,
+        ),
+        Name::new("Crater light"),
+    ));
+
+    match build_flow(&field, &site, &params) {
+        Some((mesh, end)) => {
+            commands.spawn((
+                Mesh3d(meshes.add(mesh)),
+                MeshMaterial3d(flow_material.clone()),
+                Lava,
+                Name::new("Lava flow"),
+            ));
+
+            // A second, dimmer light partway down keeps the flow from going
+            // dark once it leaves the crater's falloff.
+            commands.spawn((
+                PointLight {
+                    color: Color::srgb(1.0, 0.38, 0.10),
+                    intensity: params.crater_light * 0.35,
+                    range: 220.0,
+                    ..default()
+                },
+                Transform::from_xyz(end.x, field.height_at(end.x, end.y) + 8.0, end.y),
+                Name::new("Lava flow light"),
+            ));
+        }
+        None => warn!("Volcano has no viable lava flow route"),
+    }
+
+    commands.insert_resource(LavaMaterials {
+        pool: pool_material,
+        flow: flow_material,
+    });
+
+    info!(
+        "Volcano at {:.0}, {:.0} — rim {:.0} m, crater floor {:.0} m",
+        site.center.x, site.center.y, site.rim_height, site.crater_floor
+    );
+}
+
+/// The lava lake: a fan with a deliberately uneven rim so it does not read as a
+/// geometric disc.
+fn build_pool(site: &VolcanoSite) -> Mesh {
+    const SIDES: usize = 28;
+
+    let mut builder = MeshBuilder::new();
+    let y = site.crater_floor + 0.6;
+    let centre = builder.push(
+        Vec3::new(site.center.x, y + 0.5, site.center.y),
+        Vec2::new(0.5, 0.5),
+    );
+
+    let rim: Vec<u32> = (0..SIDES)
+        .map(|s| {
+            let angle = s as f32 / SIDES as f32 * std::f32::consts::TAU;
+            let wobble = 0.84 + 0.14 * unit(hash3(s as u32, 0, 0x1a7a));
+            let r = site.crater_radius * wobble;
+            builder.push(
+                Vec3::new(
+                    site.center.x + angle.cos() * r,
+                    y,
+                    site.center.y + angle.sin() * r,
+                ),
+                Vec2::new(angle.cos() * 0.5 + 0.5, angle.sin() * 0.5 + 0.5),
+            )
+        })
+        .collect();
+
+    for s in 0..SIDES {
+        let next = (s + 1) % SIDES;
+        builder.tri(centre, rim[next], rim[s]);
+    }
+
+    builder.build()
+}
+
+/// Trace a ribbon down the steepest descent from a breach in the crater rim.
+/// Returns the mesh and where the flow ended, for light placement.
+fn build_flow(
+    field: &Heightfield,
+    site: &VolcanoSite,
+    params: &LavaParams,
+) -> Option<(Mesh, Vec2)> {
+    let seed = hash_grid(site.center.x as i32, site.center.y as i32, 0xf103);
+    let angle = unit(seed) * std::f32::consts::TAU;
+
+    let mut dir = Vec2::from_angle(angle);
+    let mut p = site.center + dir * site.crater_radius * 1.05;
+
+    let mut builder = MeshBuilder::new();
+    let mut previous: Option<[u32; 2]> = None;
+    let mut v = 0.0;
+    let mut steps_taken = 0usize;
+
+    for step in 0..params.flow_steps {
+        let y = field.height_at(p.x, p.y);
+        // Stop at the shoreline; lava meeting the sea needs steam and rock
+        // that we do not generate yet.
+        if y < 3.0 {
+            break;
+        }
+
+        let normal = field.normal_at(p.x, p.y);
+        let downhill = Vec2::new(-normal.x, -normal.z);
+        if downhill.length() < 1e-4 {
+            break;
+        }
+
+        // Blend toward downhill rather than snapping to it, so the flow
+        // meanders down the flank instead of zig-zagging between grid cells.
+        dir = (dir * 0.45 + downhill.normalize() * 0.55).normalize_or(dir);
+        let across = Vec2::new(-dir.y, dir.x);
+
+        let t = step as f32 / params.flow_steps as f32;
+        let width = params.flow_width
+            * (1.0 - t * 0.5)
+            * (0.85 + 0.3 * unit(hash3(step as u32, 0, 0x5fed)));
+
+        // Each edge follows the ground under *that edge*, not under the
+        // centreline. Lifting both edges to the centre's height buries the
+        // downhill one wherever the flow crosses a slope sideways, which is
+        // most of the way down a cone.
+        const LIFT: f32 = 0.8;
+        let left_xz = p - across * width;
+        let right_xz = p + across * width;
+        let left = Vec3::new(
+            left_xz.x,
+            field.height_at(left_xz.x, left_xz.y) + LIFT,
+            left_xz.y,
+        );
+        let right = Vec3::new(
+            right_xz.x,
+            field.height_at(right_xz.x, right_xz.y) + LIFT,
+            right_xz.y,
+        );
+
+        v += params.flow_step_length / 14.0;
+        let row = [
+            builder.push(left, Vec2::new(0.0, v)),
+            builder.push(right, Vec2::new(1.0, v)),
+        ];
+
+        if let Some(prev) = previous {
+            builder.quad(prev[0], prev[1], row[1], row[0]);
+        }
+        previous = Some(row);
+
+        p += dir * params.flow_step_length;
+        steps_taken = step;
+    }
+
+    // Too short to be worth drawing.
+    if steps_taken < 4 {
+        return None;
+    }
+
+    Some((builder.build(), p))
+}
+
+/// Scroll the lava's texture coordinates and breathe its glow. Cheap stand-in
+/// for a proper flow shader, and enough to stop it reading as a static decal.
+fn animate_lava(
+    time: Res<Time>,
+    params: Res<LavaParams>,
+    lava: Option<Res<LavaMaterials>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    let Some(lava) = lava else {
+        return;
+    };
+
+    let elapsed = time.elapsed_secs();
+    let pulse = 0.86 + 0.14 * (elapsed * 1.7).sin();
+
+    for (handle, rate) in [(&lava.pool, 0.35), (&lava.flow, 1.0)] {
+        if let Some(mut material) = materials.get_mut(handle) {
+            material.uv_transform.translation.y = -elapsed * params.scroll_speed * rate;
+
+            let glow = params.glow * pulse * rate.max(0.8);
+            material.emissive = LinearRgba::rgb(glow, glow * 0.21, glow * 0.035);
+        }
+    }
+}

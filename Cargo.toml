@@ -8,6 +8,7 @@ publish = false
 
 [dependencies]
 bevy = "0.20.1"
+noise = "0.9"
 
 # Bevy in an unoptimised debug build is unusably slow, but optimising our own
 # crate wrecks incremental compile times. Optimise dependencies hard, our code

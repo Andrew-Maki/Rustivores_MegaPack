@@ -60,6 +60,16 @@ scripted beat: predator navigation is driven by body-size volume tests
 against the navmesh, so any sufficiently tight or elevated space is genuinely
 safe, including ones we never explicitly designed as such.
 
+**Every island has an active volcano.** Placed randomly per seed, it is cut
+into the heightfield rather than dropped on as a prop, so terrain collision,
+foliage exclusion, surface classification and the minimap all understand it
+with no special cases. A molten crater and a lava flow traced down the real
+downhill gradient sit on top. Siting is scored rather than filtered — a
+volcano lost among the island's peaks is not a landmark, so candidates are
+ranked on how far they tower over their surroundings.
+
+The Detroit generator never places one.
+
 ### 3. The glacier island (Ice Age era)
 
 A larger, harsher island. Pleistocene megafauna, period flora, snow and ice
@@ -175,9 +185,14 @@ overridable in settings.
 
 ## Roadmap
 
-- **M0 — Boot.** Window, renderer, 3D pipeline, adapter readout, FPS overlay.
-- **M1 — Island.** Procedural terrain, water, sky, first-person movement,
-  collision, foliage.
+- **M0 — Boot.** ✅ Window, renderer, 3D pipeline, adapter readout, FPS overlay.
+- **M1 — Island.** ✅ Procedural terrain with LOD, sea, sky and fog,
+  first-person movement colliding against the heightfield, procedural palms /
+  araucaria / fern undergrowth / boulders, and the volcano. Holds 60 fps.
+  Still outstanding before M1 is visually finished: splat-mapped PBR terrain
+  textures in place of vertex colour, atmospheric scattering in place of the
+  flat sky and linear fog, and skirts or stitching to close the hairline
+  cracks between terrain LOD levels.
 - **M2 — Life.** One species end to end: navigation, perception, utility AI,
   flight and pursuit behaviour.
 - **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
@@ -191,4 +206,4 @@ overridable in settings.
 - **M7 — Second island & glacier.** Ice Age rules, weather, cold.
 - **M8 — Detroit.** City generator and Siege mode.
 
-Current milestone: **M0**.
+Current milestone: **M2 — Life**.
