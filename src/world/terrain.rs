@@ -9,6 +9,7 @@
 use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
 use bevy::render::mesh::{Indices, PrimitiveTopology};
+use serde::{Deserialize, Serialize};
 
 use crate::util::{hash_grid, unit};
 
@@ -25,10 +26,30 @@ const CHUNKS_PER_SIDE: usize = GRID_CELLS / CHUNK_CELLS;
 
 /// Vertex stride per LOD. Must divide `CHUNK_CELLS`.
 const LOD_STRIDES: [usize; 4] = [1, 2, 4, 8];
-/// Distance in metres at which each LOD takes over. Deliberately generous:
-/// differing LODs leave hairline cracks at chunk borders, so detail is only
-/// dropped once those cracks are far enough away to be sub-pixel.
-const LOD_DISTANCES: [f32; 3] = [320.0, 640.0, 1100.0];
+
+/// Rendering knobs for the terrain, as opposed to its shape.
+///
+/// A `Resource` because these are the main performance levers, and the quality
+/// presets drive them: all four LOD meshes are built up front, so changing the
+/// distances is applied live with no re-meshing.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TerrainRenderParams {
+    /// Distance in metres at which each LOD takes over. Deliberately generous
+    /// by default: differing LODs leave hairline cracks at chunk borders, so
+    /// detail is only dropped once those cracks are far enough away to be
+    /// sub-pixel. Pulling them in is cheap performance at the cost of
+    /// visible seams in the middle distance.
+    pub lod_distances: [f32; 3],
+}
+
+impl Default for TerrainRenderParams {
+    fn default() -> Self {
+        Self {
+            lod_distances: [320.0, 640.0, 1100.0],
+        }
+    }
+}
 
 /// Where the player arrives. Computed with the heightfield so that both the
 /// player and the foliage scatter agree on it — the scatter needs it to keep a
@@ -48,6 +69,7 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainParams>()
+            .init_resource::<TerrainRenderParams>()
             .add_systems(Update, update_chunk_lod);
     }
 }
@@ -170,6 +192,7 @@ fn build_chunk_mesh(
 }
 
 fn update_chunk_lod(
+    params: Res<TerrainRenderParams>,
     camera: Single<&Transform, With<Camera3d>>,
     mut chunks: Query<(&mut TerrainChunk, &mut Mesh3d)>,
 ) {
@@ -177,7 +200,8 @@ fn update_chunk_lod(
 
     for (mut chunk, mut mesh) in &mut chunks {
         let distance = eye.xz().distance(chunk.center.xz());
-        let wanted = LOD_DISTANCES
+        let wanted = params
+            .lod_distances
             .iter()
             .position(|&limit| distance < limit)
             .unwrap_or(LOD_STRIDES.len() - 1);

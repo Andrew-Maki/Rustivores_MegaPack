@@ -6,6 +6,7 @@
 //! rather than authored, so it always runs the way water would.
 
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use crate::util::{hash3, hash_grid, unit};
 
@@ -13,7 +14,8 @@ use super::WorldEntity;
 use super::heightfield::{Heightfield, VolcanoSite};
 use super::plants::MeshBuilder;
 
-#[derive(Resource, Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct LavaParams {
     /// Half-width of the flow at the crater breach, in metres.
     pub flow_width: f32,

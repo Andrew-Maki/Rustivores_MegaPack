@@ -9,6 +9,7 @@ use bevy::camera::Exposure;
 use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use serde::{Deserialize, Serialize};
 
 use crate::world::WorldRebuild;
 use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
@@ -16,7 +17,8 @@ use crate::world::terrain::DropZone;
 use crate::world::volcano::{LavaHazard, LavaParams};
 
 /// Movement and look feel, exposed for the dev panel.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct PlayerParams {
     pub walk_speed: f32,
     pub sprint_speed: f32,

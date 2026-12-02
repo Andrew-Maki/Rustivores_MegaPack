@@ -239,9 +239,50 @@ those screens are not representative. The engine therefore requests a
 discrete adapter explicitly and reports the adapter actually selected
 on-screen, so performance work is never done against a phantom.
 
-Quality tiers (shadow resolution and cascade count, foliage density, draw
-distance, SSAO, post-processing) are auto-detected from the adapter and
-overridable in settings.
+Quality tiers are auto-detected from the adapter, overridable in settings,
+and persisted to `userdata/settings.ron`. They change **rendering cost only**
+— shadows, LOD distances, draw distances, fog — and never terrain shape,
+foliage density, lava lethality or how the game plays, so a weaker machine
+gets the same game rather than an easier one.
+
+### What the floor spec actually costs
+
+Measured at a true 1920×1080 on the 3 km island, by `--benchmark`:
+
+| Adapter | Preset | Result |
+| --- | --- | --- |
+| RTX A2000 | high (auto) | holds 60, 0.0% missed |
+| Intel UHD | high | 28–33 fps, 82–100% missed |
+| Intel UHD | medium | 32–43 fps |
+| Intel UHD | low (auto) | holds 60, 0.0% missed |
+
+**Shadow maps are the entire cliff on integrated graphics.** The medium
+preset's values hold 60 on the Intel UHD with shadows off and collapse to
+32–43 fps with them on. Shortening the shadow distance from 350 m to 120 m
+changed nothing; dropping from four cascades to one reached only 45–56 fps;
+and removing all 13,000 fern shadow casters changed nothing measurable. So
+the cost is fragment-side shadow sampling, not the casters or the range, and
+no amount of tuning substitutes for turning shadows off at the bottom tier.
+
+Stutter is acceptable — this is a remake of an early-2000s game. The
+benchmark's verdict therefore tolerates 5% missed frames and judges only
+phases the player can actually reach on foot; a sustained 30 fps fails, an
+occasional hitch does not.
+
+### Detail belongs in the foreground
+
+Nearby ground gets depth and detail; distance gets cheaper. Terrain LOD,
+undergrowth draw distance, fog and a near-field grass layer all follow from
+that one rule.
+
+Grass is the exception to how every other scatter works. Scattering it
+across the whole island at a density that reads as ground cover came to
+366,000 entities, of which roughly 2,000 were ever within the draw distance;
+the rest sat in the world being told every frame that they were too far away
+to draw. It is now a patch of ~2,000 tufts that follows the camera, spawning
+and despawning by lattice cell. Placement is still hashed from the cell
+coordinate, so a tuft is in the same place every time the player returns and
+the result is indistinguishable from having scattered the island.
 
 ---
 

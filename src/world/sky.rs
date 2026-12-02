@@ -9,12 +9,14 @@
 use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use super::heightfield::WORLD_SIZE;
 
 /// Lighting and haze, exposed for the dev panel. Colours are sRGB triples
 /// because that is what an egui colour picker edits directly.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct SkyParams {
     pub sun_illuminance: f32,
     /// Sun elevation and compass bearing in degrees.
@@ -26,9 +28,17 @@ pub struct SkyParams {
     pub fog_color: [f32; 3],
     pub fog_start: f32,
     pub fog_end: f32,
-    /// Far bound of the shadow cascades in metres. The main cost knob for
-    /// shadows: past this, terrain is lit but unshadowed.
+    /// Shadow maps at all. The single biggest renderer cost on integrated
+    /// graphics, so the low quality preset turns them off entirely.
+    pub shadows_enabled: bool,
+    /// Far bound of the shadow cascades in metres. Past this, terrain is lit
+    /// but unshadowed.
     pub shadow_distance: f32,
+    /// Number of shadow cascades. Each one is a whole extra pass over the
+    /// shadow casters, so on a draw-call-bound machine this costs far more
+    /// than `shadow_distance` does — measured on the Intel UHD, shortening the
+    /// distance from 350 m to 120 m changed nothing at all.
+    pub shadow_cascades: usize,
 }
 
 impl Default for SkyParams {
@@ -53,7 +63,9 @@ impl Default for SkyParams {
             // view of the whole thing impossible.
             fog_start: WORLD_SIZE * 0.22,
             fog_end: WORLD_SIZE * 0.95,
+            shadows_enabled: true,
             shadow_distance: 700.0,
+            shadow_cascades: 4,
         }
     }
 }
@@ -81,7 +93,7 @@ impl Plugin for SkyPlugin {
 fn spawn_sun(mut commands: Commands, params: Res<SkyParams>) {
     commands.spawn((
         DirectionalLight {
-            shadow_maps_enabled: true,
+            shadow_maps_enabled: params.shadows_enabled,
             ..default()
         },
         cascades(&params),
@@ -99,7 +111,7 @@ fn spawn_sun(mut commands: Commands, params: Res<SkyParams>) {
 /// middle distance. Beyond that fog takes over anyway.
 fn cascades(params: &SkyParams) -> CascadeShadowConfig {
     CascadeShadowConfigBuilder {
-        num_cascades: 4,
+        num_cascades: params.shadow_cascades.max(1),
         first_cascade_far_bound: 40.0,
         maximum_distance: params.shadow_distance,
         ..default()
@@ -136,6 +148,7 @@ fn apply_sky(
     if let Some(sun) = sun {
         let (mut light, mut transform, mut config) = sun.into_inner();
         light.illuminance = params.sun_illuminance;
+        light.shadow_maps_enabled = params.shadows_enabled;
 
         let elevation = params.sun_elevation.to_radians();
         let bearing = params.sun_bearing.to_radians();

@@ -7,26 +7,75 @@ mod devpanel;
 mod devtools;
 mod hud;
 mod player;
+mod settings;
 mod util;
 mod world;
 
 use bevy::prelude::*;
+use bevy::render::RenderPlugin;
+use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
+use bevy::window::{PresentMode, WindowResolution};
 
 fn main() {
+    // A frame-rate measurement has to be taken at the resolution the target is
+    // stated in, with the frame rate uncapped — behind vsync every result is
+    // just the refresh rate, which says nothing about headroom.
+    let benchmark = devtools::is_benchmark();
+    let resolution = if benchmark {
+        // `scale_factor_override` is the point: this display reports a 1.5×
+        // scale factor, so asking for 1920×1080 logical pixels produced a
+        // 2880×1620 surface — 2.25× the pixels the floor spec is written in,
+        // which made the first measurement meaningless.
+        let mut resolution: WindowResolution = (1920u32, 1080u32).into();
+        resolution.set_scale_factor_override(Some(1.0));
+        resolution
+    } else {
+        (1600u32, 900u32).into()
+    };
+
+    let window = Window {
+        title: "Rustivores MegaPack".into(),
+        resolution,
+        // `Immediate` rather than `AutoNoVsync`, which silently falls back to
+        // `Fifo` when the surface does not support tearing. The benchmark
+        // prints the mode it ended up with.
+        present_mode: if benchmark {
+            PresentMode::Immediate
+        } else {
+            PresentMode::default()
+        },
+        // Unattended runs stay out of the way: no keyboard focus, and (see
+        // `PlayerPlugin`) no cursor grab either, so a screenshot or a self-test
+        // does not interrupt whatever is on screen.
+        focused: !devtools::is_automated(),
+        ..default()
+    };
+
     App::new()
-        .add_plugins(DefaultPlugins.set(WindowPlugin {
-            primary_window: Some(Window {
-                title: "Rustivores MegaPack".into(),
-                resolution: (1600u32, 900u32).into(),
-                // Unattended runs stay out of the way: no keyboard focus, and
-                // (see `PlayerPlugin`) no cursor grab either, so a screenshot
-                // or a self-test does not interrupt whatever is on screen.
-                focused: !devtools::is_automated(),
-                ..default()
-            }),
-            ..default()
-        }))
+        .add_plugins(
+            DefaultPlugins
+                .set(WindowPlugin {
+                    primary_window: Some(window),
+                    ..default()
+                })
+                .set(RenderPlugin {
+                    render_creation: RenderCreation::Automatic(Box::new(WgpuSettings {
+                        // `--igpu` measures the performance floor on the Intel
+                        // integrated GPU. Only a preference: wgpu may still
+                        // hand back the discrete adapter, which is why the
+                        // benchmark reports the adapter it actually got.
+                        power_preference: if devtools::wants_integrated_gpu() {
+                            PowerPreference::LowPower
+                        } else {
+                            PowerPreference::HighPerformance
+                        },
+                        ..default()
+                    })),
+                    ..default()
+                }),
+        )
         .add_plugins((
+            settings::SettingsPlugin,
             world::WorldPlugin,
             player::PlayerPlugin,
             hud::HudPlugin,

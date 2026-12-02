@@ -11,12 +11,15 @@
 //! cargo run -- --aerial                # look at the whole island from above
 //! cargo run -- --lava-test             # verify that lava kills
 //! cargo run -- --seed 2                # pin a specific island
+//! cargo run -- --benchmark             # measure frame times, then exit
+//! cargo run -- --benchmark --igpu      # ... on the integrated GPU
 //! ```
 //!
 //! `--shot` exits once the file is on disk. An automated check that waits for a
 //! window to be closed by hand is not automated.
 
 use bevy::prelude::*;
+use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -75,8 +78,161 @@ struct LavaTest {
 /// whatever they were doing until the process exits — which is exactly what it
 /// did before this existed.
 pub fn is_automated() -> bool {
-    std::env::args().any(|arg| matches!(arg.as_str(), "--shot" | "--regen-test" | "--lava-test"))
+    has_flag("--shot") || has_flag("--regen-test") || has_flag("--lava-test") || is_benchmark()
 }
+
+/// `--benchmark` needs the window and the renderer configured before the app is
+/// built, so [`main`](crate::main) asks about it directly.
+pub fn is_benchmark() -> bool {
+    has_flag("--benchmark")
+}
+
+/// `--igpu` asks for the low-power adapter — the Intel integrated GPU on this
+/// machine — so the performance floor can be measured without rebooting into
+/// different graphics settings. Always confirm which adapter actually answered:
+/// the benchmark prints it, because the request is only a preference.
+pub fn wants_integrated_gpu() -> bool {
+    has_flag("--igpu")
+}
+
+/// `--quality low|medium|high` forces a preset, so a benchmark can measure one
+/// without disturbing the saved settings file.
+pub fn forced_quality() -> Option<crate::settings::Quality> {
+    let args: Vec<String> = std::env::args().collect();
+    let index = args.iter().position(|arg| arg == "--quality")?;
+    let name = args.get(index + 1)?;
+
+    match crate::settings::Quality::parse(name) {
+        Some(quality) => Some(quality),
+        None => {
+            warn!("--quality {name} is not one of low, medium, high");
+            None
+        }
+    }
+}
+
+fn has_flag(name: &str) -> bool {
+    std::env::args().any(|arg| arg == name)
+}
+
+/// Drives `--benchmark`: fly a fixed path, measure frame times, print the
+/// numbers and exit.
+///
+/// Exists because "it feels smooth" is not a measurement, and because the
+/// project's stated floor — 1080p at 60 fps on integrated graphics — can only
+/// be defended by a figure that can be re-measured after every change. The path
+/// is deterministic so two runs are comparable.
+#[derive(Resource)]
+struct Benchmark {
+    phase: usize,
+    phase_started: f32,
+    frames: Vec<f32>,
+    results: Vec<(&'static str, bool, Stats)>,
+}
+
+/// Frame-time statistics.
+///
+/// Deliberately *not* centred on average fps. Windows composites windowed
+/// applications, so the frame rate is pinned to the refresh rate whatever
+/// present mode is requested — the average came back as exactly 60.0 on a
+/// 60 Hz panel in every phase, which says only that vsync works. What does
+/// carry information is how often a frame missed the budget, and how bad the
+/// misses were: a stutter while a predator charges is what a player notices.
+struct Stats {
+    frames: usize,
+    average_fps: f32,
+    low_1_percent_fps: f32,
+    worst_frame_ms: f32,
+    /// Share of frames that took longer than the 60 fps budget.
+    over_budget: f32,
+}
+
+/// 60 fps in milliseconds. The target frame rate is also the ceiling: this is a
+/// remake of an early-2000s game, it is vsynced to the panel, and there is no
+/// value in chasing numbers above the refresh rate.
+const FRAME_BUDGET_MS: f32 = 1000.0 / 60.0;
+/// What counts as a missed frame, as a multiple of the budget.
+///
+/// Not 1.0. Under vsync the measured delta jitters either side of 16.7 ms, so
+/// counting everything above the budget counted noise — 27% of frames on an
+/// adapter that had in fact dropped none. Missing a vsync interval costs a
+/// whole frame, so 1.5× is the first threshold that means something.
+const MISSED_FRAME_FACTOR: f32 = 1.5;
+/// Share of genuinely missed frames tolerated before a run counts as failing.
+///
+/// Deliberately generous. This is a remake of an early-2000s game and the
+/// occasional hitch is acceptable; what matters is that it does not spend its
+/// time below the refresh rate. A sustained 30 fps fails, a stutter does not.
+const DROPPED_FRAME_TOLERANCE: f32 = 0.05;
+
+impl Stats {
+    fn from(mut frames: Vec<f32>) -> Self {
+        frames.sort_by(f32::total_cmp);
+        let count = frames.len().max(1);
+        let total: f32 = frames.iter().sum();
+        // The slowest 1% of frames, by frame time.
+        let index = (count as f32 * 0.99) as usize;
+        let missed = frames
+            .iter()
+            .filter(|&&f| f * 1000.0 > FRAME_BUDGET_MS * MISSED_FRAME_FACTOR)
+            .count();
+
+        Self {
+            frames: frames.len(),
+            average_fps: count as f32 / total.max(f32::EPSILON),
+            low_1_percent_fps: 1.0 / frames.get(index.min(count - 1)).copied().unwrap_or(1.0),
+            worst_frame_ms: frames.last().copied().unwrap_or(0.0) * 1000.0,
+            over_budget: missed as f32 / count as f32,
+        }
+    }
+
+    fn holds_frame_rate(&self) -> bool {
+        self.over_budget <= DROPPED_FRAME_TOLERANCE
+    }
+}
+
+/// One leg of the benchmark path.
+struct Phase {
+    name: &'static str,
+    seconds: f32,
+    /// Whether frames are recorded. The warm-up is not: the first second is
+    /// shader and pipeline compilation, which would dominate the worst-frame
+    /// figure and tell you nothing about play.
+    measured: bool,
+    /// Whether the verdict depends on it. The airborne orbit is a *stress*
+    /// phase: on foot the player cannot get there, so failing it does not mean
+    /// the game is unplayable on this hardware — it means an aerial view would
+    /// be. Judging the floor spec on it would be judging against a view the
+    /// game does not have yet, and quietly passing it would be worse.
+    gameplay: bool,
+}
+
+const BENCHMARK_PHASES: [Phase; 4] = [
+    Phase {
+        name: "warm-up",
+        seconds: 3.0,
+        measured: false,
+        gameplay: false,
+    },
+    Phase {
+        name: "ground level, dense foliage",
+        seconds: 6.0,
+        measured: true,
+        gameplay: true,
+    },
+    Phase {
+        name: "airborne, whole island [stress]",
+        seconds: 6.0,
+        measured: true,
+        gameplay: false,
+    },
+    Phase {
+        name: "crater rim",
+        seconds: 4.0,
+        measured: true,
+        gameplay: true,
+    },
+];
 
 pub struct DevToolsPlugin;
 
@@ -125,7 +281,183 @@ impl Plugin for DevToolsPlugin {
             app.insert_resource(LavaTest { placed: false })
                 .add_systems(Update, lava_test);
         }
+        if has("--benchmark") {
+            app.insert_resource(Benchmark {
+                phase: 0,
+                phase_started: 0.0,
+                frames: Vec::with_capacity(4096),
+                results: Vec::new(),
+            })
+            .add_systems(Update, benchmark);
+        }
         app.add_systems(Update, manual_screenshot);
+    }
+}
+
+/// Fly the benchmark path and collect frame times.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "driving the camera along a scripted path needs the clock, the \
+              terrain under it, the player it moves, and the adapter and window \
+              it reports; a wrapper struct would hide that, not simplify it"
+)]
+fn benchmark(
+    time: Res<Time>,
+    adapter: Res<RenderAdapterInfo>,
+    windows: Query<&Window>,
+    field: Res<Heightfield>,
+    params: Res<PlayerParams>,
+    mut state: ResMut<Benchmark>,
+    mut exit: MessageWriter<AppExit>,
+    player: Single<(&mut Player, &mut Transform)>,
+) {
+    let now = time.elapsed_secs();
+    if state.phase_started == 0.0 {
+        state.phase_started = now;
+    }
+
+    let Some(phase) = BENCHMARK_PHASES.get(state.phase) else {
+        return;
+    };
+    let elapsed = now - state.phase_started;
+
+    // Drive the camera along this phase's path. Flight mode throughout, so
+    // gravity and collision cannot deflect a path that has to be repeatable.
+    let (mut player, mut transform) = player.into_inner();
+    player.noclip = true;
+    let (eye, target) = benchmark_path(state.phase, elapsed, &field, params.stand_eye_height);
+    let direction = (target - eye).normalize_or(Vec3::NEG_Z);
+    let horizontal = Vec2::new(direction.x, direction.z).normalize_or(Vec2::NEG_Y);
+    player.yaw = (-horizontal.x).atan2(-horizontal.y);
+    player.pitch = direction.y.asin();
+    transform.translation = eye;
+    transform.rotation = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
+
+    if phase.measured {
+        state.frames.push(time.delta_secs());
+    }
+
+    if elapsed < phase.seconds {
+        return;
+    }
+
+    if phase.measured {
+        let frames = std::mem::take(&mut state.frames);
+        state
+            .results
+            .push((phase.name, phase.gameplay, Stats::from(frames)));
+    }
+    state.frames.clear();
+    state.phase += 1;
+    state.phase_started = now;
+
+    if state.phase < BENCHMARK_PHASES.len() {
+        return;
+    }
+
+    // --- Report ---
+    let resolution = windows
+        .iter()
+        .next()
+        .map(|w| format!("{}x{} {:?}", w.physical_width(), w.physical_height(), w.present_mode))
+        .unwrap_or_else(|| "unknown".into());
+
+    info!("");
+    info!(
+        "Benchmark — {resolution}, {} ({:?})",
+        adapter.name, adapter.device_type
+    );
+    info!(
+        "{:<32} {:>8} {:>9} {:>12} {:>12}",
+        "phase", "avg fps", "1% low", "worst frame", "missed"
+    );
+
+    let mut gameplay_holds = true;
+    let mut stress_holds = true;
+    for (name, gameplay, stats) in &state.results {
+        info!(
+            "{:<32} {:>8.1} {:>9.1} {:>9.1} ms {:>11.1}%   ({} frames)",
+            name,
+            stats.average_fps,
+            stats.low_1_percent_fps,
+            stats.worst_frame_ms,
+            stats.over_budget * 100.0,
+            stats.frames,
+        );
+        if *gameplay {
+            gameplay_holds &= stats.holds_frame_rate();
+        } else {
+            stress_holds &= stats.holds_frame_rate();
+        }
+    }
+
+    info!("");
+    info!(
+        "Average fps is pinned to the 60 Hz refresh rate, which is also the target: \
+         Windows composites windowed apps, so no present mode escapes it. Judge by \
+         'missed' — frames that took longer than {:.1} ms, meaning a whole vsync \
+         interval was lost.",
+        FRAME_BUDGET_MS * MISSED_FRAME_FACTOR
+    );
+    if gameplay_holds {
+        info!("VERDICT: holds 60 fps in play on this adapter.");
+    } else {
+        warn!("VERDICT: does NOT hold 60 fps in play on this adapter.");
+    }
+    if !stress_holds {
+        info!(
+            "The [stress] phase missed frames. That is an aerial vantage the player \
+             cannot reach on foot, so it does not block the floor spec — but it would \
+             if a map or flying view is ever added."
+        );
+    }
+    exit.write(AppExit::Success);
+}
+
+/// The path itself, kept separate so the phases read as a description of what
+/// is being stressed rather than as camera maths.
+fn benchmark_path(phase: usize, elapsed: f32, field: &Heightfield, eye_height: f32) -> (Vec3, Vec3) {
+    match phase {
+        // Warm-up: sit at the drop zone looking out.
+        0 => {
+            let spot = field.find_drop_zone();
+            let eye = spot + Vec3::Y * eye_height;
+            (eye, eye + Vec3::NEG_Z * 100.0)
+        }
+        // Ground level: walk a straight line at sprint speed through whatever
+        // the island puts in the way. The worst case for foliage and shadows.
+        1 => {
+            let start = field.find_drop_zone().xz();
+            let heading = Vec2::new(0.6, 0.8).normalize();
+            let here = start + heading * elapsed * 8.0;
+            let ahead = here + heading * 40.0;
+            (
+                Vec3::new(here.x, field.height_at(here.x, here.y) + eye_height, here.y),
+                Vec3::new(ahead.x, field.height_at(ahead.x, ahead.y) + eye_height, ahead.y),
+            )
+        }
+        // Airborne: orbit the island so most of it is on screen at once, which
+        // is the worst case for draw calls and LOD churn.
+        2 => {
+            let angle = elapsed * 0.35;
+            let radius = WORLD_SIZE * 0.34;
+            let here = Vec2::from_angle(angle) * radius;
+            (Vec3::new(here.x, 420.0, here.y), Vec3::new(0.0, 60.0, 0.0))
+        }
+        // The crater: emissive lava, two point lights and basalt up close.
+        _ => {
+            let site = field.volcano().copied();
+            let centre = site.map(|s| s.center).unwrap_or(Vec2::ZERO);
+            let rim = site.map(|s| s.rim_height).unwrap_or(100.0);
+            let radius = site.map(|s| s.radius).unwrap_or(150.0);
+
+            let angle = elapsed * 0.5;
+            let here = centre + Vec2::from_angle(angle) * radius * 0.8;
+            (
+                Vec3::new(here.x, rim + 12.0, here.y),
+                Vec3::new(centre.x, rim - 30.0, centre.y),
+            )
+        }
     }
 }
 

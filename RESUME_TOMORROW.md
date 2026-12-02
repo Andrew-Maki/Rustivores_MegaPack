@@ -21,7 +21,8 @@ Local commits on `main`:
 | `3b2f62a` | Resume notes, line-ending normalisation |
 | `933d870` | CLAUDE.md |
 | `ebfddc2` | Dev tuning panel, rebuildable world, input ownership fix |
-| _latest_ | 3 km island, randomised volcanoes, lethal lava, verified rosters |
+| `0629a6d` | 3 km island, randomised volcanoes, lethal lava, verified rosters |
+| _latest_ | Quality presets, saved settings, benchmark, near-field grass |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -52,7 +53,16 @@ cargo run -- --dev-panel       # start with the tuning panel open
 cargo run -- --regen-test      # regenerate the island 3× with shots, then exits
 cargo run -- --lava-test       # stand in the crater and verify lava kills
 cargo run -- --seed 2          # pin a specific island (2 and 3 have no volcano)
+cargo run -- --benchmark       # fly a fixed path, report frame times, then exits
+cargo run -- --igpu            # force the Intel UHD, to test the floor spec
+cargo run -- --quality low     # force a preset, ignoring the save file
 ```
+
+`--benchmark --igpu` is the floor-spec check, and it should report **holds 60
+fps in play**. Judge it by the `missed` column, never the average: Windows
+composites windowed apps, so the average sits near 60 whatever happens. The
+airborne phase is marked `[stress]` and excluded from the verdict, being a
+vantage the player cannot reach on foot.
 
 `--shot --view-volcano` together is the fastest way to eyeball a terrain or
 lighting change without flying there by hand; `--shot --aerial` is the one for
@@ -115,7 +125,8 @@ src/
   main.rs              app + plugin registration
   util.rs              position hashing (deterministic variation)
   devpanel.rs          F1 tuning panel: a slider for every tunable
-  devtools.rs          screenshots and the self-driving verification flags
+  devtools.rs          screenshots, benchmark, self-driving verification flags
+  settings.rs          quality presets, adapter auto-detection, RON persistence
   hud.rs               fps / adapter / position / surface readout
   player/mod.rs        first-person controller, heightfield collision, noclip,
                        UiFocus (what the UI has taken), PlayerVitals, lava burns
@@ -124,8 +135,10 @@ src/
     heightfield.rs     THE source of truth: island generation, volcano
                        carving, surface classification, drop-zone finding
     terrain.rs         chunked meshing, 4 LODs, DropZone resource
-    plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer
-    foliage.rs         scatter rules and placement
+    plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer,
+                       grass tuft
+    foliage.rs         scatter rules and placement (trees, ferns, boulders)
+    grass.rs           near-field grass: a tuft patch that follows the camera
     volcano.rs         crater lava, flow tracing, emissive animation, LavaHazard
     sky.rs             sun, ambient, distance fog — all applied live
     water.rs           sea plane
@@ -166,6 +179,33 @@ The panel distinguishes the two, and so should any new tunable:
   and the lava flow's geometry. Baked into meshes, so they need a rebuild.
   `WorldRebuild::built_from` records what the island on screen was generated
   from, which is how the panel knows to mark the regenerate button.
+- **`GrassParams` is live despite being a scatter,** because the patch is
+  rebuilt around the camera continuously anyway. Changing spacing or tuft
+  height drops the whole patch and regrows it; the other sliders take effect
+  as cells come into range.
+
+### Settings and quality presets
+
+`settings.rs` owns three presets (low / medium / high) and the save file at
+`userdata/settings.ron`.
+
+- On startup: `--quality` wins, else the save file, else a preset chosen from
+  the adapter name. Ordered `.before(WorldBuild)` because foliage draw
+  distance is baked into components at spawn.
+- Presets touch **rendering cost only**. Never terrain shape, foliage density,
+  lava lethality or movement — a weaker machine gets the same game.
+- A broken save file is reported and ignored, not silently replaced. It also
+  tolerates a UTF-8 BOM, because Windows tools add one and RON's error for it
+  points at column 1 with no hint of the real cause.
+- `Quality::apply` carries the measured numbers behind each preset in a
+  doc comment. Read it before changing them.
+
+**Shadows are the whole performance story on integrated graphics.** The medium
+preset's values hold 60 fps on the Intel UHD with shadows off and fall to
+32-43 fps with them on. Shortening shadow distance 350 m to 120 m changed
+nothing. Four cascades to one reached only 45-56 fps. Removing all 13,000 fern
+casters changed nothing measurable. It is fragment-side sampling cost, so the
+low preset turns shadows off and that is not a knob worth re-tuning.
 
 ### Input ownership
 
@@ -189,8 +229,11 @@ open — that bug shipped and was caught by hand this session. The rule now:
 Visual, in rough order of payoff:
 
 1. **Terrain has no textures.** Vertex colour per surface type with a hash
-   mottle. Large areas still read flat. Wants splat-mapped CC0 PBR textures;
-   UVs are already generated and tiling every 8 m, so no re-meshing needed.
+   mottle, which smears across a 4 m grid and reads flat over large areas. The
+   near-field grass layer now covers the foreground, where it mattered most,
+   so what remains is the middle distance. Wants splat-mapped CC0 PBR
+   textures; UVs are already generated and tiling every 8 m, so no re-meshing
+   needed.
 2. **The sky is flat blue and the fog is linear.** Bevy 0.20 has real
    atmospheric scattering, but `Atmosphere` now needs a `ScatteringMedium`
    asset (`ScatteringMedium::earth(..)` + `Atmosphere::earth(handle)`, both in
@@ -209,16 +252,15 @@ Visual, in rough order of payoff:
 
 Dev panel limitations, all deliberate:
 
-7. **Tuned values are not saved.** Close the game and the sliders are back to
-   their `Default`. Presets — save/load a named set of params as RON under
-   `userdata/` — are the obvious next step and would make the panel a design
-   tool rather than an exploration toy.
-8. **Nothing clicks a slider automatically.** `--regen-test` and `--lava-test`
+7. **Nothing clicks a slider automatically.** `--regen-test` and `--lava-test`
    drive the systems behind the panel, not the widgets; those were verified by
    hand and by screenshot.
-9. **`WORLD_SIZE` and the grid constants are still constants.** Island size is
+8. **`WORLD_SIZE` and the grid constants are still constants.** Island size is
    the one structural value the panel cannot touch, by design — it is a
    decision in DESIGN.md, not a knob.
+9. **One save slot, not named presets.** `userdata/settings.ron` holds a single
+   set of values. Named, switchable presets would make the panel a design tool
+   rather than a single scratchpad.
 
 Found while scaling up to 3 km, worth knowing:
 
@@ -239,6 +281,12 @@ Found while scaling up to 3 km, worth knowing:
     plains, which hurts both readability and stalking gameplay. This is a
     tuning job, and it is exactly what the panel is for: the `base`/`ridge`
     frequency and `ridge_strength` sliders are the levers.
+13. **Grass ends at a visible radius.** The patch fades out over the last
+    quarter of its draw distance, which hides the boundary while walking but
+    is apparent if you stand still and look at the ground 30 m away: detailed
+    cover near, bare terrain beyond. The honest fix is textured terrain
+    underneath it, not a wider patch — the patch cost grows with the square of
+    the radius.
 
 ---
 
@@ -261,8 +309,9 @@ The panel that M2 needed now exists, and the rosters are settled, so:
    live-versus-structural split in mind.
 3. **Terrain texturing**, the biggest remaining visual win.
 
-Worth doing early and cheaply: **panel presets** (item 7 above), because
-without them a good set of tuned numbers is lost the moment the game closes.
+Re-run `cargo run -- --benchmark --igpu` whenever content lands. The floor
+spec is met today with no headroom to spare on the Intel UHD, so creatures and
+terrain textures will both land against a budget that is already spent.
 
 ---
 
@@ -286,14 +335,17 @@ All four questions that were open yesterday are now settled, 2026-12-02:
    centreline so the contact test reads the same geometry the renderer drew;
    `cargo run -- --lava-test` proves it still kills. Eruptions remain
    unimplemented and unasked-for.
-4. **Island size.** 3 km square. Builds in ~220 ms, 60–70 fps on the A2000.
+4. **Island size.** 3 km square. Builds in ~220 ms, and holds 60 fps on both
+   the A2000 (high preset) and the Intel UHD (low preset).
 
 Still genuinely open:
 
-1. **Perf on the floor spec.** Everything above was measured on the RTX A2000.
-   The stated floor is 1080p/60 on Intel UHD integrated graphics, and a 3 km
-   island with ~20,000 foliage entities has never been run on it. This needs
-   testing on the iGPU before more content lands on the current scale.
+1. **Headroom on the floor spec, once creatures arrive.** The floor is met
+   today: `--benchmark --igpu` holds 60 fps in play on the Intel UHD at the
+   low preset, 0.0% missed. But that is with shadows off and nothing alive in
+   the world, and the same machine manages only 28-33 fps at the high preset.
+   Animated skinned meshes are the next big cost and nothing is budgeted for
+   them.
 2. **Should volcano-free islands get a different landmark?** 40% of islands now
    have no focal feature at all, which may make them feel samey.
 3. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the

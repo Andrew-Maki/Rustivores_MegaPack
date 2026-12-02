@@ -26,9 +26,11 @@ use bevy_inspector_egui::quick::WorldInspectorPlugin;
 use crate::devtools;
 use crate::player::{self, PlayerParams, PlayerVitals, UiFocus};
 use crate::world::foliage::FoliageParams;
+use crate::world::grass::{GrassParams, GrassPatch};
 use crate::world::heightfield::{TerrainParams, VolcanoParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
-use crate::world::terrain::DropZone;
+use crate::settings::{Quality, SettingsIo};
+use crate::world::terrain::{DropZone, TerrainRenderParams};
 use crate::world::volcano::LavaParams;
 use crate::world::{BuiltFrom, WorldRebuild};
 
@@ -147,10 +149,14 @@ fn panel_ui(
     mut rebuild: ResMut<WorldRebuild>,
     mut terrain: ResMut<TerrainParams>,
     mut foliage: ResMut<FoliageParams>,
+    mut grass: ResMut<GrassParams>,
+    patch: Res<GrassPatch>,
     mut lava: ResMut<LavaParams>,
     mut sky: ResMut<SkyParams>,
     mut movement: ResMut<PlayerParams>,
     mut vitals: ResMut<PlayerVitals>,
+    mut render: ResMut<TerrainRenderParams>,
+    mut io: ResMut<SettingsIo>,
     drop_zone: Res<DropZone>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
@@ -203,6 +209,36 @@ fn panel_ui(
             }
 
             ui.separator();
+
+            egui::CollapsingHeader::new("Settings and quality")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        ui.label("quality:");
+                        for quality in Quality::ALL {
+                            if ui.button(quality.name()).clicked() {
+                                io.apply_quality = Some(quality);
+                            }
+                        }
+                    });
+                    ui.label(
+                        "presets change rendering cost only — shadows, LOD and draw distances. \
+                         They never change terrain, foliage density or how the game plays.",
+                    );
+
+                    ui.horizontal(|ui| {
+                        if ui.button("save").clicked() {
+                            io.save = true;
+                        }
+                        if ui.button("load").clicked() {
+                            io.load = true;
+                        }
+                        ui.label("userdata/settings.ron");
+                    });
+                    if !io.status.is_empty() {
+                        ui.label(io.status.clone());
+                    }
+                });
 
             egui::CollapsingHeader::new("Terrain")
                 .default_open(true)
@@ -303,12 +339,36 @@ fn panel_ui(
                 }
             });
 
+            // Grass is live rather than build-time: the patch follows the
+            // camera, so every slider here takes effect without a rebuild.
+            egui::CollapsingHeader::new("Near-field grass  (live)").show(ui, |ui| {
+                ui.checkbox(&mut grass.enabled, "grass");
+                slide(ui, &mut grass.spacing, 0.5..=6.0, "spacing", " m");
+                slide(ui, &mut grass.density, 0.0..=1.0, "density", "");
+                slide(ui, &mut grass.draw_distance, 5.0..=120.0, "draw distance", " m");
+                slide(ui, &mut grass.height, 0.05..=1.2, "tuft height", " m");
+                slide(ui, &mut grass.max_steepness, 0.0..=1.0, "max steepness", "");
+
+                // The live count is the thing worth watching: it grows with the
+                // square of the draw distance and is the entire cost of the
+                // layer.
+                ui.label(format!("{} tufts live around the camera", patch.live_count()));
+
+                if ui.button("reset section").clicked() {
+                    *grass = GrassParams::default();
+                }
+            });
+
             egui::CollapsingHeader::new("Sky and light  (live)").show(ui, |ui| {
                 slide(ui, &mut sky.sun_elevation, 0.0..=90.0, "sun elevation", "°");
                 slide(ui, &mut sky.sun_bearing, 0.0..=360.0, "sun bearing", "°");
                 slide_log(ui, &mut sky.sun_illuminance, 100.0..=130_000.0, "sun illuminance");
                 slide_log(ui, &mut sky.ambient_brightness, 10.0..=30_000.0, "ambient");
+
+                ui.add_space(4.0);
+                ui.checkbox(&mut sky.shadows_enabled, "shadows");
                 slide(ui, &mut sky.shadow_distance, 100.0..=2000.0, "shadow distance", " m");
+                slide(ui, &mut sky.shadow_cascades, 1..=4, "shadow cascades", "");
 
                 ui.add_space(4.0);
                 slide(ui, &mut sky.fog_start, 0.0..=3000.0, "fog start", " m");
@@ -326,6 +386,19 @@ fn panel_ui(
 
                 if ui.button("reset section").clicked() {
                     *sky = SkyParams::default();
+                }
+            });
+
+            egui::CollapsingHeader::new("Terrain rendering  (live)").show(ui, |ui| {
+                ui.label("distance at which each terrain LOD takes over; closer is cheaper \
+                          but shows seams");
+                let [near, mid, far] = &mut render.lod_distances;
+                slide(ui, near, 60.0..=600.0, "LOD 1 from", " m");
+                slide(ui, mid, 100.0..=1200.0, "LOD 2 from", " m");
+                slide(ui, far, 200.0..=2500.0, "LOD 3 from", " m");
+
+                if ui.button("reset section").clicked() {
+                    *render = TerrainRenderParams::default();
                 }
             });
 

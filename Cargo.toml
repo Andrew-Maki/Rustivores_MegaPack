@@ -11,6 +11,9 @@ bevy = "0.20.1"
 bevy-inspector-egui = "0.38"
 bevy_egui = "0.43"
 noise = "0.9"
+ron = "0.12.3"
+serde = { version = "1.0.229", features = ["derive"] }
+wgpu-types = "30.0.2"
 
 # Bevy in an unoptimised debug build is unusably slow, but optimising our own
 # crate wrecks incremental compile times. Optimise dependencies hard, our code

@@ -9,6 +9,7 @@
 //! the ordering hazards that split-across-schedules generation had.
 
 pub mod foliage;
+pub mod grass;
 pub mod heightfield;
 pub mod plants;
 pub mod sky;
@@ -82,6 +83,11 @@ pub struct WorldRebuild {
     pub stats: WorldStats,
 }
 
+/// The island build, as a set, so that anything which must happen first —
+/// notably applying saved settings and quality presets — can order against it.
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct WorldBuild;
+
 pub struct WorldPlugin;
 
 impl Plugin for WorldPlugin {
@@ -91,6 +97,7 @@ impl Plugin for WorldPlugin {
             sky::SkyPlugin,
             water::WaterPlugin,
             foliage::FoliagePlugin,
+            grass::GrassPlugin,
             volcano::VolcanoPlugin,
         ))
         .init_resource::<WorldRebuild>()
@@ -99,8 +106,11 @@ impl Plugin for WorldPlugin {
         // rebuild can replace their contents in place.
         .init_resource::<Heightfield>()
         .init_resource::<DropZone>()
-        .add_systems(Startup, build_world)
-        .add_systems(Update, build_world.run_if(rebuild_requested));
+        .add_systems(Startup, build_world.in_set(WorldBuild))
+        .add_systems(
+            Update,
+            build_world.in_set(WorldBuild).run_if(rebuild_requested),
+        );
     }
 }
 
@@ -117,6 +127,7 @@ fn build_world(
     mut drop_zone: ResMut<DropZone>,
     mut hazard: ResMut<LavaHazard>,
     mut rebuild: ResMut<WorldRebuild>,
+    mut grass_generation: ResMut<grass::GrassGeneration>,
     terrain_params: Res<TerrainParams>,
     foliage_params: Res<FoliageParams>,
     lava_params: Res<LavaParams>,
@@ -133,6 +144,11 @@ fn build_world(
         commands.entity(entity).despawn();
         cleared += 1;
     }
+
+    // The grass patch tracks its tufts by lattice cell, and the loop above just
+    // despawned all of them. Tell it so, or it will hold stale ids and leave
+    // bald patches where the player has already been.
+    grass_generation.0 = grass_generation.0.wrapping_add(1);
 
     *field = Heightfield::generate(&terrain_params);
     drop_zone.0 = field.find_drop_zone();

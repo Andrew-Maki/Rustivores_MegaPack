@@ -10,7 +10,9 @@
 //! copy-paste job.
 
 use bevy::camera::visibility::VisibilityRange;
+use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
 
 use std::f32::consts::TAU;
 
@@ -20,7 +22,8 @@ use super::WorldEntity;
 use super::heightfield::{Heightfield, Surface, TerrainParams, WORLD_MIN, WORLD_SIZE};
 use super::plants;
 
-#[derive(Resource, Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct FoliageParams {
     /// Spacing of candidate positions in metres; smaller means denser.
     pub tree_spacing: f32,
@@ -42,6 +45,7 @@ pub struct FoliageParams {
     /// Distance past which undergrowth stops being drawn. Ferns are dense and
     /// individually small, so drawing them to the horizon is wasted work.
     pub undergrowth_draw_distance: f32,
+
 }
 
 impl Default for FoliageParams {
@@ -58,6 +62,7 @@ impl Default for FoliageParams {
             max_tree_steepness: 0.38,
             clearing_radius: 11.0,
             undergrowth_draw_distance: 150.0,
+
         }
     }
 }
@@ -161,6 +166,7 @@ pub(super) fn scatter(
         perceptual_roughness: 0.80,
         ..default()
     });
+
 
     let treeline = terrain.max_altitude * params.treeline_fraction;
     let clearing = drop_zone.xz();
@@ -291,6 +297,16 @@ pub(super) fn scatter(
                     scale: Vec3::splat(0.85 + unit(hash_grid(i, j, 0xe5e5)) * 0.95),
                 },
                 VisibilityRange::abrupt(0.0, params.undergrowth_draw_distance),
+                // Undergrowth does not cast shadows: there are more ferns than
+                // everything else combined, and every shadow cascade is another
+                // pass over every caster. Measured, this does *not* move the
+                // frame rate on the Intel UHD — shadows cost the same there
+                // with 13,000 casters removed, so the bottleneck is fragment-
+                // side shadow sampling rather than caster draw calls. Kept
+                // because it is 13,000 fewer draws for no visual loss (fern
+                // shadows are small, soft and underneath them), and the draw
+                // budget will matter once creatures arrive.
+                NotShadowCaster,
                 Foliage,
                 WorldEntity,
             ));
@@ -335,7 +351,7 @@ pub(super) fn scatter(
 
 /// Jitter a lattice candidate off its grid position and look up its ground
 /// height. Returns `None` for anything outside the world bounds.
-fn candidate(
+pub(super) fn candidate(
     field: &Heightfield,
     i: i32,
     j: i32,

@@ -190,6 +190,42 @@ pub fn fern(fronds: usize, length: f32, half_width: f32, seed: u32) -> Mesh {
     builder.build()
 }
 
+/// A tuft of grass blades, for near-field ground detail.
+///
+/// Steeper, narrower and far coarser than a fern: these exist in the tens of
+/// thousands within a few metres of the camera and are never seen from a
+/// distance, so each blade gets three segments and no more.
+pub fn grass_tuft(blades: usize, height: f32, half_width: f32, seed: u32) -> Mesh {
+    let mut builder = MeshBuilder::new();
+
+    for i in 0..blades {
+        let r1 = unit(hash3(seed, i as u32, 0x66));
+        let r2 = unit(hash3(seed, i as u32, 0x77));
+
+        let azimuth = i as f32 / blades as f32 * TAU + (r1 - 0.5) * 1.2;
+        // Near vertical. Splayed blades like a fern's would read as a flat
+        // star from standing eye height, which is the only angle that matters
+        // for something this small.
+        let elevation = 1.12 + r2 * 0.34;
+
+        let rotation = Quat::from_rotation_y(azimuth) * Quat::from_rotation_x(-elevation);
+        let transform = Mat4::from_rotation_translation(rotation, Vec3::ZERO);
+
+        add_frond(
+            &mut builder,
+            transform,
+            height * (0.6 + r2 * 0.7),
+            half_width * (0.7 + r1 * 0.6),
+            // Enough droop that the tips bend over instead of standing as
+            // spikes.
+            height * 0.4,
+            3,
+        );
+    }
+
+    builder.build()
+}
+
 /// How far the top of a trunk is displaced from its base by its lean. The
 /// caller needs this to seat the crown, so the lean is a parameter rather than
 /// something the generator invents internally.

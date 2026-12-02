@@ -8,6 +8,7 @@
 
 use bevy::prelude::*;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
+use serde::{Deserialize, Serialize};
 
 use crate::util::{hash3, unit};
 
@@ -30,7 +31,8 @@ pub const SEA_LEVEL: f32 = 0.0;
 
 /// Everything that shapes the island. Lives as a resource so the dev panel can
 /// drive it with sliders and trigger a regenerate — no source edits, ever.
-#[derive(Resource, Clone, Debug, PartialEq)]
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct TerrainParams {
     pub seed: u32,
     /// Peak altitude in metres before the coastal mask is applied.
@@ -69,7 +71,8 @@ pub struct TerrainParams {
 ///
 /// Presence is rolled per seed: a landmark that is on every island stops being
 /// a landmark. The Cityscape generator never calls this.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct VolcanoParams {
     /// Probability that an island has one at all. 0 never, 1 always.
     pub chance: f32,
