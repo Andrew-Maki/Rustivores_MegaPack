@@ -1,0 +1,96 @@
+src/world/heightfield.rs
+  s_2fe7d2631bedb9::t_1133566b316674 70-71,74-75,86-93,97
+  s_2fe7d2631bedb9::t_a51e6711add2b0 234
+  s_2fe7d2631bedb9::t_e979076d3efc3a 301-306,312
+  s_2fe7d2631bedb9::t_cd7f329d0d1cb3 515-573
+  s_2fe7d2631bedb9::t_41840221bc44a1 15-19,23
+src/world/water.rs
+  s_2fe7d2631bedb9::t_cebcf0200a6fef 24-28
+src/devtools.rs
+  s_2fe7d2631bedb9::t_78e90fa70c4cff 381-389
+  s_2fe7d2631bedb9::t_741e1aed412af7 11,13,26,47-51,112-114
+  s_2fe7d2631bedb9::t_f8f40d690b2677 194-195,213-214,225-231,236-237,239-246,250-276,278,283
+  s_2fe7d2631bedb9::t_bdc0d1a0e7bac7 88-103
+  s_2fe7d2631bedb9::t_a18a779b06fd68 27
+  s_2fe7d2631bedb9::t_c61ff0e52844c3 232-235,238,247-249
+  s_2fe7d2631bedb9::t_006452495a2924 62-69,115,124-127,132-193
+  s_2fe7d2631bedb9::t_984dbd87486eee 70-80
+  s_2fe7d2631bedb9::t_6a7c001803f690 12,24
+  s_39b67a32a37f1f::t_e498b9969d283c 196
+src/world/plants.rs
+  s_2fe7d2631bedb9::t_6b8785387e1318 51-52
+RESUME_TOMORROW.md
+  s_2fe7d2631bedb9::t_9a87bea2634da5 6-9,23-24,26-29
+  s_2fe7d2631bedb9::t_b4ede5e422f965 118,121,129,155-157
+  s_2fe7d2631bedb9::t_4488f2d24e8178 38-41,45,49-50,53-54,58-69
+  s_2fe7d2631bedb9::t_969618635bd89b 216-241,254,257-258,269-301
+  s_2fe7d2631bedb9::t_1ddda7ccafa151 204-206
+DESIGN.md
+  s_2fe7d2631bedb9::t_d78f2242235dde 28-29
+  s_2fe7d2631bedb9::t_a8bea97e451376 108-116,122-162,171-175
+  s_2fe7d2631bedb9::t_caadd0b11d093b 65-77,81-87
+  s_2fe7d2631bedb9::t_6c634c12e75aec 88
+  s_2fe7d2631bedb9::t_8a1f4b5f87aa6c 176
+src/main.rs
+  s_2fe7d2631bedb9::t_1cfe22bc9c08bf 21-24
+src/world/volcano.rs
+  s_2fe7d2631bedb9::t_1bff0e6da90e6b 29-34,46-47,52-77
+  s_2fe7d2631bedb9::t_2149de0e1f93e3 345,356-360
+  s_2fe7d2631bedb9::t_c5310572da9c52 79,271-278,280
+  s_2fe7d2631bedb9::t_ad2ed77921c3dc 289
+  s_2fe7d2631bedb9::t_19eccb320eae0e 177,179,188,201-202,213-219,221-222
+  s_2fe7d2631bedb9::t_b4576c9cf13bea 102-104
+  s_2fe7d2631bedb9::t_2125d0dc0d55d2 105-110,114-116,123,126-133
+  s_39b67a32a37f1f::t_f46644910e66fe 78,80
+src/devpanel.rs
+  s_2fe7d2631bedb9::t_d84a8c7afd2eef 249,254-258
+  s_2fe7d2631bedb9::t_b5db7c81a250e2 27,153
+  s_2fe7d2631bedb9::t_3be37d1890373a 333-342,368-376
+  s_2fe7d2631bedb9::t_13b7ccad22967c 314-315
+  s_2fe7d2631bedb9::t_2e1a35f1c7ba3f 377
+src/world/sky.rs
+  s_2fe7d2631bedb9::t_13b7ccad22967c 13-14
+  s_2fe7d2631bedb9::t_477cf8425fe339 50-55
+src/world/terrain.rs
+  s_2fe7d2631bedb9::t_282887c6f6df5d 22-24
+  s_2fe7d2631bedb9::t_c695e9f42c9ed8 17
+src/hud.rs
+  s_2fe7d2631bedb9::t_f12717bd848b50 53-54,85-95
+  s_2fe7d2631bedb9::t_6a5505e30bc6b3 12
+  s_2fe7d2631bedb9::t_205341efbbc930 47
+  s_2fe7d2631bedb9::t_2ac78d2b0d81b4 96-98
+src/player/mod.rs
+  s_2fe7d2631bedb9::t_6a9e5a5f77c95e 16
+  s_2fe7d2631bedb9::t_931ee8286b723b 334-380
+  s_2fe7d2631bedb9::t_9f55163039938f 30,44-65
+  s_2fe7d2631bedb9::t_d080359c380fa1 101-104,110-114
+  s_2fe7d2631bedb9::t_e6806740edf961 107,117-124
+src/world/mod.rs
+  s_2fe7d2631bedb9::t_64fa788ace8193 26
+  s_2fe7d2631bedb9::t_93748253cc6dc4 118
+  s_2fe7d2631bedb9::t_c996127be6f989 156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0629a6d521c685e3f0e7e1c132d154b95686e5de",
+  "prompts": {},
+  "sessions": {
+    "s_2fe7d2631bedb9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_dc807cbd8ffe5FHEGR6QpbWeub",
+        "model": "unknown"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    },
+    "s_39b67a32a37f1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a84579ac-35ac-4a19-979f-6ba4e73d994f",
+        "model": "claude-opus-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
