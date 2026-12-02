@@ -28,7 +28,8 @@ Local commits on `main`:
 | `772d077` | Record that visuals are a second pass, not a release gate |
 | `0f11073` | 30 fps floor spec, lakes on volcano-free islands |
 | `5712777` | Specify perception, the hunt loop, navigation and creature assets |
-| _latest_ | Scent range scales with wind speed |
+| `47dc514` | Scent range scales with wind speed |
+| _latest_ | Wind speed from terrain, fixed direction, wind masks sound |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -325,23 +326,29 @@ order:
    from code. No CC0 download, no rig, no glTF loader — see "Creatures are
    procedural first" in DESIGN.md. Entry-level carnivore, and the one species
    that spawns whether or not it is the target.
-2. **Wind**, because two of the three senses depend on it and neither exists
-   in any form today. One global direction and speed, drifting slowly, visible
-   in the HUD so the player can read it.
-3. **Perception**, to the rules now written down: upwind scent reaching ~175 m
-   in a strong wind and ~25 m in a slow one, sight cones with occlusion, and
-   movement noise that is 30-50 m when moving fast through brush and *nothing*
-   when moving slowly. The HUD wind indicator (direction **and** speed) is
-   part of this task, not later polish, because wind speed is what tells the
-   player their margin. Make detections visible in the dev panel too, or an
+2. **Wind**, because every sense now depends on it and it does not exist in
+   any form today. Direction rolled once per session and then constant;
+   speed read from the terrain, not from a clock.
+3. **Wind speed from the terrain**: ~1 m/s inland, up to ~5 at the shore, up
+   to ~20 on a mountain, read off altitude and distance from the coast. Needs
+   a per-sample distance-to-coast field computed at island build time next to
+   the heights - do it there, not at runtime. Direction is rolled once per
+   session and never changes.
+4. **Perception**, to the rules now written down: scent reaching ~25 m at
+   1 m/s and ~175 m at 20 m/s sampled **at the player**, sight cones with
+   occlusion, and movement noise of 30-50 m in still air that shrinks as the
+   wind masks it - and nothing at all when moving slowly. The HUD wind
+   indicator (direction **and** speed) is part of this task, not later polish,
+   because speed is what tells the player their current exposure and it
+   changes as they walk. Make detections visible in the dev panel too, or an
    animal reacting to something 175 m away and out of sight looks like a bug.
 4. **Behaviour** — herbivores drift away from scent and flee on sight with a
    per-animal flee distance; dangerous species stalk towards scent. Utility
    scoring over perception state.
-5. **Navigation** by local steering over the heightfield: score candidate
+6. **Navigation** by local steering over the heightfield: score candidate
    headings on slope, water, lava and goal. Keep it behind a small interface,
    because compounds and Detroit will need a navmesh later.
-6. **Audio**, the other half of the sound mechanic, plus the SFX/music buses.
+7. **Audio**, the other half of the sound mechanic, plus the SFX/music buses.
 
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
@@ -397,26 +404,31 @@ Settled 2026-12-02, later the same day:
    fussy and lagoons are acceptable.
 
 7. **The perception rules**, from Andrew, now specified in DESIGN.md under
-   "Perception and behaviour". Scent range scales with wind speed: **~175 m in
-   a strong wind, ~25 m in a slow one**, per-species sensitivity scaling the
-   result. That seven-fold swing reorders the senses - in a gale, approach
-   direction is everything; in still air, scent drops below the rustling
-   radius and noise discipline becomes the longest way to give yourself away.
-   Herbivores drift slowly away from scent and
+   "Perception and behaviour". Scent range follows wind speed: **~25 m at
+   1 m/s, ~175 m at 20 m/s**, sampled at the player, per-species sensitivity
+   scaling the result. Herbivores drift slowly away from scent and
    flee on sight with a per-animal flee distance ("some may not run far");
    dangerous species stalk towards scent instead. Fast movement through brush
-   is audible at **30-50 m**; slow movement makes **no sound at all** — not a
-   smaller radius, nothing.
-8. **The session loop.** Target species chosen at the start; spawn at the drop
+   is audible at **30-50 m** in still air; slow movement makes **no sound at
+   all** — not a smaller radius, nothing.
+8. **Wind is spatial, not temporal.** Direction is rolled once per session and
+   then constant — random, so the safe side is not knowable in advance, but
+   fixed, so it can be committed to. Speed comes from the terrain: ~1 m/s
+   inland, up to ~5 at the shore, up to ~20 on a mountain. **A strong wind
+   also masks sound.** Together these mean the terrain decides which sense the
+   player has to play against: ridges carry scent 175 m but cover your noise,
+   the sheltered interior kills scent at 25 m but hides nothing you hear. Both
+   fall out of the heightfield, so the zones are never authored.
+9. **The session loop.** Target species chosen at the start; spawn at the drop
    point; tranquilise or shoot it "or die trying"; survive to the extraction
    point. The hunt ends at extraction, or when no creatures are left on the
    map, or on death. Extraction is the drop zone, so the return is a known
    route through terrain that has noticed you.
-9. **No navmesh for the islands.** Creatures walk the heightfield directly by
-   scored local steering; a navmesh waits for compounds and Detroit, which
-   have geometry a heightfield cannot describe. Keep pathfinding behind a
-   small interface. Rationale in DESIGN.md, "Why no navmesh yet".
-10. **Creatures are procedural first.** Built from `plants.rs`'s
+10. **No navmesh for the islands.** Creatures walk the heightfield directly by
+    scored local steering; a navmesh waits for compounds and Detroit, which
+    have geometry a heightfield cannot describe. Keep pathfinding behind a
+    small interface. Rationale in DESIGN.md, "Why no navmesh yet".
+11. **Creatures are procedural first.** Built from `plants.rs`'s
     `MeshBuilder` and animated by rotating jointed parts, not downloaded and
     rigged. The CC0 policy and the upgrade path are unchanged; the point is
     that M2 is about behaviour, and an asset pipeline in front of it buys
@@ -433,18 +445,22 @@ Still genuinely open:
    is also what decides whether integrated graphics can have shadows — see
    DESIGN.md on `Quality::for_adapter`.
 3. **The species numbers.** The rules are settled and the scent range is
-   given (~175 m strong wind, ~25 m slow); the rest are not. Sight range and cone angle, per-species
-   scent sensitivity, flee distance ranges, stalk distances, walk and run
-   speeds, mass, trophy value.
-   These are per-species and want a data file plus panel sliders rather than a
-   guess in code, and the first pass can be invented and then tuned by eye
-   now that there is a dev panel to tune them in.
+   given (~25 m at 1 m/s to ~175 m at 20 m/s); the rest are not. Sight range
+   and cone angle, per-species scent sensitivity, flee distance ranges, stalk
+   distances, walk and run speeds, mass, trophy value. These are per-species
+   and want a data file plus panel sliders rather than a guess in code, and
+   the first pass can be invented and then tuned by eye now that there is a
+   dev panel to tune them in.
 4. **Tranquilisers.** The objective is to tranquilise, so dose, onset time and
    how long an animal stays down are mechanics, not flavour. Undefined.
-5. **Does a strong wind also mask sound?** Real stalking says yes - wind noise
-   covers your own - and it would make the two conditions trade off cleanly
-   rather than a gale being purely worse. Not asked for, not assumed, and
-   deliberately left out of the spec until Andrew decides.
-6. **What wind speed does the session start at, and how fast does it drift?**
-   The 25-175 m swing is settled; the distribution over a hunt is not. It is
-   effectively a difficulty dial, so it should not be decided by accident.
+5. **How hard the wind masks sound.** That it does is settled; the curve is
+   not. The question that matters is whether a 20 m/s ridge should silence the
+   player completely or merely halve the radius — complete silence makes high
+   ground a free-movement zone and may be too strong, given scent is the thing
+   meant to punish it.
+6. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
+   given; what counts as "a mountain" or "the shore" in metres of altitude and
+   distance from the coast is not, and those thresholds decide how much of any
+   given island plays as which zone. Worth setting by eye on a generated
+   island with the wind field shown in the dev panel, rather than by guessing.
+

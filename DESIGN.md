@@ -27,7 +27,7 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Tuning | Hot-reloaded data files + in-game panel. **Never** source edits. |
 | Island size | 3 km square |
 | Visual fidelity | Explicitly **not** a release gate. Gameplay completeness ships first; visuals are augmented afterwards. |
-| Publication | Stays local until the gameplay of all three settings — islands, glacier, Detroit — is finalised. Nothing is pushed before then. |
+| Publication | **Public on GitHub** from 2026-12-02, at Andrew's instruction. Supersedes the earlier decision to stay local until all three settings were finalised. |
 
 ### Visuals are a second pass, not a gate
 
@@ -247,39 +247,76 @@ in a `Resource` with a `Default` and a dev-panel section.
 
 ### Wind and scent
 
-There is one global wind: a direction and a speed, drifting slowly over the
-session. It is not decoration — it is the input to scent, so the player can
-read it and work with it, and a hunt played from downwind is a different hunt.
+**Wind direction is rolled once per session and then never changes.** It is
+random, so the safe side of an animal is not knowable in advance, and it is
+constant, so it is knowable *immediately* and stays true for the whole hunt.
+That combination is deliberate: the player learns one fact early and then
+plans every approach, every stalk and the route back to extraction around it,
+instead of re-checking a drifting arrow and never being able to commit.
+
+**Wind speed is a property of place, not of time.** It is read from the
+terrain:
+
+| Where | Speed |
+| --- | --- |
+| Inland | ~1 m/s |
+| By the shore | up to ~5 m/s |
+| On a mountain | up to ~20 m/s |
 
 An animal smells the player when the player is upwind of it, within a scent
-range scaled by that species' sensitivity. Being downwind of an animal is the
-safe approach; walking in from upwind announces you.
+range set by the wind speed where the player is standing, scaled by that
+species' sensitivity. Being downwind of an animal is the safe approach;
+walking in from upwind announces you.
 
-**Scent range depends on wind speed.** In a strong wind it carries about
-**175 m**; in a slow wind only about **25 m**. The range is interpolated
-between those ends from the current wind speed, and per-species sensitivity
-scales the result.
+**Scent range follows wind speed,** from about **25 m** at 1 m/s to about
+**175 m** at 20 m/s, interpolated between. So the sheltered interior gives up
+almost nothing, the shore is moderately exposed at roughly 55 m, and high
+ground broadcasts the player across 175 m of island.
 
-This is what makes the wind worth watching rather than merely worth knowing,
-because it changes the hunt by a factor of seven while you are in it. Still
-air is forgiving: scent barely reaches, and an animal 40 m away has no idea
-you exist whatever side you came from. A strong wind is unforgiving in one
-direction and generous in the other — it hands away your position across 175 m
-of ground, and it equally lets a careful player work the downwind side of an
-animal from much further out.
+**A strong wind also masks sound.** Wind noise covers the player's own, so the
+30–50 m rustling radius shrinks as the wind rises and is at its most
+punishing in the still interior where there is nothing to hide it.
 
-It also reorders the senses as conditions change. In a strong wind scent is by
-far the longest reach, so **approach direction is the whole game**. In still
-air scent collapses below the 30–50 m rustling radius, and **noise discipline
-becomes the longest-range way to give yourself away** — the same careless
-sprint that was survivable in a gale is now the thing that loses you the
-animal. Neither condition is simply "easier"; they demand different play.
+### Why this is the most important mechanic on the islands
 
-Two things follow for implementation. The HUD needs wind **speed** as well as
-direction, since direction alone no longer tells the player what their margin
-is. And scent detection wants to be observable in the dev panel — an animal
-that reacts to something 175 m away and out of sight is indistinguishable
-from a bug otherwise.
+Those two rules together mean **the terrain decides which sense you have to
+play against**, and the player can read that off the landscape without being
+told:
+
+- **High ground** — scent reaches 175 m and your noise is covered. You can
+  move fast, and you will be smelled from a long way off. Approach direction
+  is everything; speed is nearly free.
+- **Sheltered interior** — scent dies at 25 m, which is *shorter* than the
+  rustling radius, and nothing masks the sound. Direction barely matters and
+  patience is the whole skill. The careless sprint that cost nothing on the
+  ridge is what loses the animal here.
+- **The shore** — in between on both counts, which makes it the ambiguous
+  ground where the player has to actually think.
+
+This is the payoff for terrain being authoritative. Wind speed is derived from
+the heightfield like everything else, so these zones are not placed, labelled
+or authored: they fall out of altitude and distance from the coast on every
+island that generates. A ridge is a fast, exposed route and a valley is a slow,
+quiet one as a consequence of being a ridge and a valley.
+
+It also means the same seeded island plays differently depending on the rolled
+wind direction, because which slopes are approachable changes with it.
+
+### Implementation notes
+
+- **Wind speed is sampled at the player**, not at the animal and not along the
+  path. The player is the scent source, they can see the terrain they are
+  standing on, and it keeps the rule learnable: *where I am* decides how far I
+  carry. Averaging along the path would be more physical and would make the
+  mechanic unreadable.
+- Distance-to-coast is wanted per grid sample, so it should be computed once
+  per island at build time alongside the heights rather than searched at
+  runtime. It will be useful for beach foliage and spawn rules too.
+- The HUD needs wind **direction and speed**, since speed is now what tells
+  the player their current exposure, and it changes as they walk.
+- Scent and hearing detections want to be observable in the dev panel. An
+  animal reacting to something 175 m away and out of sight is otherwise
+  indistinguishable from a bug.
 
 What that detection produces depends on the animal:
 
@@ -316,20 +353,26 @@ through, and the quiet end of the range is genuinely silent:
 Surface matters as well as speed, which is why the heightfield already
 classifies ground into eight surface types.
 
+And **wind masks it.** The 30–50 m figure is the still-air case; the radius
+shrinks as wind speed rises, so the same movement that gives you away in the
+sheltered interior is covered on an exposed ridge. Sound and scent therefore
+trade off against each other across the island rather than stacking, which is
+what stops high ground being simply worse than low ground.
+
 ### What follows from this
 
 Reading the wind, choosing an approach, and deciding whether to spend speed or
 silence *is* the hunt. The systems above are not atmosphere around a shooting
 gallery; they are the reason a shot is available or not.
 
-The three ranges together give the intended rhythm, and the wind decides which
-of them dominates. In a strong wind: scent at ~175 m decides whether you get
-an encounter at all, sound at 30–50 m decides whether you keep it while
-closing, and sight decides whether you get the shot. In still air the first
-stage largely disappears — scent drops to ~25 m, so the hunt starts at the
-noise radius and patience replaces approach direction as the skill being
-tested. Each sense takes over as the last one stops mattering, which is what
-makes a stalk a sequence of decisions rather than one approach roll.
+The three ranges together give the intended rhythm, and the terrain decides
+which of them dominates. On exposed high ground: scent at ~175 m decides
+whether you get an encounter at all, the masked rustle barely matters, and
+sight decides whether you get the shot. In the sheltered interior the order
+inverts — scent dies at ~25 m, so the hunt starts at the unmasked noise radius
+and patience replaces approach direction as the skill being tested. Each sense
+takes over as the last one stops mattering, which is what makes a stalk a
+sequence of decisions rather than one approach roll.
 
 ---
 
