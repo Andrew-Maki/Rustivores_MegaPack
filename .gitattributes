@@ -1,0 +1,3 @@
+# Normalise line endings in the repository, check out native on Windows.
+# Without this every commit from this machine warns about LF/CRLF conversion.
+* text=auto
