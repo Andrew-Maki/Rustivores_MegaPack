@@ -1,0 +1,27 @@
+DESIGN.md
+  s_2fe7d2631bedb9::t_a7a7577609f2e5 333
+  s_2fe7d2631bedb9::t_ab442a42e732fa 262,270,283
+  s_2fe7d2631bedb9::t_a42ba2459f9f38 258-261,263-269,271-282
+  s_2fe7d2631bedb9::t_5d1b0221e92d0f 325-332
+RESUME_TOMORROW.md
+  s_2fe7d2631bedb9::t_2dfdccbb4ce91b 331-337,400-405
+  s_2fe7d2631bedb9::t_879b87f9fc3a9a 435-436,444-450
+  s_2fe7d2631bedb9::t_c60ac387d5a7d3 437-438
+  s_2fe7d2631bedb9::t_15c3dfbe9f7041 30-31
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47dc514b5aaea6082565da93d14acee62b48553c",
+  "prompts": {},
+  "sessions": {
+    "s_2fe7d2631bedb9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_dc807cbd8ffe5FHEGR6QpbWeub",
+        "model": "unknown"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
