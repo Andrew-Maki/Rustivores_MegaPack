@@ -78,6 +78,21 @@ chasing you across the flank is a situation with two ways to die.
 
 The Detroit generator never places one.
 
+**Island outlines are randomised too.** A quarter of seeds come out as a
+crescent — a cookie with a bite taken out of it — rather than a disc, with a
+deep bay in the bite. The shape costs almost nothing to produce: the island
+mask takes the lesser of the outer coast's falloff and the bay's, which makes
+the mask a rough distance to whichever shore is nearer, and since elevation
+already scales with the mask, **the high ground ends up running along the arm
+between the two shores by itself**, with no ridge to place or special case
+anywhere. Both shores get the same shoreline width, so they read as the same
+kind of beach, and the bay is given extra depth on top of the ocean floor so
+it is plainly open water rather than something to wade across.
+
+The payoff is tactical as much as visual: a bay means a shore you can be
+cornered against, and a long arm means terrain that funnels a chase. Sample
+seeds 3, 9, 14 and 15 are crescents; 9 and 15 also have volcanoes.
+
 ### Island size
 
 3 km square, chosen as a compromise: 2 km read as smaller than the originals

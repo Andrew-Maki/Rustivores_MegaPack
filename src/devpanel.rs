@@ -259,6 +259,11 @@ fn panel_ui(
                     released |= slide(ui, &mut terrain.shore_offset, 0.0..=90.0, "shore offset", " m");
                     released |= slide(ui, &mut terrain.ocean_depth, 5.0..=160.0, "ocean depth", " m");
                     released |= slide(ui, &mut terrain.beach_height, 0.0..=30.0, "beach height", " m");
+                released |= slide(ui, &mut terrain.ground_variation, 0.0..=1.0, "ground variation", "");
+                released |= slide(ui, &mut terrain.crescent_chance, 0.0..=1.0, "crescent chance", "");
+                released |= slide(ui, &mut terrain.bay_radius, 0.05..=0.8, "bay radius", "");
+                released |= slide(ui, &mut terrain.bay_offset, 0.0..=0.9, "bay offset", "");
+                released |= slide(ui, &mut terrain.bay_depth, 0.0..=120.0, "bay depth", " m");
                     released |= slide(ui, &mut terrain.coast_inner, 0.05..=0.95, "coast inner", "");
                     released |= slide(ui, &mut terrain.coast_outer, 0.10..=1.30, "coast outer", "");
 

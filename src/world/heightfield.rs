@@ -62,6 +62,25 @@ pub struct TerrainParams {
     pub ocean_depth: f32,
     /// Altitude below which slopes are flattened into walkable beach.
     pub beach_height: f32,
+    /// Outline of the island.
+    pub shape: IslandShape,
+    /// Fraction of seeds that come out as a crescent when `shape` is `Auto`.
+    pub crescent_chance: f32,
+    /// Radius of the crescent's bay, as a fraction of the island's half-width.
+    pub bay_radius: f32,
+    /// How far the bay's centre sits from the island's, in the same units.
+    /// Larger pushes the bay outward and leaves a thicker arm; smaller eats
+    /// out the middle and opens the C wider.
+    pub bay_offset: f32,
+    /// Extra metres of water depth at the centre of the bay, on top of
+    /// `ocean_depth`, tapering to nothing at the bay's shore. Keeps the bay
+    /// from reading as a shallow puddle the player might expect to wade.
+    pub bay_depth: f32,
+    /// Strength of the large soft patches of lighter and darker ground baked
+    /// into vertex colour. Cheap stand-in for ground textures: it gives the
+    /// middle distance something to read, where a single flat colour per
+    /// surface type looks like painted plastic. 0 disables it.
+    pub ground_variation: f32,
     pub volcano: VolcanoParams,
 }
 
@@ -91,6 +110,30 @@ impl VolcanoParams {
     /// than an RNG so that a given seed always produces the same island.
     pub fn rolled_for(&self, seed: u32) -> bool {
         unit(hash3(seed, 0, 0x5A1D_0CA1)) < self.chance
+    }
+}
+
+impl TerrainParams {
+    /// Whether this island is a crescent, honouring an explicit choice and
+    /// otherwise rolling from the seed, as volcanoes do.
+    pub fn is_crescent(&self) -> bool {
+        match self.shape {
+            IslandShape::Round => false,
+            IslandShape::Crescent => true,
+            IslandShape::Auto => unit(hash3(self.seed, 0, 0x0C5E_5CE7)) < self.crescent_chance,
+        }
+    }
+
+    /// Centre of the bay bitten out of a crescent, in world metres, or `None`
+    /// for a round island. The bearing comes from the seed, so crescent
+    /// islands do not all open the same way.
+    pub fn bay_centre(&self) -> Option<Vec2> {
+        if !self.is_crescent() {
+            return None;
+        }
+
+        let bearing = unit(hash3(self.seed, 1, 0x0C5E_5CE7)) * std::f32::consts::TAU;
+        Some(Vec2::from_angle(bearing) * (WORLD_SIZE * 0.5 * self.bay_offset))
     }
 }
 
@@ -136,6 +179,12 @@ impl Default for TerrainParams {
             shore_offset: 26.0,
             ocean_depth: 55.0,
             beach_height: 7.0,
+            ground_variation: 0.3,
+            shape: IslandShape::Auto,
+            crescent_chance: 0.25,
+            bay_radius: 0.30,
+            bay_offset: 0.46,
+            bay_depth: 38.0,
             volcano: VolcanoParams::default(),
         }
     }
@@ -155,6 +204,21 @@ pub enum Surface {
     Basalt,
     /// Molten crater floor.
     Lava,
+}
+
+/// How the island's outline is formed.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum IslandShape {
+    /// Rolled from the seed, so a run of seeds gives a mix of outlines.
+    #[default]
+    Auto,
+    /// A single disc.
+    Round,
+    /// A C: one bay bitten out of the disc, leaving an arm of land between the
+    /// bay's shore and the outer coast. Because elevation scales with the land
+    /// mask, and the mask is the distance to whichever shore is nearer, the
+    /// high ground runs along the middle of that arm automatically.
+    Crescent,
 }
 
 /// The generated island.
@@ -194,6 +258,14 @@ impl Heightfield {
 
         let mut heights = vec![0.0; GRID_VERTS * GRID_VERTS];
 
+        // Computed once: the mask below runs for every one of ~590,000
+        // vertices.
+        let bay = params.bay_centre();
+        let half = WORLD_SIZE * 0.5;
+        // Give the bay the same shoreline width as the outer coast, so both
+        // shores of a crescent read as the same kind of beach.
+        let bay_outer = params.bay_radius + (params.coast_outer - params.coast_inner);
+
         for j in 0..GRID_VERTS {
             for i in 0..GRID_VERTS {
                 let x = WORLD_MIN + i as f32 * GRID_SPACING;
@@ -201,8 +273,24 @@ impl Heightfield {
 
                 // Radial mask: 1 inland, 0 past the coast. Without this the
                 // noise would run off every edge of the map.
-                let radius = Vec2::new(x, z).length() / (WORLD_SIZE * 0.5);
-                let land = 1.0 - smoothstep(params.coast_inner, params.coast_outer, radius);
+                let radius = Vec2::new(x, z).length() / half;
+                let mut land = 1.0 - smoothstep(params.coast_inner, params.coast_outer, radius);
+
+                // A crescent takes the lesser of the outer coast's mask and
+                // the bay's, which makes `land` a rough distance to whichever
+                // shore is nearer. Since height scales with `land`, the high
+                // ground then runs along the middle of the arm, between the
+                // two shores, with no separate ridge to place.
+                let mut bay_depth = 0.0;
+                if let Some(bay) = bay {
+                    let d = Vec2::new(x, z).distance(bay) / half;
+                    let bay_land = smoothstep(params.bay_radius, bay_outer, d);
+                    land = land.min(bay_land);
+                    // Deepest in the middle of the bay, nothing at its shore,
+                    // so the bite out of the cookie is open water rather than
+                    // a shallow puddle the player would expect to wade across.
+                    bay_depth = (1.0 - bay_land) * params.bay_depth;
+                }
 
                 let b = (base.get([x as f64, z as f64]) as f32 * 0.5 + 0.5).clamp(0.0, 1.0);
                 // Ridged noise: fold the signal at zero and sharpen, which turns
@@ -213,6 +301,7 @@ impl Heightfield {
                 let shape = b * 0.72 + r * params.ridge_strength;
                 let mut h = shape * params.max_altitude * land - params.shore_offset;
                 h -= (1.0 - land) * params.ocean_depth;
+                h -= bay_depth;
 
                 // Roughness at human scale, faded out over water so the seabed
                 // stays smooth and the shoreline does not turn to gravel.
@@ -519,6 +608,82 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The crescent roll has the same job as the volcano roll, and the same
+    /// failure mode: a roll that ignored the seed would make every island the
+    /// same shape.
+    #[test]
+    fn crescent_chance_is_honoured_across_seeds() {
+        const SEEDS: u32 = 4096;
+
+        for (chance, tolerance) in [(0.0, 0.0), (0.25, 0.03), (1.0, 0.0)] {
+            let hits = (0..SEEDS)
+                .filter(|&seed| {
+                    TerrainParams {
+                        seed: seed.wrapping_mul(2_654_435_761),
+                        crescent_chance: chance,
+                        ..TerrainParams::default()
+                    }
+                    .is_crescent()
+                })
+                .count();
+            let rate = hits as f32 / SEEDS as f32;
+
+            assert!(
+                (rate - chance).abs() <= tolerance,
+                "chance {chance} produced {rate} over {SEEDS} seeds",
+            );
+        }
+    }
+
+    /// The whole point of the crescent is a C: water in the bay, and the high
+    /// ground out on the arm rather than in the middle of the island. Asserting
+    /// the geometry rather than the mask, because the mask is the easy part and
+    /// the elevation falling out of it is the part that could silently stop
+    /// working.
+    #[test]
+    fn crescent_has_a_flooded_bay_and_high_ground_on_the_arm() {
+        let params = TerrainParams {
+            shape: IslandShape::Crescent,
+            ..TerrainParams::default()
+        };
+        let field = Heightfield::generate(&params);
+        let bay = params.bay_centre().expect("a crescent has a bay");
+
+        assert!(
+            field.height_at(bay.x, bay.y) < SEA_LEVEL,
+            "the bay should be under water, found {} m",
+            field.height_at(bay.x, bay.y),
+        );
+
+        // And deeper than the plain ocean floor, or `bay_depth` is doing
+        // nothing and the bite reads as a puddle.
+        let open_sea = Vec2::from_angle(bay.to_angle() + std::f32::consts::PI) * (WORLD_SIZE * 0.49);
+        assert!(
+            field.height_at(bay.x, bay.y) < field.height_at(open_sea.x, open_sea.y),
+            "bay floor {} m should sit below the open seabed {} m",
+            field.height_at(bay.x, bay.y),
+            field.height_at(open_sea.x, open_sea.y),
+        );
+
+        // Walk the ring at the bay's own radius, away from the bay, and find the
+        // highest ground on it. That is the arm of the C.
+        let arm_radius = bay.length();
+        let bay_bearing = bay.to_angle();
+        let highest_on_arm = (0..180)
+            .map(|step| {
+                // Only the half of the ring opposite the bay.
+                let offset = std::f32::consts::PI * (0.5 + step as f32 / 180.0);
+                let p = Vec2::from_angle(bay_bearing + offset) * arm_radius;
+                field.height_at(p.x, p.y)
+            })
+            .fold(f32::MIN, f32::max);
+
+        assert!(
+            highest_on_arm > params.beach_height,
+            "the arm should carry real elevation, found {highest_on_arm} m",
+        );
+    }
 
     /// A volcano roll that ignored the seed, or clustered, would quietly make
     /// every island look the same — and four consecutive seeds all rolling one

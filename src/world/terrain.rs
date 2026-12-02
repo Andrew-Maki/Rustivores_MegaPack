@@ -157,10 +157,15 @@ fn build_chunk_mesh(
             // replace vertex colour entirely.
             let albedo = field.surface_at_grid(gi, gj, params).albedo();
             let tint = 0.87 + 0.26 * unit(hash_grid(gi as i32, gj as i32, 0x9137));
+            // Per-vertex mottle alone is invisible past a few metres, because
+            // it varies faster than the 4 m grid can show. This second, much
+            // coarser octave is what the middle distance actually reads: broad
+            // soft patches of lighter and darker ground, roughly 100 m across.
+            let patch = 1.0 + params.ground_variation * (patch_tint(gi, gj) - 0.5);
             colors.push([
-                albedo.red * tint,
-                albedo.green * tint,
-                albedo.blue * tint,
+                albedo.red * tint * patch,
+                albedo.green * tint * patch,
+                albedo.blue * tint * patch,
                 1.0,
             ]);
 
@@ -189,6 +194,34 @@ fn build_chunk_mesh(
         .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
         .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
         .with_inserted_indices(Indices::U32(indices))
+}
+
+/// Smooth low-frequency value noise over the terrain grid, in 0..1.
+///
+/// Hashes a lattice 25 cells (100 m) across and smoothstep-interpolates
+/// between the corners. Deliberately not the `noise` crate's Perlin: this runs
+/// once per vertex per chunk per LOD at build time, and four hashes and a
+/// couple of lerps are enough for soft blotches of colour. Being a pure
+/// function of the grid coordinate, it also matches across chunk boundaries
+/// and across LOD levels for free.
+fn patch_tint(gi: usize, gj: usize) -> f32 {
+    const CELLS: f32 = 25.0;
+
+    let fx = gi as f32 / CELLS;
+    let fz = gj as f32 / CELLS;
+    let (x0, z0) = (fx.floor(), fz.floor());
+    let (tx, tz) = (fx - x0, fz - z0);
+
+    // Smoothstep, so the patches have no visible lattice creases.
+    let sx = tx * tx * (3.0 - 2.0 * tx);
+    let sz = tz * tz * (3.0 - 2.0 * tz);
+
+    let corner =
+        |di: i32, dj: i32| unit(hash_grid(x0 as i32 + di, z0 as i32 + dj, 0x51ed_2b07));
+
+    let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * sx;
+    let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * sx;
+    top + (bottom - top) * sz
 }
 
 fn update_chunk_lod(

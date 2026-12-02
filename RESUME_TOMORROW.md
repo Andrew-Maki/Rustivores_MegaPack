@@ -53,6 +53,7 @@ cargo run -- --dev-panel       # start with the tuning panel open
 cargo run -- --regen-test      # regenerate the island 3× with shots, then exits
 cargo run -- --lava-test       # stand in the crater and verify lava kills
 cargo run -- --seed 2          # pin a specific island (2 and 3 have no volcano)
+cargo run -- --seed 3          # a crescent island; 9, 14 and 15 are too
 cargo run -- --benchmark       # fly a fixed path, report frame times, then exits
 cargo run -- --igpu            # force the Intel UHD, to test the floor spec
 cargo run -- --quality low     # force a preset, ignoring the save file
@@ -175,10 +176,11 @@ The panel distinguishes the two, and so should any new tunable:
 
 - **Live:** `SkyParams`, `PlayerParams`, and lava glow/scroll/light. Read every
   frame, or applied by a `resource_changed` system. The slider moves the game.
-- **Structural:** `TerrainParams` (including `VolcanoParams`), `FoliageParams`,
-  and the lava flow's geometry. Baked into meshes, so they need a rebuild.
-  `WorldRebuild::built_from` records what the island on screen was generated
-  from, which is how the panel knows to mark the regenerate button.
+- **Structural:** `TerrainParams` (including `VolcanoParams`, the island
+  outline and the bay), `FoliageParams`, and the lava flow's geometry. Baked
+  into meshes, so they need a rebuild. `WorldRebuild::built_from` records what
+  the island on screen was generated from, which is how the panel knows to
+  mark the regenerate button.
 - **`GrassParams` is live despite being a scatter,** because the patch is
   rebuilt around the camera continuously anyway. Changing spacing or tuft
   height drops the whole patch and regrows it; the other sliders take effect
