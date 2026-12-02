@@ -1,0 +1,31 @@
+.gitignore
+  s_39b67a32a37f1f::t_7ee0e0719e4de7 1-10
+Cargo.lock
+  s_39b67a32a37f1f::t_57b6a73578f3f7 1-6522
+Cargo.toml
+  s_39b67a32a37f1f::t_53464b764c8b3a 1-23
+DESIGN.md
+  s_39b67a32a37f1f::t_51e32e2fad0f4b 1-194
+README.md
+  s_39b67a32a37f1f::t_3069aaa73b03d6 1-36
+assets/CREDITS.md
+  s_39b67a32a37f1f::t_b034fb79dc4bf3 1-32
+src/main.rs
+  s_39b67a32a37f1f::t_a231a11ee1f8a7 1-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ed6a56c9b873dc47fff6e260e2109c33856520a5",
+  "prompts": {},
+  "sessions": {
+    "s_39b67a32a37f1f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a84579ac-35ac-4a19-979f-6ba4e73d994f",
+        "model": "unknown"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
