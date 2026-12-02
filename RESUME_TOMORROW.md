@@ -27,7 +27,8 @@ Local commits on `main`:
 | `ee03c0c` | Crescent islands, broad ground colour variation |
 | `772d077` | Record that visuals are a second pass, not a release gate |
 | `0f11073` | 30 fps floor spec, lakes on volcano-free islands |
-| _latest_ | Specify perception, the hunt loop, navigation and creature assets |
+| `5712777` | Specify perception, the hunt loop, navigation and creature assets |
+| _latest_ | Scent range scales with wind speed |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -327,9 +328,13 @@ order:
 2. **Wind**, because two of the three senses depend on it and neither exists
    in any form today. One global direction and speed, drifting slowly, visible
    in the HUD so the player can read it.
-3. **Perception**, to the rules now written down: upwind scent detection,
-   sight cones with occlusion, and movement noise that is 30-50 m when moving
-   fast through brush and *nothing* when moving slowly.
+3. **Perception**, to the rules now written down: upwind scent reaching ~175 m
+   in a strong wind and ~25 m in a slow one, sight cones with occlusion, and
+   movement noise that is 30-50 m when moving fast through brush and *nothing*
+   when moving slowly. The HUD wind indicator (direction **and** speed) is
+   part of this task, not later polish, because wind speed is what tells the
+   player their margin. Make detections visible in the dev panel too, or an
+   animal reacting to something 175 m away and out of sight looks like a bug.
 4. **Behaviour** — herbivores drift away from scent and flee on sight with a
    per-animal flee distance; dangerous species stalk towards scent. Utility
    scoring over perception state.
@@ -392,7 +397,12 @@ Settled 2026-12-02, later the same day:
    fussy and lagoons are acceptable.
 
 7. **The perception rules**, from Andrew, now specified in DESIGN.md under
-   "Perception and behaviour". Herbivores drift slowly away from scent and
+   "Perception and behaviour". Scent range scales with wind speed: **~175 m in
+   a strong wind, ~25 m in a slow one**, per-species sensitivity scaling the
+   result. That seven-fold swing reorders the senses - in a gale, approach
+   direction is everything; in still air, scent drops below the rustling
+   radius and noise discipline becomes the longest way to give yourself away.
+   Herbivores drift slowly away from scent and
    flee on sight with a per-animal flee distance ("some may not run far");
    dangerous species stalk towards scent instead. Fast movement through brush
    is audible at **30-50 m**; slow movement makes **no sound at all** — not a
@@ -422,11 +432,19 @@ Still genuinely open:
    shadows on. Nobody knows yet how many animated animals fit in that, which
    is also what decides whether integrated graphics can have shadows — see
    DESIGN.md on `Quality::for_adapter`.
-3. **The species numbers.** The rules are settled; the values are not. Sight
-   range and cone angle, scent range and how far it carries downwind, flee
-   distance ranges, stalk distances, walk and run speeds, mass, trophy value.
+3. **The species numbers.** The rules are settled and the scent range is
+   given (~175 m strong wind, ~25 m slow); the rest are not. Sight range and cone angle, per-species
+   scent sensitivity, flee distance ranges, stalk distances, walk and run
+   speeds, mass, trophy value.
    These are per-species and want a data file plus panel sliders rather than a
    guess in code, and the first pass can be invented and then tuned by eye
    now that there is a dev panel to tune them in.
 4. **Tranquilisers.** The objective is to tranquilise, so dose, onset time and
    how long an animal stays down are mechanics, not flavour. Undefined.
+5. **Does a strong wind also mask sound?** Real stalking says yes - wind noise
+   covers your own - and it would make the two conditions trade off cleanly
+   rather than a gale being purely worse. Not asked for, not assumed, and
+   deliberately left out of the spec until Andrew decides.
+6. **What wind speed does the session start at, and how fast does it drift?**
+   The 25-175 m swing is settled; the distribution over a hunt is not. It is
+   effectively a difficulty dial, so it should not be decided by accident.

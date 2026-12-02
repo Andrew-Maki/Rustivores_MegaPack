@@ -255,6 +255,32 @@ An animal smells the player when the player is upwind of it, within a scent
 range scaled by that species' sensitivity. Being downwind of an animal is the
 safe approach; walking in from upwind announces you.
 
+**Scent range depends on wind speed.** In a strong wind it carries about
+**175 m**; in a slow wind only about **25 m**. The range is interpolated
+between those ends from the current wind speed, and per-species sensitivity
+scales the result.
+
+This is what makes the wind worth watching rather than merely worth knowing,
+because it changes the hunt by a factor of seven while you are in it. Still
+air is forgiving: scent barely reaches, and an animal 40 m away has no idea
+you exist whatever side you came from. A strong wind is unforgiving in one
+direction and generous in the other — it hands away your position across 175 m
+of ground, and it equally lets a careful player work the downwind side of an
+animal from much further out.
+
+It also reorders the senses as conditions change. In a strong wind scent is by
+far the longest reach, so **approach direction is the whole game**. In still
+air scent collapses below the 30–50 m rustling radius, and **noise discipline
+becomes the longest-range way to give yourself away** — the same careless
+sprint that was survivable in a gale is now the thing that loses you the
+animal. Neither condition is simply "easier"; they demand different play.
+
+Two things follow for implementation. The HUD needs wind **speed** as well as
+direction, since direction alone no longer tells the player what their margin
+is. And scent detection wants to be observable in the dev panel — an animal
+that reacts to something 175 m away and out of sight is indistinguishable
+from a bug otherwise.
+
 What that detection produces depends on the animal:
 
 - **Herbivores move slowly away.** Not a panicked sprint — they walk off,
@@ -295,6 +321,15 @@ classifies ground into eight surface types.
 Reading the wind, choosing an approach, and deciding whether to spend speed or
 silence *is* the hunt. The systems above are not atmosphere around a shooting
 gallery; they are the reason a shot is available or not.
+
+The three ranges together give the intended rhythm, and the wind decides which
+of them dominates. In a strong wind: scent at ~175 m decides whether you get
+an encounter at all, sound at 30–50 m decides whether you keep it while
+closing, and sight decides whether you get the shot. In still air the first
+stage largely disappears — scent drops to ~25 m, so the hunt starts at the
+noise radius and patience replaces approach direction as the skill being
+tested. Each sense takes over as the last one stops mattering, which is what
+makes a stalk a sequence of decisions rather than one approach roll.
 
 ---
 
