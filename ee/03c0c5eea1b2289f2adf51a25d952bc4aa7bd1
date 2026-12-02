@@ -1,0 +1,41 @@
+src/devpanel.rs
+  s_2fe7d2631bedb9::t_2c220fe884032b 262
+  s_2fe7d2631bedb9::t_45c040fcdcb559 263-266
+RESUME_TOMORROW.md
+  s_2fe7d2631bedb9::t_33192e68dfb277 56
+  s_2fe7d2631bedb9::t_66639e4c81516d 179-183
+DESIGN.md
+  s_2fe7d2631bedb9::t_f818eddadd9056 81-95
+src/world/terrain.rs
+  s_2fe7d2631bedb9::t_1d317a92d221ee 160-164,166-168
+  s_2fe7d2631bedb9::t_e35a4eeab5be37 199-226
+src/world/heightfield.rs
+  s_2fe7d2631bedb9::t_d91c28b1a3981c 209-223
+  s_2fe7d2631bedb9::t_ecf117b7199654 659-668
+  s_2fe7d2631bedb9::t_23f5f7c49b3ad6 116-139
+  s_2fe7d2631bedb9::t_00094ff4f85a22 304
+  s_2fe7d2631bedb9::t_7a21b453d02fe5 261-268,276-283,285-286,293
+  s_2fe7d2631bedb9::t_8414985e889502 613-658,669-687
+  s_2fe7d2631bedb9::t_66483d0c15fabf 79-83,182
+  s_2fe7d2631bedb9::t_acaa351b31478d 183-184
+  s_2fe7d2631bedb9::t_6777e71e96f0d6 75-78,185-187
+  s_2fe7d2631bedb9::t_806c2e4f8af5cc 612
+  s_2fe7d2631bedb9::t_347a8a4bb493bd 65-74
+  s_2fe7d2631bedb9::t_0fe4fc457bba4c 284,287-292
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee03c0c5eea1b2289f2adf51a25d952bc4aa7bd1",
+  "prompts": {},
+  "sessions": {
+    "s_2fe7d2631bedb9": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_dc807cbd8ffe5FHEGR6QpbWeub",
+        "model": "unknown"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
