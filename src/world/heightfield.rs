@@ -26,7 +26,7 @@ pub const SEA_LEVEL: f32 = 0.0;
 
 /// Everything that shapes the island. Lives as a resource so the dev panel can
 /// drive it with sliders and trigger a regenerate — no source edits, ever.
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct TerrainParams {
     pub seed: u32,
     /// Peak altitude in metres before the coastal mask is applied.
@@ -64,7 +64,7 @@ pub struct TerrainParams {
 /// classification and the minimap all understand it without special cases.
 ///
 /// Islands get one; the Cityscape generator never calls this.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct VolcanoParams {
     pub enabled: bool,
     /// Radius of the cone's base in metres.
@@ -145,6 +145,19 @@ pub enum Surface {
 pub struct Heightfield {
     heights: Vec<f32>,
     volcano: Option<VolcanoSite>,
+}
+
+impl Default for Heightfield {
+    /// A flat field at sea level. The world builder replaces it during
+    /// `Startup`; this exists only so that collision, placement and the HUD can
+    /// read a valid grid from the moment the app is built, rather than every
+    /// consumer having to handle a missing resource.
+    fn default() -> Self {
+        Self {
+            heights: vec![SEA_LEVEL; GRID_VERTS * GRID_VERTS],
+            volcano: None,
+        }
+    }
 }
 
 impl Heightfield {

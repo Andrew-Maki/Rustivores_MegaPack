@@ -12,6 +12,7 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use crate::util::{hash_grid, unit};
 
+use super::WorldEntity;
 use super::heightfield::{
     GRID_SPACING, Heightfield, Surface, TerrainParams, WORLD_MIN,
 };
@@ -28,10 +29,10 @@ const LOD_STRIDES: [usize; 4] = [1, 2, 4, 8];
 /// dropped once those cracks are far enough away to be sub-pixel.
 const LOD_DISTANCES: [f32; 3] = [320.0, 640.0, 1100.0];
 
-/// Where the player arrives. Computed once with the heightfield so that both
-/// the player and the foliage scatter agree on it — the scatter needs it to
-/// keep a clearing, which is why it is a resource rather than player-local.
-#[derive(Resource, Clone, Copy)]
+/// Where the player arrives. Computed with the heightfield so that both the
+/// player and the foliage scatter agree on it — the scatter needs it to keep a
+/// clearing, which is why it is a resource rather than player-local.
+#[derive(Resource, Clone, Copy, Default)]
 pub struct DropZone(pub Vec3);
 
 #[derive(Component)]
@@ -46,20 +47,20 @@ pub struct TerrainPlugin;
 impl Plugin for TerrainPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<TerrainParams>()
-            .add_systems(Startup, generate_terrain)
             .add_systems(Update, update_chunk_lod);
     }
 }
 
-fn generate_terrain(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    params: Res<TerrainParams>,
-) {
-    let started = std::time::Instant::now();
-    let field = Heightfield::generate(&params);
-
+/// Mesh the heightfield and spawn the chunks. Called by the world builder, not
+/// registered as a system, so a rebuild can run it mid-frame against a
+/// heightfield that has only just been generated.
+pub(super) fn spawn_chunks(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    field: &Heightfield,
+    params: &TerrainParams,
+) -> usize {
     // One shared material for all chunks, tinted per-vertex. Sharing the handle
     // is what lets Bevy batch the chunk draws.
     let material = materials.add(StandardMaterial {
@@ -71,7 +72,8 @@ fn generate_terrain(
 
     for cj in 0..CHUNKS_PER_SIDE {
         for ci in 0..CHUNKS_PER_SIDE {
-            let lods = LOD_STRIDES.map(|stride| meshes.add(build_chunk_mesh(&field, &params, ci, cj, stride)));
+            let lods =
+                LOD_STRIDES.map(|stride| meshes.add(build_chunk_mesh(field, params, ci, cj, stride)));
 
             let half = CHUNK_CELLS as f32 * GRID_SPACING * 0.5;
             let center_x = WORLD_MIN + ci as f32 * CHUNK_CELLS as f32 * GRID_SPACING + half;
@@ -85,20 +87,13 @@ fn generate_terrain(
                     lods,
                     current: 0,
                 },
+                WorldEntity,
                 Name::new(format!("Terrain chunk {ci},{cj}")),
             ));
         }
     }
 
-    info!(
-        "Island generated: {} chunks x {} LODs in {:.2?}",
-        CHUNKS_PER_SIDE * CHUNKS_PER_SIDE,
-        LOD_STRIDES.len(),
-        started.elapsed()
-    );
-
-    commands.insert_resource(DropZone(field.find_drop_zone()));
-    commands.insert_resource(field);
+    CHUNKS_PER_SIDE * CHUNKS_PER_SIDE
 }
 
 /// Build one chunk at one stride. Positions are world-space so the entity needs

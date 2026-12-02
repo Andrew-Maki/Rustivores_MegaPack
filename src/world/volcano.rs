@@ -9,10 +9,11 @@ use bevy::prelude::*;
 
 use crate::util::{hash3, hash_grid, unit};
 
+use super::WorldEntity;
 use super::heightfield::{Heightfield, VolcanoSite};
 use super::plants::MeshBuilder;
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct LavaParams {
     /// Half-width of the flow at the crater breach, in metres.
     pub flow_width: f32,
@@ -50,22 +51,35 @@ struct LavaMaterials {
 #[derive(Component)]
 pub struct Lava;
 
+/// A light cast by lava, with its share of the crater light budget, so the
+/// brightness slider can drive both the crater and the flow from one value.
+#[derive(Component)]
+struct LavaLight {
+    share: f32,
+}
+
 pub struct VolcanoPlugin;
 
 impl Plugin for VolcanoPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<LavaParams>()
-            .add_systems(PostStartup, spawn_lava)
-            .add_systems(Update, animate_lava);
+        app.init_resource::<LavaParams>().add_systems(
+            Update,
+            (
+                animate_lava,
+                apply_light_intensity.run_if(resource_changed::<LavaParams>),
+            ),
+        );
     }
 }
 
-fn spawn_lava(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    field: Res<Heightfield>,
-    params: Res<LavaParams>,
+/// Spawn the molten crater and its flow. Called by the world builder, since
+/// both are traced from the heightfield the builder has just produced.
+pub(super) fn spawn_lava(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    field: &Heightfield,
+    params: &LavaParams,
 ) {
     let Some(site) = field.volcano().copied() else {
         info!("No volcano on this island");
@@ -92,6 +106,7 @@ fn spawn_lava(
         Mesh3d(meshes.add(build_pool(&site))),
         MeshMaterial3d(pool_material.clone()),
         Lava,
+        WorldEntity,
         Name::new("Crater lava"),
     ));
 
@@ -105,20 +120,19 @@ fn spawn_lava(
             range: 420.0,
             ..default()
         },
-        Transform::from_xyz(
-            site.center.x,
-            site.crater_floor + 14.0,
-            site.center.y,
-        ),
+        Transform::from_xyz(site.center.x, site.crater_floor + 14.0, site.center.y),
+        LavaLight { share: 1.0 },
+        WorldEntity,
         Name::new("Crater light"),
     ));
 
-    match build_flow(&field, &site, &params) {
+    match build_flow(field, &site, params) {
         Some((mesh, end)) => {
             commands.spawn((
                 Mesh3d(meshes.add(mesh)),
                 MeshMaterial3d(flow_material.clone()),
                 Lava,
+                WorldEntity,
                 Name::new("Lava flow"),
             ));
 
@@ -132,6 +146,8 @@ fn spawn_lava(
                     ..default()
                 },
                 Transform::from_xyz(end.x, field.height_at(end.x, end.y) + 8.0, end.y),
+                LavaLight { share: 0.35 },
+                WorldEntity,
                 Name::new("Lava flow light"),
             ));
         }
@@ -147,6 +163,16 @@ fn spawn_lava(
         "Volcano at {:.0}, {:.0} — rim {:.0} m, crater floor {:.0} m",
         site.center.x, site.center.y, site.rim_height, site.crater_floor
     );
+}
+
+/// Keep the lava lights in step with the brightness slider.
+fn apply_light_intensity(
+    params: Res<LavaParams>,
+    mut lights: Query<(&mut PointLight, &LavaLight)>,
+) {
+    for (mut light, lava) in &mut lights {
+        light.intensity = params.crater_light * lava.share;
+    }
 }
 
 /// The lava lake: a fan with a deliberately uneven rim so it does not read as a

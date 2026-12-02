@@ -2,12 +2,16 @@
 //!
 //! Fog is doing double duty here: it sells atmospheric depth, and it hides the
 //! far edge of the island so the world does not visibly end.
+//!
+//! Everything in [`SkyParams`] is applied live, so the dev panel can drive the
+//! time of day and the haze without a world rebuild.
 
-use bevy::light::{CascadeShadowConfigBuilder, GlobalAmbientLight};
+use bevy::light::{CascadeShadowConfig, CascadeShadowConfigBuilder, GlobalAmbientLight};
 use bevy::pbr::{DistanceFog, FogFalloff};
 use bevy::prelude::*;
 
-/// Lighting and haze, exposed for the dev panel.
+/// Lighting and haze, exposed for the dev panel. Colours are sRGB triples
+/// because that is what an egui colour picker edits directly.
 #[derive(Resource, Clone, Debug)]
 pub struct SkyParams {
     pub sun_illuminance: f32,
@@ -15,8 +19,14 @@ pub struct SkyParams {
     pub sun_elevation: f32,
     pub sun_bearing: f32,
     pub ambient_brightness: f32,
+    pub ambient_color: [f32; 3],
+    pub sky_color: [f32; 3],
+    pub fog_color: [f32; 3],
     pub fog_start: f32,
     pub fog_end: f32,
+    /// Far bound of the shadow cascades in metres. The main cost knob for
+    /// shadows: past this, terrain is lit but unshadowed.
+    pub shadow_distance: f32,
 }
 
 impl Default for SkyParams {
@@ -32,8 +42,12 @@ impl Default for SkyParams {
             // Stands in for skylight, which outdoors is roughly a fifth of full
             // sun. Too low and everything out of direct sunlight goes black.
             ambient_brightness: 5_000.0,
+            ambient_color: [0.68, 0.78, 0.95],
+            sky_color: [0.58, 0.72, 0.86],
+            fog_color: [0.69, 0.79, 0.90],
             fog_start: 450.0,
             fog_end: 1850.0,
+            shadow_distance: 700.0,
         }
     }
 }
@@ -46,48 +60,96 @@ pub struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkyParams>()
-            .add_systems(Startup, spawn_sky)
-            .add_systems(Update, attach_fog_to_new_cameras);
+            .add_systems(Startup, spawn_sun)
+            .add_systems(
+                Update,
+                (
+                    attach_fog_to_new_cameras,
+                    apply_sky.run_if(resource_changed::<SkyParams>),
+                )
+                    .chain(),
+            );
     }
 }
 
-fn spawn_sky(
-    mut commands: Commands,
-    mut ambient: ResMut<GlobalAmbientLight>,
-    params: Res<SkyParams>,
-) {
-    commands.insert_resource(ClearColor(Color::srgb(0.58, 0.72, 0.86)));
-
-    ambient.color = Color::srgb(0.68, 0.78, 0.95);
-    ambient.brightness = params.ambient_brightness;
-
-    let elevation = params.sun_elevation.to_radians();
-    let bearing = params.sun_bearing.to_radians();
-    let direction = Vec3::new(
-        elevation.cos() * bearing.sin(),
-        elevation.sin(),
-        elevation.cos() * bearing.cos(),
-    );
-
+fn spawn_sun(mut commands: Commands, params: Res<SkyParams>) {
     commands.spawn((
         DirectionalLight {
-            illuminance: params.sun_illuminance,
             shadow_maps_enabled: true,
             ..default()
         },
-        // Cascades tuned for terrain: crisp shadows close in, coverage out to
-        // the middle distance. Beyond that fog takes over anyway.
-        CascadeShadowConfigBuilder {
-            num_cascades: 4,
-            first_cascade_far_bound: 40.0,
-            maximum_distance: 700.0,
-            ..default()
-        }
-        .build(),
-        Transform::from_translation(direction * 100.0).looking_at(Vec3::ZERO, Vec3::Y),
+        cascades(&params),
+        Transform::IDENTITY,
         Sun,
         Name::new("Sun"),
     ));
+
+    // Values themselves are left to `apply_sky`, which runs on the first frame
+    // because `resource_changed` reports a freshly inserted resource as changed
+    // — one code path for the initial setup and every later slider tweak.
+}
+
+/// Cascades tuned for terrain: crisp shadows close in, coverage out to the
+/// middle distance. Beyond that fog takes over anyway.
+fn cascades(params: &SkyParams) -> CascadeShadowConfig {
+    CascadeShadowConfigBuilder {
+        num_cascades: 4,
+        first_cascade_far_bound: 40.0,
+        maximum_distance: params.shadow_distance,
+        ..default()
+    }
+    .build()
+}
+
+/// The sun's mutable state, as `apply_sky` needs it. `Option` because the sun
+/// is spawned in `Startup` and this runs in `Update`.
+type SunQuery<'w, 's> = Option<
+    Single<
+        'w,
+        's,
+        (
+            &'static mut DirectionalLight,
+            &'static mut Transform,
+            &'static mut CascadeShadowConfig,
+        ),
+        With<Sun>,
+    >,
+>;
+
+fn apply_sky(
+    params: Res<SkyParams>,
+    mut clear: ResMut<ClearColor>,
+    mut ambient: ResMut<GlobalAmbientLight>,
+    sun: SunQuery,
+    mut fogs: Query<&mut DistanceFog>,
+) {
+    clear.0 = srgb(params.sky_color);
+    ambient.color = srgb(params.ambient_color);
+    ambient.brightness = params.ambient_brightness;
+
+    if let Some(sun) = sun {
+        let (mut light, mut transform, mut config) = sun.into_inner();
+        light.illuminance = params.sun_illuminance;
+
+        let elevation = params.sun_elevation.to_radians();
+        let bearing = params.sun_bearing.to_radians();
+        let direction = Vec3::new(
+            elevation.cos() * bearing.sin(),
+            elevation.sin(),
+            elevation.cos() * bearing.cos(),
+        );
+        *transform =
+            Transform::from_translation(direction * 100.0).looking_at(Vec3::ZERO, Vec3::Y);
+        *config = cascades(&params);
+    }
+
+    for mut fog in &mut fogs {
+        fog.color = srgb(params.fog_color);
+        fog.falloff = FogFalloff::Linear {
+            start: params.fog_start,
+            end: params.fog_end,
+        };
+    }
 }
 
 /// The camera belongs to the player, which is spawned separately, so fog is
@@ -99,7 +161,7 @@ fn attach_fog_to_new_cameras(
 ) {
     for camera in &cameras {
         commands.entity(camera).insert(DistanceFog {
-            color: Color::srgb(0.69, 0.79, 0.90),
+            color: srgb(params.fog_color),
             falloff: FogFalloff::Linear {
                 start: params.fog_start,
                 end: params.fog_end,
@@ -107,4 +169,8 @@ fn attach_fog_to_new_cameras(
             ..default()
         });
     }
+}
+
+fn srgb([r, g, b]: [f32; 3]) -> Color {
+    Color::srgb(r, g, b)
 }

@@ -10,6 +10,7 @@ use bevy::input::mouse::AccumulatedMouseMotion;
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 
+use crate::world::WorldRebuild;
 use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
 
@@ -42,6 +43,21 @@ impl Default for PlayerParams {
     }
 }
 
+/// What the UI has taken from the player this frame.
+///
+/// Dev tooling and, later, menus write this; the controller reads it. Without
+/// it the panel and the first-person controller fight over the mouse: the panel
+/// needs a free cursor, the controller needs a locked one, and gating movement
+/// on the cursor alone leaves the window looking frozen while the panel is
+/// open.
+#[derive(Resource, Default)]
+pub struct UiFocus {
+    /// A widget is taking typed input, so movement keys must be ignored.
+    pub keyboard: bool,
+    /// The pointer is over, or being used by, the UI.
+    pub pointer: bool,
+}
+
 #[derive(Component)]
 pub struct Player {
     pub yaw: f32,
@@ -59,10 +75,14 @@ pub struct PlayerPlugin;
 impl Plugin for PlayerPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PlayerParams>()
-            // PostStartup so the heightfield exists and we can pick a spawn
+            .init_resource::<UiFocus>()
+            // PostStartup so the world builder has run and we can pick a spawn
             // point that is actually on dry land.
             .add_systems(PostStartup, (spawn_player, grab_cursor))
-            .add_systems(Update, (toggle_cursor, look, movement).chain());
+            .add_systems(
+                Update,
+                (toggle_cursor, look, movement, reposition_to_drop_zone).chain(),
+            );
     }
 }
 
@@ -97,14 +117,14 @@ fn spawn_player(mut commands: Commands, drop_zone: Res<DropZone>, params: Res<Pl
     info!("Player spawned at {:.0}, {:.0}, {:.0}", spawn.x, spawn.y, spawn.z);
 }
 
-fn grab_cursor(cursor: Single<&mut CursorOptions, With<PrimaryWindow>>) {
+pub fn grab_cursor(cursor: Single<&mut CursorOptions, With<PrimaryWindow>>) {
     let mut cursor = cursor.into_inner();
     cursor.grab_mode = CursorGrabMode::Locked;
     cursor.visible = false;
 }
 
 /// Escape releases the mouse so the window can be left without killing it.
-fn toggle_cursor(
+pub fn toggle_cursor(
     keys: Res<ButtonInput<KeyCode>>,
     cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
 ) {
@@ -122,14 +142,23 @@ fn toggle_cursor(
     cursor.visible = locked;
 }
 
+/// Mouse look.
+///
+/// Normally driven by a locked cursor. With the cursor released — the dev panel
+/// is open, or Escape was pressed — holding the right mouse button still aims,
+/// so the island can be flown around and inspected while sliders are being
+/// dragged.
 fn look(
     motion: Res<AccumulatedMouseMotion>,
+    buttons: Res<ButtonInput<MouseButton>>,
     params: Res<PlayerParams>,
+    focus: Res<UiFocus>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     player: Single<(&mut Player, &mut Transform)>,
 ) {
-    // Ignore look input while the cursor is released.
-    if cursor.grab_mode == CursorGrabMode::None {
+    let locked = cursor.grab_mode != CursorGrabMode::None;
+    let dragging = buttons.pressed(MouseButton::Right) && !focus.pointer;
+    if !locked && !dragging {
         return;
     }
 
@@ -152,26 +181,34 @@ fn movement(
     params: Res<PlayerParams>,
     terrain: Res<TerrainParams>,
     field: Res<Heightfield>,
+    focus: Res<UiFocus>,
     player: Single<(&mut Player, &mut Transform)>,
 ) {
     let (mut player, mut transform) = player.into_inner();
     let dt = time.delta_secs();
 
+    // Movement keys keep working with the cursor released, so the island can be
+    // walked and flown while the dev panel is open. They only stand down when a
+    // widget is actually taking typed input.
+    let controlling = !focus.keyboard;
+    let held = |key: KeyCode| controlling && keys.pressed(key);
+    let tapped = |key: KeyCode| controlling && keys.just_pressed(key);
+
     let mut wish = Vec2::ZERO;
-    if keys.pressed(KeyCode::KeyW) {
+    if held(KeyCode::KeyW) {
         wish.y += 1.0;
     }
-    if keys.pressed(KeyCode::KeyS) {
+    if held(KeyCode::KeyS) {
         wish.y -= 1.0;
     }
-    if keys.pressed(KeyCode::KeyD) {
+    if held(KeyCode::KeyD) {
         wish.x += 1.0;
     }
-    if keys.pressed(KeyCode::KeyA) {
+    if held(KeyCode::KeyA) {
         wish.x -= 1.0;
     }
 
-    if keys.just_pressed(KeyCode::F8) {
+    if tapped(KeyCode::F8) {
         player.noclip = !player.noclip;
         player.vertical_velocity = 0.0;
         info!("noclip {}", if player.noclip { "on" } else { "off" });
@@ -180,12 +217,12 @@ fn movement(
     // Flight mode: follow the full look direction, climb with Space, descend
     // with Ctrl, and ignore gravity and terrain entirely.
     if player.noclip {
-        let fast = if keys.pressed(KeyCode::ShiftLeft) { 6.0 } else { 2.0 };
+        let fast = if held(KeyCode::ShiftLeft) { 6.0 } else { 2.0 };
         let mut vertical = 0.0;
-        if keys.pressed(KeyCode::Space) {
+        if held(KeyCode::Space) {
             vertical += 1.0;
         }
-        if keys.pressed(KeyCode::ControlLeft) {
+        if held(KeyCode::ControlLeft) {
             vertical -= 1.0;
         }
 
@@ -198,8 +235,8 @@ fn movement(
         return;
     }
 
-    let crouching = keys.pressed(KeyCode::ControlLeft);
-    let sprinting = keys.pressed(KeyCode::ShiftLeft) && !crouching;
+    let crouching = held(KeyCode::ControlLeft);
+    let sprinting = held(KeyCode::ShiftLeft) && !crouching;
     let speed = if crouching {
         params.crouch_speed
     } else if sprinting {
@@ -217,7 +254,7 @@ fn movement(
     let wish = wish.normalize_or_zero();
     let horizontal = (forward * wish.y + right * wish.x) * speed;
 
-    if keys.just_pressed(KeyCode::Space) && player.grounded {
+    if tapped(KeyCode::Space) && player.grounded {
         player.vertical_velocity = params.jump_speed;
         player.grounded = false;
     }
@@ -252,4 +289,37 @@ fn movement(
     }
 
     transform.translation = position;
+}
+
+/// Drop the player back at the drop zone after the island is regenerated — the
+/// ground they were standing on no longer exists, and they would otherwise find
+/// themselves inside a mountain or hanging over open sea.
+///
+/// Also used by the dev panel's "teleport to drop zone" button, which sets the
+/// same flag.
+fn reposition_to_drop_zone(
+    mut rebuild: ResMut<WorldRebuild>,
+    drop_zone: Res<DropZone>,
+    player: Option<Single<(&mut Player, &mut Transform)>>,
+) {
+    if !rebuild.reposition_player {
+        return;
+    }
+
+    // Leave the flag set until there is a player to move, so a rebuild
+    // triggered before the player spawns still takes effect.
+    let Some(player) = player else {
+        return;
+    };
+    rebuild.reposition_player = false;
+
+    let (mut player, mut transform) = player.into_inner();
+    transform.translation = drop_zone.0 + Vec3::Y * player.eye_height;
+    player.vertical_velocity = 0.0;
+    player.grounded = true;
+
+    info!(
+        "Player moved to drop zone {:.0}, {:.0}, {:.0}",
+        drop_zone.0.x, drop_zone.0.y, drop_zone.0.z
+    );
 }

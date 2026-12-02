@@ -16,11 +16,11 @@ use std::f32::consts::TAU;
 
 use crate::util::{hash_grid, unit};
 
+use super::WorldEntity;
 use super::heightfield::{Heightfield, Surface, TerrainParams, WORLD_MIN, WORLD_SIZE};
 use super::plants;
-use super::terrain::DropZone;
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Resource, Clone, Debug, PartialEq)]
 pub struct FoliageParams {
     /// Spacing of candidate positions in metres; smaller means denser.
     pub tree_spacing: f32,
@@ -65,6 +65,15 @@ impl Default for FoliageParams {
 #[derive(Component)]
 pub struct Foliage;
 
+/// What a scatter pass produced, for the dev panel's readout.
+#[derive(Clone, Copy, Default)]
+pub struct ScatterStats {
+    pub palms: usize,
+    pub conifers: usize,
+    pub ferns: usize,
+    pub boulders: usize,
+}
+
 /// A palm is two entities: trunk and crown. The crown has to be seated on top
 /// of a trunk that leans, so each variant records where its top ended up.
 struct PalmVariant {
@@ -77,25 +86,23 @@ pub struct FoliagePlugin;
 
 impl Plugin for FoliagePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FoliageParams>()
-            // PostStartup: the heightfield and drop zone are inserted by the
-            // terrain plugin during Startup and only become visible after that
-            // schedule's command flush.
-            .add_systems(PostStartup, scatter_foliage);
+        app.init_resource::<FoliageParams>();
     }
 }
 
-fn scatter_foliage(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut materials: ResMut<Assets<StandardMaterial>>,
-    field: Res<Heightfield>,
-    terrain: Res<TerrainParams>,
-    params: Res<FoliageParams>,
-    drop_zone: Res<DropZone>,
-) {
-    let started = std::time::Instant::now();
-
+/// Scatter vegetation over a freshly generated heightfield. Called by the world
+/// builder rather than registered as a system, so a rebuild gets a forest that
+/// matches the terrain it was placed on in the same frame.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn scatter(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    field: &Heightfield,
+    terrain: &TerrainParams,
+    params: &FoliageParams,
+    drop_zone: Vec3,
+) -> ScatterStats {
     // --- Mesh variants ---
     let palms: Vec<PalmVariant> = [7.5_f32, 9.5, 11.5, 13.5]
         .iter()
@@ -156,11 +163,8 @@ fn scatter_foliage(
     });
 
     let treeline = terrain.max_altitude * params.treeline_fraction;
-    let clearing = drop_zone.0.xz();
-    let mut palm_count = 0usize;
-    let mut conifer_count = 0usize;
-    let mut fern_count = 0usize;
-    let mut rock_count = 0usize;
+    let clearing = drop_zone.xz();
+    let mut stats = ScatterStats::default();
 
     // --- Trees ---
     let steps = (WORLD_SIZE / params.tree_spacing) as i32;
@@ -171,7 +175,7 @@ fn scatter_foliage(
             }
 
             // Jitter off the lattice, or the forest reads as an orchard.
-            let Some((x, z, y)) = candidate(&field, &params, i, j, params.tree_spacing, 0x1111)
+            let Some((x, z, y)) = candidate(field, i, j, params.tree_spacing, 0x1111)
             else {
                 continue;
             };
@@ -183,7 +187,7 @@ fn scatter_foliage(
                 continue;
             }
             if matches!(
-                field.surface_at_world(x, z, &terrain),
+                field.surface_at_world(x, z, terrain),
                 Surface::Rock | Surface::Seabed | Surface::Alpine | Surface::Basalt | Surface::Lava
             ) {
                 continue;
@@ -212,6 +216,7 @@ fn scatter_foliage(
                         scale: Vec3::splat(scale),
                     },
                     Foliage,
+                    WorldEntity,
                 ));
                 commands.spawn((
                     Mesh3d(variant.crown.clone()),
@@ -222,8 +227,9 @@ fn scatter_foliage(
                         scale: Vec3::splat(scale),
                     },
                     Foliage,
+                    WorldEntity,
                 ));
-                palm_count += 1;
+                stats.palms += 1;
             } else {
                 commands.spawn((
                     Mesh3d(conifers[(pick as usize) % conifers.len()].clone()),
@@ -234,8 +240,9 @@ fn scatter_foliage(
                         scale: Vec3::splat(scale),
                     },
                     Foliage,
+                    WorldEntity,
                 ));
-                conifer_count += 1;
+                stats.conifers += 1;
             }
         }
     }
@@ -250,7 +257,7 @@ fn scatter_foliage(
                 continue;
             }
 
-            let Some((x, z, y)) = candidate(&field, &params, i, j, params.fern_spacing, 0xa1a1)
+            let Some((x, z, y)) = candidate(field, i, j, params.fern_spacing, 0xa1a1)
             else {
                 continue;
             };
@@ -263,7 +270,7 @@ fn scatter_foliage(
             }
 
             // Thick in forest, sparse on open grass, absent elsewhere.
-            let thinning = match field.surface_at_world(x, z, &terrain) {
+            let thinning = match field.surface_at_world(x, z, terrain) {
                 Surface::Forest => 1.0,
                 Surface::Grass => 0.55,
                 _ => continue,
@@ -285,8 +292,9 @@ fn scatter_foliage(
                 },
                 VisibilityRange::abrupt(0.0, params.undergrowth_draw_distance),
                 Foliage,
+                WorldEntity,
             ));
-            fern_count += 1;
+            stats.ferns += 1;
         }
     }
 
@@ -298,7 +306,7 @@ fn scatter_foliage(
                 continue;
             }
 
-            let Some((x, z, y)) = candidate(&field, &params, i, j, params.rock_spacing, 0x6666)
+            let Some((x, z, y)) = candidate(field, i, j, params.rock_spacing, 0x6666)
             else {
                 continue;
             };
@@ -316,23 +324,19 @@ fn scatter_foliage(
                     scale: Vec3::new(size, size * 0.72, size * 1.15),
                 },
                 Foliage,
+                WorldEntity,
             ));
-            rock_count += 1;
+            stats.boulders += 1;
         }
     }
 
-    info!(
-        "Scattered {palm_count} palms, {conifer_count} conifers, {fern_count} ferns, \
-         {rock_count} boulders in {:.2?}",
-        started.elapsed()
-    );
+    stats
 }
 
 /// Jitter a lattice candidate off its grid position and look up its ground
 /// height. Returns `None` for anything outside the world bounds.
 fn candidate(
     field: &Heightfield,
-    _params: &FoliageParams,
     i: i32,
     j: i32,
     spacing: f32,

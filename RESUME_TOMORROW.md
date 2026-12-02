@@ -3,19 +3,22 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-01**. Milestone **M1 complete**, committed locally,
-**nothing pushed yet**.
+Last session: **2026-12-02**. Milestone **M1 complete** plus the **dev tuning
+panel**, committed locally, **nothing pushed yet**.
 
 ---
 
 ## 1. Where things stand
 
-Two local commits on `main`:
+Local commits on `main`:
 
 | Commit | What |
 |---|---|
 | `ed6a56c` | Scaffold: Bevy 0.20 app, design record, licence policy |
 | `61eb445` | M1: procedural island, plants, volcano, dev tooling |
+| `3b2f62a` | Resume notes, line-ending normalisation |
+| `933d870` | CLAUDE.md |
+| _latest_ | Dev tuning panel, rebuildable world, input ownership fix |
 
 `git remote` is already set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git`, but **nothing has
@@ -29,20 +32,24 @@ cd C:\tools\rustivores
 cargo run
 ```
 
-Expect a window, a green island with palms and conifers, 60 fps, and an
+Expect a window, a green island with palms and conifers, ~60 fps, and an
 NVIDIA RTX A2000 adapter line in the HUD. Rebuilds of our own code take
 ~15 s; Bevy itself is cached.
 
 Controls: `WASD` move, `Shift` sprint, `Ctrl` crouch, `Space` jump,
-`F8` noclip flight, `F12` screenshot, `Esc` release mouse.
+`F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc` release mouse.
 
 ```sh
-cargo run -- --shot            # auto-screenshot to userdata/screenshots/auto.png
+cargo run -- --shot            # screenshot to userdata/screenshots/auto.png, then exits
 cargo run -- --view-volcano    # start airborne, overlooking the volcano
+cargo run -- --dev-panel       # start with the tuning panel open
+cargo run -- --regen-test      # regenerate the island 3× with shots, then exits
 ```
 
 `--shot --view-volcano` together is the fastest way to eyeball a terrain or
-lighting change without flying there by hand.
+lighting change without flying there by hand. **`--shot` now exits on its
+own**; it used to leave the window open forever, which makes an "automated"
+check into a babysitting job.
 
 ---
 
@@ -65,11 +72,19 @@ directly-connected display.
 
 **Bevy 0.20 postdates the assistant's knowledge cutoff.** Do not trust recall
 of its API. Read the real source at
-`~/.cargo/registry/src/index.crates.io-*/bevy_*-0.20.1/src/`. Changes already
-hit this session: `AmbientLight` is now a component with `GlobalAmbientLight`
-as the resource; `CursorOptions` split out of `Window` into its own component;
+`~/.cargo/registry/src/index.crates.io-*/bevy_*-0.20.1/src/`. Confirmed by
+reading the source rather than guessing: `AmbientLight` is a component with
+`GlobalAmbientLight` as the resource; `CursorOptions` split out of `Window`;
 `CascadeShadowConfigBuilder` moved to `bevy::light`; `TextFont::font_size`
-takes a `FontSize` enum; `DirectionalLight` uses `shadow_maps_enabled`.
+takes a `FontSize` enum; `DirectionalLight` uses `shadow_maps_enabled`;
+buffered events are **messages** now (`MessageWriter<AppExit>`,
+`.write(..)`); `Single<'w, 's, D, F>` takes two lifetimes; `ApplyDeferred` is
+a system you can order against.
+
+**egui versions that work with Bevy 0.20:** `bevy_egui` 0.43 and
+`bevy-inspector-egui` 0.38, which bring in `egui` 0.36. UI systems go in the
+`EguiPrimaryContextPass` schedule, not `Update`, and may return `Result` so
+`contexts.ctx_mut()?` works.
 
 **Verify build success by exit code, not by eye.** `cargo build | tail` gives
 you `tail`'s exit code, which is always 0. Use `${PIPESTATUS[0]}`.
@@ -82,17 +97,20 @@ you `tail`'s exit code, which is always 0. Use `${PIPESTATUS[0]}`.
 src/
   main.rs              app + plugin registration
   util.rs              position hashing (deterministic variation)
-  devtools.rs          screenshots, --shot, --view-volcano
+  devpanel.rs          F1 tuning panel: a slider for every tunable
+  devtools.rs          screenshots, --shot, --view-volcano, --regen-test
   hud.rs               fps / adapter / position / surface readout
-  player/mod.rs        first-person controller, heightfield collision, noclip
+  player/mod.rs        first-person controller, heightfield collision, noclip,
+                       UiFocus (what the UI has taken from the player)
   world/
+    mod.rs             build_world: the one place the island is generated
     heightfield.rs     THE source of truth: island generation, volcano
                        carving, surface classification, drop-zone finding
     terrain.rs         chunked meshing, 4 LODs, DropZone resource
     plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer
     foliage.rs         scatter rules and placement
     volcano.rs         crater lava, flow tracing, emissive animation
-    sky.rs             sun, ambient, distance fog
+    sky.rs             sun, ambient, distance fog — all applied live
     water.rs           sea plane
 ```
 
@@ -102,10 +120,50 @@ placement, volcano siting and (later) creature navigation and the minimap all
 read it. Nothing re-derives terrain independently. This is what prevents chunk
 seams, players falling through the world, and trees floating.
 
-Every tunable is already a `Resource` with a `Default` impl — `TerrainParams`,
-`VolcanoParams`, `SkyParams`, `FoliageParams`, `LavaParams`, `PlayerParams` —
-specifically so the dev panel can drive them with sliders. Nothing should
-require editing source to tune.
+### How the world gets built, after this session
+
+Generation used to be spread across `Startup` and `PostStartup` in three
+plugins, each waiting on the previous one's command flush. It is now a single
+system, `world::build_world`, registered in both `Startup` and `Update`
+(behind `WorldRebuild::requested`). It generates the heightfield, picks the
+drop zone, then calls plain functions in `terrain`, `foliage` and `volcano` in
+dependency order, all inside one system body. Consequences worth knowing:
+
+- `Heightfield` and `DropZone` are ordinary resources with `Default`, updated
+  in place. No consumer needs `Option<Res<..>>`, and a rebuild is visible to
+  everything immediately, with no flush hazard.
+- Everything generated carries the `WorldEntity` marker. A rebuild despawns
+  all of them first. **Anything you spawn from terrain data must carry it**
+  or it will survive as a ghost of the previous island.
+- A full rebuild — 9,000-odd entities cleared, terrain remeshed at 4 LODs,
+  forest rescattered, lava re-traced — takes **~90 ms**. Cheap enough that the
+  panel can regenerate on slider release.
+
+### Live versus structural parameters
+
+The panel distinguishes the two, and so should any new tunable:
+
+- **Live:** `SkyParams`, `PlayerParams`, and lava glow/scroll/light. Read every
+  frame, or applied by a `resource_changed` system. The slider moves the game.
+- **Structural:** `TerrainParams` (including `VolcanoParams`), `FoliageParams`,
+  and the lava flow's geometry. Baked into meshes, so they need a rebuild.
+  `WorldRebuild::built_from` records what the island on screen was generated
+  from, which is how the panel knows to mark the regenerate button.
+
+### Input ownership
+
+The panel needs a free cursor; the controller needs a locked one. Gating
+gameplay on the cursor made the window look frozen whenever the panel was
+open — that bug shipped and was caught by hand this session. The rule now:
+
+- `player::UiFocus` says what the UI has taken this frame. `devpanel` fills it
+  in from `EguiWantsInput`; the controller reads it.
+- `WASD`, `F8` and the rest keep working with the panel open. They stand down
+  only when an egui widget is actually taking typed input.
+- Mouse look works with a locked cursor, or by **right-dragging** when the
+  cursor is free. So you can fly around with the panel open and tune as you go.
+- `Esc` with the panel open closes the panel, and clears the keypress so the
+  player's own cursor toggle does not also fire.
 
 ---
 
@@ -119,8 +177,8 @@ Visual, in rough order of payoff:
 2. **The sky is flat blue and the fog is linear.** Bevy 0.20 has real
    atmospheric scattering, but `Atmosphere` now needs a `ScatteringMedium`
    asset (`ScatteringMedium::earth(..)` + `Atmosphere::earth(handle)`, both in
-   `bevy_light::atmosphere`). Deliberately deferred mid-session rather than
-   started late. Replace `DistanceFog` when adopting it.
+   `bevy_light::atmosphere`). Replace `DistanceFog` when adopting it, and move
+   the colour sliders in `SkyParams` over with it.
 3. **Hairline cracks between terrain LOD levels.** Mitigated by pushing LOD
    transitions far out, not actually fixed. Needs edge skirts or stitching.
 4. **Terrain detail is limited by a 4 m grid**, so features smaller than ~8 m
@@ -129,6 +187,18 @@ Visual, in rough order of payoff:
    at distance, thin up close. No steam where it meets the sea.
 6. **No audio at all yet** — including the SFX/music buses and their toggles,
    which are a stated requirement.
+
+Dev panel limitations, all deliberate:
+
+7. **Tuned values are not saved.** Close the game and the sliders are back to
+   their `Default`. Presets — save/load a named set of params as RON under
+   `userdata/` — are the obvious next step and would make the panel a design
+   tool rather than an exploration toy.
+8. **Only `--regen-test` exercises the panel automatically.** Nothing clicks a
+   slider in CI; the widgets themselves were verified by hand and by
+   screenshot.
+9. **`WORLD_SIZE` and the grid constants are still constants**, so island size
+   is the one structural value the panel cannot touch (see open question 4).
 
 ---
 
@@ -141,16 +211,17 @@ selection, and flight-versus-pursuit from temperament data. It is the
 foundation both Hunt and Siege modes sit on, so it is worth building
 carefully rather than fast.
 
-**Recommended first move, though:** build the egui dev tuning panel *before*
-M2. Reasons — every params struct is already shaped for it; tuning animal
-behaviour without live sliders means a rebuild per guess, which is slow and
-rules out the person directing the project doing any tuning himself; and it
-makes the outstanding M1 lighting and foliage tweaks a two-minute job instead
-of a code change each. Add `bevy_egui` 0.43 and `bevy-inspector-egui` 0.38
-(both confirmed to support Bevy 0.20).
+The panel that M2 needed now exists, so the order is:
 
-Then, in order: CC0 asset pipeline (first real creature mesh, plus
-`assets/CREDITS.md` discipline), M2 systems, terrain texturing.
+1. **CC0 asset pipeline** — the first real creature mesh, plus `CREDITS.md`
+   discipline. M2 needs something to animate.
+2. **M2 systems**, tuned through the panel. New behaviour params go in a
+   `Resource` with `Default` and get a section in `devpanel.rs`; keep the
+   live-versus-structural split in mind.
+3. **Terrain texturing**, the biggest remaining visual win.
+
+Worth doing early and cheaply: **panel presets** (item 7 above), because
+without them a good set of tuned numbers is lost the moment the game closes.
 
 ---
 
@@ -164,7 +235,10 @@ Then, in order: CC0 asset pipeline (first real creature mesh, plus
    If specific animals from any of the four games are wanted, name them.
 3. **Volcano behaviour.** Currently a static landmark that is always present
    on an island. Open: should it ever erupt, should lava be lethal to walk
-   into, and should some islands simply not have one?
-4. **Island size.** 2 km square. The originals felt larger. Easy to change
-   (`WORLD_SIZE` plus grid constants) but it costs memory and generation time
-   quadratically, so worth deciding before content is built on top.
+   into, and should some islands simply not have one? (The panel can already
+   turn it off per island.)
+4. **Island size.** 2 km square. The originals felt larger. Changing it means
+   `WORLD_SIZE` plus the grid constants, and it costs memory and generation
+   time quadratically — a 4 km island would be ~360 ms to build rather than
+   ~90 ms, which is still tolerable. Worth deciding before content is built
+   on top.

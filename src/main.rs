@@ -1,7 +1,9 @@
 //! Rustivores MegaPack — entry point.
 //!
-//! Milestone M1: a procedurally generated island you can walk around.
+//! Milestone M1: a procedurally generated island you can walk around, with a
+//! live tuning panel on `F1`.
 
+mod devpanel;
 mod devtools;
 mod hud;
 mod player;
@@ -25,6 +27,7 @@ fn main() {
             player::PlayerPlugin,
             hud::HudPlugin,
             devtools::DevToolsPlugin,
+            devpanel::DevPanelPlugin,
         ))
         .run();
 }

@@ -198,12 +198,15 @@ overridable in settings.
 - **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
   extraction, scoring.
 - **M4 — Vertical slice.** A compound with the raptor-incursion mechanic,
-  3–4 species, two weapons, the full drop-in → stalk → kill → extract loop,
-  plus the live tuning panel.
+  3–4 species, two weapons, the full drop-in → stalk → kill → extract loop.
 - **M5 — Hub.** Lodge, mission and loadout selection, trophy progression,
   save profiles, settings including the audio toggles.
 - **M6 — Objectives.** Tranquilise-and-tag, cull, photograph, recovery.
 - **M7 — Second island & glacier.** Ice Age rules, weather, cold.
 - **M8 — Detroit.** City generator and Siege mode.
+
+The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
+`F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
+Tuning animal behaviour without it would have meant a rebuild per guess.
 
 Current milestone: **M2 — Life**.

@@ -47,7 +47,7 @@ fn spawn_hud(mut commands: Commands) {
 fn update_hud(
     diagnostics: Res<DiagnosticsStore>,
     adapter: Res<RenderAdapterInfo>,
-    field: Option<Res<Heightfield>>,
+    field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
@@ -62,7 +62,7 @@ fn update_hud(
         fps, adapter.name, adapter.device_type, adapter.backend
     );
 
-    if let (Some(field), Some(player)) = (field, player) {
+    if let Some(player) = player {
         let (transform, player) = *player;
         let p = transform.translation;
         let ground = field.height_at(p.x, p.z);
@@ -79,7 +79,9 @@ fn update_hud(
         ));
     }
 
-    out.push_str("WASD move   Shift sprint   Ctrl crouch   Space jump   Esc release mouse");
+    out.push_str(
+        "WASD move   Shift sprint   Ctrl crouch   Space jump   F1 dev panel   Esc release mouse",
+    );
 
     hud.into_inner().0 = out;
 }

@@ -1,5 +1,12 @@
 //! World generation and presentation: the island itself, its sea, its sky and
 //! the things scattered across it.
+//!
+//! Generation is a single system, [`build_world`], registered both in `Startup`
+//! and in `Update` behind a request flag. Everything it needs is produced in
+//! dependency order inside one system body — heightfield, then drop zone, then
+//! meshes, scatter and lava — so nothing has to wait for a command flush to see
+//! the island, and the dev panel can rebuild the whole world mid-frame without
+//! the ordering hazards that split-across-schedules generation had.
 
 pub mod foliage;
 pub mod heightfield;
@@ -9,7 +16,71 @@ pub mod terrain;
 pub mod volcano;
 pub mod water;
 
+use std::time::{Duration, Instant};
+
 use bevy::prelude::*;
+
+use foliage::FoliageParams;
+use heightfield::{Heightfield, TerrainParams};
+use terrain::DropZone;
+use volcano::LavaParams;
+
+/// Marker for every entity the world builder owns.
+///
+/// A rebuild despawns all of them and starts again, so anything derived from
+/// the heightfield must carry this or it will linger as a ghost of the previous
+/// island — floating trees over a reshaped valley, lava with no volcano.
+#[derive(Component)]
+pub struct WorldEntity;
+
+/// The parameters the island currently on screen was generated from.
+///
+/// Compared against the live values to decide whether a regenerate would
+/// actually change anything, which is what lets the dev panel distinguish
+/// "needs a rebuild" from "already applied".
+#[derive(Clone, PartialEq)]
+pub struct BuiltFrom {
+    pub terrain: TerrainParams,
+    pub foliage: FoliageParams,
+    /// Only the lava values baked into geometry. Glow and scroll speed are
+    /// applied live every frame, so including them here would report the world
+    /// as stale every time the glow slider moved.
+    pub lava_shape: (f32, usize, f32),
+}
+
+impl BuiltFrom {
+    pub fn capture(terrain: &TerrainParams, foliage: &FoliageParams, lava: &LavaParams) -> Self {
+        Self {
+            terrain: terrain.clone(),
+            foliage: foliage.clone(),
+            lava_shape: (lava.flow_width, lava.flow_steps, lava.flow_step_length),
+        }
+    }
+}
+
+/// What the last build produced, for the dev panel's readout.
+#[derive(Clone, Copy, Default)]
+pub struct WorldStats {
+    pub chunks: usize,
+    pub palms: usize,
+    pub conifers: usize,
+    pub ferns: usize,
+    pub boulders: usize,
+    pub has_volcano: bool,
+}
+
+/// Rebuild control. The dev panel writes `requested`; the builder clears it.
+#[derive(Resource, Default)]
+pub struct WorldRebuild {
+    /// Rebuild the island on the next frame.
+    pub requested: bool,
+    /// Move the player to the drop zone. Set after a rebuild, because the
+    /// ground they were standing on no longer exists.
+    pub reposition_player: bool,
+    pub built_from: Option<BuiltFrom>,
+    pub last_build: Duration,
+    pub stats: WorldStats,
+}
 
 pub struct WorldPlugin;
 
@@ -21,6 +92,103 @@ impl Plugin for WorldPlugin {
             water::WaterPlugin,
             foliage::FoliagePlugin,
             volcano::VolcanoPlugin,
-        ));
+        ))
+        .init_resource::<WorldRebuild>()
+        // Both are real resources from the start, rather than inserted once
+        // generation finishes, so consumers never need `Option<Res<..>>` and a
+        // rebuild can replace their contents in place.
+        .init_resource::<Heightfield>()
+        .init_resource::<DropZone>()
+        .add_systems(Startup, build_world)
+        .add_systems(Update, build_world.run_if(rebuild_requested));
     }
+}
+
+fn rebuild_requested(rebuild: Res<WorldRebuild>) -> bool {
+    rebuild.requested
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_world(
+    mut commands: Commands,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    mut field: ResMut<Heightfield>,
+    mut drop_zone: ResMut<DropZone>,
+    mut rebuild: ResMut<WorldRebuild>,
+    terrain_params: Res<TerrainParams>,
+    foliage_params: Res<FoliageParams>,
+    lava_params: Res<LavaParams>,
+    previous: Query<Entity, With<WorldEntity>>,
+) {
+    let started = Instant::now();
+    // True only on the Update path: `Startup` runs the same system with the
+    // flag clear, and the player has not spawned yet there anyway.
+    let regenerating = rebuild.requested;
+    rebuild.requested = false;
+
+    let mut cleared = 0usize;
+    for entity in &previous {
+        commands.entity(entity).despawn();
+        cleared += 1;
+    }
+
+    *field = Heightfield::generate(&terrain_params);
+    drop_zone.0 = field.find_drop_zone();
+
+    let chunks = terrain::spawn_chunks(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &field,
+        &terrain_params,
+    );
+    let scatter = foliage::scatter(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &field,
+        &terrain_params,
+        &foliage_params,
+        drop_zone.0,
+    );
+    volcano::spawn_lava(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &field,
+        &lava_params,
+    );
+
+    rebuild.stats = WorldStats {
+        chunks,
+        palms: scatter.palms,
+        conifers: scatter.conifers,
+        ferns: scatter.ferns,
+        boulders: scatter.boulders,
+        has_volcano: field.volcano().is_some(),
+    };
+    rebuild.last_build = started.elapsed();
+    rebuild.built_from = Some(BuiltFrom::capture(
+        &terrain_params,
+        &foliage_params,
+        &lava_params,
+    ));
+    rebuild.reposition_player = regenerating;
+
+    info!(
+        "Island built in {:.2?}: {chunks} chunks, {} palms, {} conifers, {} ferns, \
+         {} boulders, volcano {}{}",
+        rebuild.last_build,
+        scatter.palms,
+        scatter.conifers,
+        scatter.ferns,
+        scatter.boulders,
+        if rebuild.stats.has_volcano { "yes" } else { "no" },
+        if regenerating {
+            format!(" (rebuild, cleared {cleared} entities)")
+        } else {
+            String::new()
+        }
+    );
 }
