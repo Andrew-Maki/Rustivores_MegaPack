@@ -228,7 +228,9 @@ open — that bug shipped and was caught by hand this session. The rule now:
 
 ## 4. Known issues and deferred work
 
-Visual, in rough order of payoff:
+Visual, in rough order of payoff. **All of it is deferred past the first
+release** by the decision in DESIGN.md; this list exists so the debt is known,
+not as a queue to work through:
 
 1. **Terrain has no textures.** Vertex colour per surface type with a hash
    mottle, which smears across a 4 m grid and reads flat over large areas. The
@@ -309,11 +311,20 @@ The panel that M2 needed now exists, and the rosters are settled, so:
 2. **M2 systems**, tuned through the panel. New behaviour params go in a
    `Resource` with `Default` and get a section in `devpanel.rs`; keep the
    live-versus-structural split in mind.
-3. **Terrain texturing**, the biggest remaining visual win.
+3. **Audio**, which is a Hunt-mode perception mechanic rather than polish:
+   footstep noise by surface, and the SFX/music buses.
+
+**Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
+first release is gated on the game playing, not on how it looks, and art gets
+augmented afterwards. The visual debt in section 4 stays recorded rather than
+being picked up opportunistically — terrain texturing in particular is a large
+job that buys no gameplay. The exceptions are readability (anything the player
+must see to make a decision) and audio, both of which are mechanics.
 
 Re-run `cargo run -- --benchmark --igpu` whenever content lands. The floor
-spec is met today with no headroom to spare on the Intel UHD, so creatures and
-terrain textures will both land against a budget that is already spent.
+spec is met today with no headroom to spare on the Intel UHD, so animated
+creatures will land against a budget that is already spent — which is another
+reason not to spend it on scenery first.
 
 ---
 

@@ -26,7 +26,30 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Perf ceiling | Scales up automatically on discrete GPUs |
 | Tuning | Hot-reloaded data files + in-game panel. **Never** source edits. |
 | Island size | 3 km square |
+| Visual fidelity | Explicitly **not** a release gate. Gameplay completeness ships first; visuals are augmented afterwards. |
 | Publication | Stays local until the gameplay of all three settings — islands, glacier, Detroit — is finalised. Nothing is pushed before then. |
+
+### Visuals are a second pass, not a gate
+
+The first release is judged on whether the game *plays*: all three settings,
+both modes, creatures that perceive and react, progression that persists.
+Art and aesthetics get augmented after that, and no visual shortfall is
+allowed to hold up a milestone.
+
+This is a remake of games from 1998–2002. The bar for "good enough" is the
+flat-shaded, fog-bounded look those games had, which the current renderer
+already clears. Known visual debt — untextured terrain, flat sky, LOD seams,
+a 4 m terrain grid — is recorded in RESUME_TOMORROW.md and stays recorded
+rather than being worked on opportunistically.
+
+Two things are **not** covered by this and remain real requirements, because
+they are gameplay rather than decoration:
+
+- **Audio.** Footstep noise by surface, scent and sound propagation and the
+  SFX/music buses are perception mechanics in Hunt mode, not polish.
+- **Readability.** Anything the player must be able to see to make a decision
+  — a predator's silhouette against terrain, the edge of cover, where lava
+  starts — is gameplay. Detail that merely looks nice is not.
 
 ### Two modes, one engine
 
