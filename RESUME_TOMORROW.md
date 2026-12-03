@@ -84,6 +84,7 @@ Local commits on `main`:
 | `9e27c95` | Behaviour and steering: the animals act on what they know |
 | `e6aeb72` | Audio, synthesised in code — and M2 is complete |
 | `3d647a1` | Wind takes sound away rather than adding it; animal footfalls |
+| `3832499` | The wind has no sound at all; it only takes sound away |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
