@@ -8,9 +8,10 @@ island, the dev tuning panel, randomised volcanoes or lakes, lethal lava, a
 procedural Allosaurus that walks it — and now **wind**, the field every sense
 is about to be built on.
 
-Committed locally and **not yet pushed**: `main` is three commits ahead of
+Committed locally and **not yet pushed**: `main` is six commits ahead of
 `origin/main`, which is still at `17e1e37` — the repo-wide rustfmt, a dev-panel
-formatting fix it had missed, and wind. Ask before pushing.
+formatting fix it had missed, wind, and the notes and revisions around them.
+Ask before pushing.
 
 **Pick up here:** **perception** (section 5, step 4) — scent, sight cones and
 sound, against the wind field that now exists. One thing wants your eye first
@@ -53,6 +54,8 @@ Local commits on `main`:
 | `e88afee` | Format the whole repo with rustfmt — mechanical, no behaviour |
 | `094e42f` | Unblock rustfmt on the dev panel; name the landmark honestly |
 | `f0bc0ac` | Wind: a rolled direction, and a speed read off the terrain |
+| `588c95a` | Measured distance-transform cost in place of a guessed one |
+| `c174dfe` | Two wind gradients; frame-rate rule about stalls, not hitches |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
