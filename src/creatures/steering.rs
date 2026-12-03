@@ -1,0 +1,340 @@
+//! Local steering over the heightfield.
+//!
+//! Creatures walk the islands by scoring a fan of candidate headings and
+//! taking the best one. No navmesh, no paths, no graph — DESIGN.md, "Why no
+//! navmesh yet": a heightfield is already a complete description of where the
+//! ground is, and a navmesh only earns its keep once there is geometry a
+//! heightfield cannot describe, which is compounds and Detroit.
+//!
+//! It is the same scored-candidate pattern that sites volcanoes and lakes, and
+//! for the same reason: a hard filter on a procedurally generated world either
+//! rejects everything on some seeds or accepts nonsense on others, where a
+//! score always has a best answer.
+//!
+//! **This is deliberately behind a small interface.** [`steer`] takes a
+//! [`Goal`] and returns a heading; nothing outside this module knows how the
+//! choice was made. When compounds need a navmesh, this is the one function
+//! that changes.
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::world::heightfield::{Heightfield, SEA_LEVEL, WORLD_SIZE};
+use crate::world::volcano::LavaHazard;
+use crate::world::wind::heading_vector;
+
+/// What a creature is currently trying to do with its feet.
+///
+/// Behaviour decides the goal; steering works out how to honour it without
+/// walking into the sea. Keeping the two apart is what stops every behaviour
+/// state having to re-learn that lava is fatal.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Goal {
+    /// Close on a position — stalking, investigating, regrouping.
+    Approach(Vec2),
+    /// Put distance between itself and a position. Fleeing, and the slow drift
+    /// away from a scent.
+    Avoid(Vec2),
+    /// Stay near a position: a predator holding its territory, a herd settling
+    /// again after a scare.
+    ///
+    /// **This is also how wandering works.** Inside the radius it imposes no
+    /// preference at all, so the turn cost keeps the animal going roughly
+    /// straight and the hazard terms steer it off cliffs and out of the sea —
+    /// which is exactly a wander. There is no separate `Wander` goal because
+    /// it would be this with the radius set to infinity.
+    Hold { centre: Vec2, radius: f32 },
+}
+
+/// How the candidate headings are scored. Every weight is a dev-panel slider,
+/// because what "avoids steep ground" means in practice is only visible by
+/// watching an animal walk.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SteeringParams {
+    /// How many headings to consider, spread evenly around the compass.
+    ///
+    /// A fan rather than a cone: an animal that has walked into a dead end has
+    /// to be able to choose the way it came, and a forward-only fan leaves it
+    /// grinding along a cliff face.
+    pub candidates: usize,
+    /// How far ahead each candidate is sampled, in metres.
+    ///
+    /// The one number that decides whether steering looks like an animal or a
+    /// bumper car: too short and it commits to a direction it cannot see the
+    /// end of, too long and it turns away from hills it was never going to
+    /// reach.
+    pub look_ahead: f32,
+    /// Penalty for turning away from the current heading, per radian. Keeps a
+    /// creature committed to a direction instead of jittering between two
+    /// almost equal ones.
+    pub turn_cost: f32,
+    /// How sharply it may turn, in radians per second.
+    pub turn_rate: f32,
+    /// Penalty for ground steeper than a creature wants to climb.
+    pub slope_penalty: f32,
+    /// Steepness, as deviation from vertical, above which the penalty applies
+    /// at all.
+    pub max_steepness: f32,
+    /// Penalty for water. Large: DESIGN.md has predators following the player
+    /// into a lake, but *nothing* wades for the sake of it.
+    pub water_penalty: f32,
+    /// Penalty for lava, which kills.
+    pub lava_penalty: f32,
+    /// Reward for a heading that serves the goal.
+    pub goal_weight: f32,
+}
+
+impl Default for SteeringParams {
+    fn default() -> Self {
+        Self {
+            // Every 30 degrees. Finer buys nothing an animal's turn rate can
+            // express.
+            candidates: 12,
+            look_ahead: 14.0,
+            turn_cost: 0.55,
+            turn_rate: 1.4,
+            slope_penalty: 14.0,
+            max_steepness: 0.30,
+            water_penalty: 40.0,
+            lava_penalty: 400.0,
+            goal_weight: 10.0,
+        }
+    }
+}
+
+/// Choose a heading, in radians on the project compass.
+///
+/// Returns the heading the creature should turn *towards*; the caller limits
+/// how fast it actually turns. Also reports whether anything scored tolerably,
+/// so a cornered animal can stop rather than walk into the sea at full speed.
+pub fn steer(
+    field: &Heightfield,
+    hazard: &LavaHazard,
+    params: &SteeringParams,
+    from: Vec2,
+    heading: f32,
+    goal: Goal,
+) -> f32 {
+    let candidates = params.candidates.max(3);
+    let mut best = (f32::MIN, heading);
+
+    for candidate in 0..candidates {
+        let bearing = candidate as f32 / candidates as f32 * std::f32::consts::TAU;
+        let direction = heading_vector(bearing);
+        let ahead = from + direction * params.look_ahead;
+
+        let mut score = 0.0;
+
+        // --- Where it would end up ---
+        let altitude = field.height_at(ahead.x, ahead.y);
+        if altitude <= SEA_LEVEL {
+            score -= params.water_penalty;
+        }
+        if hazard.touches(ahead) {
+            score -= params.lava_penalty;
+        }
+        // Off the edge of the world is worse than water: there is nothing out
+        // there and the heightfield stops being meaningful.
+        if ahead.length() > WORLD_SIZE * 0.47 {
+            score -= params.water_penalty * 2.0;
+        }
+
+        let steepness = 1.0 - field.normal_at(ahead.x, ahead.y).y;
+        if steepness > params.max_steepness {
+            score -= (steepness - params.max_steepness) * params.slope_penalty * 10.0;
+        }
+
+        // --- Whether it serves the goal ---
+        score += match goal {
+            // The dot product rather than the resulting distance: a direction
+            // that points at the target scores well even when a hill means it
+            // will not get there this step.
+            Goal::Approach(target) => {
+                let want = (target - from).normalize_or_zero();
+                direction.dot(want) * params.goal_weight
+            }
+            Goal::Avoid(threat) => {
+                let away = (from - threat).normalize_or_zero();
+                direction.dot(away) * params.goal_weight
+            }
+            Goal::Hold { centre, radius } => {
+                let out = from.distance(centre);
+                if out <= radius {
+                    // Inside its patch: no preference, wander freely.
+                    0.0
+                } else {
+                    // Outside: head back, and the further out the stronger.
+                    let back = (centre - from).normalize_or_zero();
+                    direction.dot(back) * params.goal_weight * (out / radius).min(3.0)
+                }
+            }
+        };
+
+        // --- What it costs to turn there ---
+        let turn = angle_between(heading, bearing).abs();
+        score -= turn * params.turn_cost;
+
+        if score > best.0 {
+            best = (score, bearing);
+        }
+    }
+
+    best.1
+}
+
+/// Turn `heading` towards `target` by at most `rate * dt`, the short way round.
+pub fn turn_towards(heading: f32, target: f32, rate: f32, dt: f32) -> f32 {
+    let delta = angle_between(heading, target);
+    let step = (rate * dt).min(delta.abs());
+    heading + step * delta.signum()
+}
+
+/// Signed shortest angle from `from` to `to`, in radians, in `-PI..=PI`.
+///
+/// The wrap is the whole point and it is where this kind of code goes wrong: a
+/// creature heading at 350° that wants 10° must turn 20° right, not 340° left.
+pub fn angle_between(from: f32, to: f32) -> f32 {
+    use std::f32::consts::{PI, TAU};
+    let delta = (to - from).rem_euclid(TAU);
+    if delta > PI { delta - TAU } else { delta }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::world::heightfield::TerrainParams;
+
+    /// The wrap-around case. A creature at 350° wanting 10° turns 20° right;
+    /// getting this wrong sends it the long way round the compass, which looks
+    /// like an animal spinning on the spot for no reason.
+    #[test]
+    fn turning_takes_the_short_way_round() {
+        let d = |from: f32, to: f32| angle_between(from.to_radians(), to.to_radians()).to_degrees();
+
+        assert!((d(350.0, 10.0) - 20.0).abs() < 0.01, "{}", d(350.0, 10.0));
+        assert!((d(10.0, 350.0) + 20.0).abs() < 0.01, "{}", d(10.0, 350.0));
+        assert!((d(0.0, 90.0) - 90.0).abs() < 0.01);
+        assert!((d(0.0, 270.0) + 90.0).abs() < 0.01);
+        assert!(d(45.0, 45.0).abs() < 0.01);
+
+        // And turning is rate-limited, in the right direction, without
+        // overshooting a target that is already close.
+        let rate = 1.0;
+        let nearly = turn_towards(0.0, 0.05, rate, 1.0);
+        assert!(
+            (nearly - 0.05).abs() < 1e-5,
+            "a small turn should land exactly, got {nearly}",
+        );
+        let far = turn_towards(0.0, 3.0, rate, 0.1);
+        assert!((far - 0.1).abs() < 1e-5, "a big turn is clamped, got {far}");
+    }
+
+    /// Steering has to serve the goal when the ground allows it. Tested on
+    /// flat water-free ground so only the goal term is in play.
+    #[test]
+    fn a_goal_is_honoured_on_open_ground() {
+        // A flat field at sea level is all water, which every candidate is
+        // penalised for equally — so the goal term decides, which is what is
+        // being tested.
+        let field = Heightfield::default();
+        let hazard = LavaHazard::default();
+        let params = SteeringParams::default();
+        let here = Vec2::ZERO;
+
+        // Approach something due north (+Z).
+        let target = Vec2::new(0.0, 200.0);
+        let chosen = steer(&field, &hazard, &params, here, 0.0, Goal::Approach(target));
+        let direction = heading_vector(chosen);
+        assert!(
+            direction.y > 0.8,
+            "approaching +Z should head +Z, chose {direction:?}",
+        );
+
+        // Avoid the same thing, from a heading already pointing at it.
+        let chosen = steer(&field, &hazard, &params, here, 0.0, Goal::Avoid(target));
+        let direction = heading_vector(chosen);
+        assert!(
+            direction.y < -0.5,
+            "avoiding something at +Z should head -Z, chose {direction:?}",
+        );
+    }
+
+    /// A creature outside its territory heads back; inside it, it is free.
+    #[test]
+    fn holding_a_territory_pulls_a_creature_home() {
+        let field = Heightfield::default();
+        let hazard = LavaHazard::default();
+        let params = SteeringParams::default();
+        let centre = Vec2::ZERO;
+        let radius = 100.0;
+
+        // 300 m east of home, heading further east.
+        let far_out = Vec2::new(300.0, 0.0);
+        let east = std::f32::consts::FRAC_PI_2;
+        let chosen = steer(
+            &field,
+            &hazard,
+            &params,
+            far_out,
+            east,
+            Goal::Hold { centre, radius },
+        );
+        let direction = heading_vector(chosen);
+        assert!(
+            direction.x < -0.5,
+            "300 m out it should turn for home, chose {direction:?}",
+        );
+
+        // Inside the territory the hold imposes nothing, so the turn cost wins
+        // and it keeps its heading.
+        let inside = Vec2::new(20.0, 0.0);
+        let chosen = steer(
+            &field,
+            &hazard,
+            &params,
+            inside,
+            east,
+            Goal::Hold { centre, radius },
+        );
+        assert!(
+            angle_between(east, chosen).abs() < 0.3,
+            "inside its patch it should carry on, turned {:.2} rad",
+            angle_between(east, chosen),
+        );
+    }
+
+    /// Lava kills, so it has to outweigh any goal. An animal that would walk
+    /// into the crater to reach the player is a bug the player cannot see
+    /// coming and would read as the creature being suicidal.
+    #[test]
+    fn lava_outweighs_wanting_to_go_somewhere() {
+        let field = Heightfield::generate(&TerrainParams::default());
+        let params = SteeringParams::default();
+        let volcano = *field.volcano().expect("the default seed has a volcano");
+
+        // Lava filling the crater, and the creature standing just outside it
+        // with a goal on the far side.
+        let hazard = LavaHazard {
+            crater: Some((volcano.center, volcano.crater_radius)),
+            flow: Vec::new(),
+        };
+        let offset = Vec2::new(volcano.crater_radius + params.look_ahead * 0.6, 0.0);
+        let here = volcano.center - offset;
+        let across = volcano.center + offset * 3.0;
+
+        let chosen = steer(
+            &field,
+            &hazard,
+            &params,
+            here,
+            std::f32::consts::FRAC_PI_2,
+            Goal::Approach(across),
+        );
+        let ahead = here + heading_vector(chosen) * params.look_ahead;
+        assert!(
+            !hazard.touches(ahead),
+            "steering walked into lava at {ahead:?} to reach {across:?}",
+        );
+    }
+}

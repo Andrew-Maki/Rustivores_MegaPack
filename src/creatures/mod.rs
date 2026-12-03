@@ -19,7 +19,9 @@
 //! creature's gait phase. Bevy propagates the hierarchy in `PostUpdate`, so
 //! rotating a thigh carries its shin and foot with it for free.
 
+pub mod behaviour;
 mod body;
+pub mod steering;
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -31,7 +33,6 @@ use crate::util::{hash3, unit};
 use crate::world::WorldEntity;
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
-use crate::world::wind::heading_vector;
 
 /// Shape, gait and population of the island's creatures.
 ///
@@ -75,6 +76,15 @@ pub struct CreatureParams {
     /// than one species — the same shape `VolcanoParams` has inside
     /// `TerrainParams`.
     pub senses: SpeciesSenses,
+    /// Whether this species hunts or is hunted.
+    ///
+    /// The Allosaurus is a predator, so `Dangerous` is the only setting the
+    /// game will ship it with. It is a slider anyway, because flipping it to
+    /// `Benign` is the only way to watch the prey rules — flee on sight,
+    /// withdraw from scent, scatter from carnivores — before there is a
+    /// herbivore to watch them on. A rule that cannot be seen is a rule that
+    /// is probably wrong.
+    pub temperament: behaviour::Temperament,
 }
 
 impl Default for CreatureParams {
@@ -97,11 +107,50 @@ impl Default for CreatureParams {
             head_bob: 0.09,
             enabled: true,
             senses: SpeciesSenses::default(),
+            temperament: behaviour::Temperament::Dangerous,
         }
     }
 }
 
+/// The parts of [`CreatureParams`] that are baked into meshes and placement,
+/// and therefore need the herd respawned when they change.
+///
+/// Everything *not* in here — the senses, the temperament, the gait numbers —
+/// is read live and must not trigger a respawn. That distinction was missing
+/// when senses and temperament were added to `CreatureParams`, and the symptom
+/// was unpleasant: nudging a sight-range slider teleported all 25 animals back
+/// to fresh positions, and `--behaviour-test` lost the animal it was testing
+/// the moment it flipped the temperament.
+///
+/// It is the same live-versus-structural split the dev panel already makes for
+/// the world; this is it applied one level down.
+#[derive(Clone, PartialEq, Debug)]
+pub struct HerdShape {
+    count: usize,
+    enabled: bool,
+    body_length: f32,
+    body_radius: f32,
+    neck_length: f32,
+    head_length: f32,
+    tail_length: f32,
+    leg_length: f32,
+}
+
 impl CreatureParams {
+    /// What the live herd would have to be rebuilt for.
+    pub fn herd_shape(&self) -> HerdShape {
+        HerdShape {
+            count: self.count,
+            enabled: self.enabled,
+            body_length: self.body_length,
+            body_radius: self.body_radius,
+            neck_length: self.neck_length,
+            head_length: self.head_length,
+            tail_length: self.tail_length,
+            leg_length: self.leg_length,
+        }
+    }
+
     /// Height of the animal's eye above the ground it stands on.
     ///
     /// Hip height plus the neck, which is where the posed skeleton puts the
@@ -194,7 +243,7 @@ pub struct Herd {
     live: Vec<Entity>,
     /// Params the live creatures were built with. Changing any of them rebuilds
     /// the herd, because dimensions are baked into the meshes.
-    built_with: Option<CreatureParams>,
+    built_with: Option<HerdShape>,
     generation: u32,
 }
 
@@ -204,6 +253,13 @@ impl Herd {
     }
 }
 
+/// Keeping the herd, deciding what it does and posing it, as a set — so
+/// `--behaviour-test` can judge a decision after it has been made rather than
+/// before, which is the difference between reporting this frame's act and the
+/// previous one's.
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Deciding;
+
 pub struct CreaturesPlugin;
 
 impl Plugin for CreaturesPlugin {
@@ -211,7 +267,20 @@ impl Plugin for CreaturesPlugin {
         app.init_resource::<CreatureParams>()
             .init_resource::<CreatureGeneration>()
             .init_resource::<Herd>()
-            .add_systems(Update, (maintain_herd, wander, animate).chain());
+            .init_resource::<behaviour::BehaviourParams>()
+            .init_resource::<steering::SteeringParams>()
+            // Chained, and in this order for a reason: the herd has to exist
+            // before anything decides what it is doing, deciding has to come
+            // before the legs are posed, and all of it reads the senses that
+            // `PerceptionPlugin` filled in — which is why this set runs after
+            // `perception::Sensing`.
+            .add_systems(
+                Update,
+                (maintain_herd, behaviour::decide_and_move, animate)
+                    .chain()
+                    .in_set(Deciding)
+                    .after(crate::perception::Sensing),
+            );
     }
 }
 
@@ -226,6 +295,7 @@ fn maintain_herd(
     mut commands: Commands,
     mut herd: ResMut<Herd>,
     params: Res<CreatureParams>,
+    behaviour_params: Res<behaviour::BehaviourParams>,
     terrain: Res<TerrainParams>,
     field: Res<Heightfield>,
     drop_zone: Res<DropZone>,
@@ -241,7 +311,8 @@ fn maintain_herd(
         herd.built_with = None;
     }
 
-    if herd.built_with.as_ref() == Some(&params) {
+    let shape = params.herd_shape();
+    if herd.built_with.as_ref() == Some(&shape) {
         return;
     }
 
@@ -250,7 +321,7 @@ fn maintain_herd(
         // linked-spawn relationship, so the subtree goes too.
         commands.entity(entity).despawn();
     }
-    herd.built_with = Some(params.clone());
+    herd.built_with = Some(shape);
 
     if !params.enabled || params.count == 0 {
         return;
@@ -284,6 +355,15 @@ fn maintain_herd(
             Vec3::new(spot.x, ground + params.leg_length, spot.y),
             heading,
         );
+        // Where it was placed becomes the middle of its territory, which is
+        // how predators end up spread across the island without a spawn rule
+        // that has to arrange it: placement already keeps them apart, and
+        // being territorial keeps them there.
+        commands.entity(entity).insert(behaviour::Behaviour::roll(
+            &behaviour_params,
+            spot,
+            index as u32,
+        ));
         herd.live.push(entity);
     }
 
@@ -638,67 +718,6 @@ fn place(
     }
 
     None
-}
-
-/// Walk each creature forward, following the ground.
-///
-/// A placeholder for the real thing: M2's navigation pass replaces this with
-/// scored candidate headings that avoid water, lava and steep ground. What is
-/// here is the minimum needed to judge the walk cycle — an animal frozen in
-/// place tells you nothing about whether its gait reads. It turns away from
-/// anything it should not walk into rather than steering intelligently.
-fn wander(
-    time: Res<Time>,
-    params: Res<CreatureParams>,
-    field: Res<Heightfield>,
-    mut creatures: Query<(&mut Transform, &mut Creature)>,
-) {
-    let dt = time.delta_secs();
-
-    for (mut transform, mut creature) in &mut creatures {
-        // The project's compass, from the one place that defines it: heading 0
-        // faces +Z, which is where the model's nose points, and it matches the
-        // Quat::from_rotation_y below. This used to restate `(sin, cos)` here,
-        // which is one copy too many of the convention that already cost an
-        // hour — `Vec2::from_angle` gives `(cos, sin)`, which put the animal's
-        // facing 90 degrees off its direction of travel and had six of them
-        // walking sideways with their legs swinging along an unused axis.
-        let forward = heading_vector(creature.heading);
-        let position = transform.translation.xz();
-        // Look a body-length ahead, so it turns before it arrives.
-        let probe = position + forward * (params.body_length + 2.0);
-        let ahead = field.height_at(probe.x, probe.y);
-
-        let blocked = ahead < 2.0
-            || ahead > 95.0
-            || 1.0 - field.normal_at(probe.x, probe.y).y > 0.30
-            || probe.length() > WORLD_SIZE * 0.46;
-
-        if blocked {
-            // Turn, and keep turning until the way ahead is clear. No gait
-            // while turning on the spot: the legs would slide.
-            creature.heading += 1.6 * dt;
-            creature.gait = (creature.gait - dt * 2.0).max(0.0);
-        } else {
-            creature.gait = (creature.gait + dt * 2.0).min(1.0);
-
-            let step = params.walk_speed * creature.gait * dt;
-            let next = position + forward * step;
-            transform.translation.x = next.x;
-            transform.translation.z = next.y;
-
-            // Phase advances with distance, so feet do not slide no matter what
-            // the speed is.
-            if params.walk_speed > 0.0 {
-                let stride_length = params.walk_speed / params.stride_rate.max(0.01);
-                creature.phase += step / stride_length.max(0.01);
-            }
-        }
-
-        transform.translation.y =
-            field.height_at(transform.translation.x, transform.translation.z) + params.leg_length;
-        transform.rotation = Quat::from_rotation_y(creature.heading);
-    }
 }
 
 /// Pose every joint from its creature's gait phase.

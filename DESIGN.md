@@ -443,6 +443,46 @@ What that detection produces depends on the animal:
   inversion that makes wind worth reading in both directions: the same mistake
   that costs you a herbivore brings a predator to you.
 
+### Behaviour, as built (2026-12-03)
+
+`src/creatures/behaviour.rs` and `src/creatures/steering.rs`. The rules above
+are unchanged; what is worth recording is the shape they took.
+
+**Utility scoring, not a state machine.** Every option is scored against the
+current perception and the best wins. A transition table needs an edge per pair
+of states and silently has holes; scoring cannot have a hole, and its worst
+case is the wrong option winning, which is a number to tune rather than a case
+to find. A new behaviour is a new candidate rather than a rewiring.
+
+The states are **named** — idle, investigating, stalking, fleeing,
+withdrawing, returning — because the dev panel has to answer "why is that
+animal walking over there", and "utility 0.62" is not an answer anyone can act
+on. The ordering of their scores *is* the design, which is why they are
+constants rather than sliders: what matters is that a carnivore at 90 m
+outranks a human at 30, not by how much.
+
+**Steering is a scored fan of candidate headings** — slope, water, lava, the
+goal, and a cost for turning — behind one function, `steer`, taking a `Goal`.
+Nothing outside the module knows how the choice was made, so when compounds
+need a navmesh there is one function to change. There is no separate "wander"
+goal: holding a territory imposes nothing while inside it, so the turn cost
+keeps the animal going straight and the hazard terms steer it off cliffs, which
+is exactly a wander.
+
+**Territory comes free from placement.** An animal's spawn point becomes the
+middle of its patch, so "solitary and territorial" needed no spawn rule to
+spread predators out — placement already keeps them apart and territoriality
+keeps them there.
+
+**Still missing, and both blocked on M3 rather than on design:** the 500 m
+scatter on an *attack* and the slow regroup after it need an attack to exist,
+and the wounded-animal rule needs wounding. The perception half of the wounded
+rule is already built and tested — `Senses::can_place_hunter`, which is
+see-or-smell and deliberately excludes hearing.
+
+Measured: 25 animals with full perception, behaviour and steering hold 60 fps
+with 0.0% late frames on the Intel UHD, ≥50% of the frame budget spare.
+
 ### Sight
 
 Sight cones with occlusion, so cover and terrain genuinely hide the player.

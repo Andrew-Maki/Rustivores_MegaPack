@@ -30,6 +30,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::creatures::behaviour::{Act, Behaviour, Temperament};
 use crate::creatures::{Creature, CreatureParams};
 use crate::perception::{PerceptionParams, Senses};
 use crate::player::{Player, PlayerParams, PlayerVitals};
@@ -188,6 +189,66 @@ const PERCEPTION_CASES: [PerceptionCase; 4] = [
 /// hunter to be teleported, the senses to run, and any residual movement speed
 /// from the teleport itself to decay.
 const PERCEPTION_PHASE_SECONDS: f32 = 1.2;
+
+/// Drives `--behaviour-test`: show the hunter to one animal and report what it
+/// decides to do, for a predator and then for the same animal as prey.
+///
+/// The same argument as `--perception-test`, one layer up. A screenshot shows
+/// an animal walking; it does not show whether it is walking *because* it
+/// smelled you, and the difference between stalking and wandering is a few
+/// degrees of heading until it arrives. The states are named precisely so they
+/// can be asserted, and the temperament is flipped mid-run because the two
+/// halves of every behaviour rule — predators close, prey leaves — are the
+/// inversion the islands turn on and there is only one species to test both
+/// with.
+#[derive(Resource)]
+struct BehaviourTest {
+    phase: usize,
+    started: f32,
+    all_passed: bool,
+    target: Option<Entity>,
+}
+
+/// One situation, and what the animal ought to decide.
+struct BehaviourCase {
+    what: &'static str,
+    temperament: Temperament,
+    /// Metres from the animal to put the hunter, dead ahead of its facing so
+    /// that it can see them. `None` leaves the hunter far away and undetected.
+    hunter_ahead: Option<f32>,
+    expect: Act,
+}
+
+const BEHAVIOUR_CASES: [BehaviourCase; 4] = [
+    BehaviourCase {
+        what: "predator, hunter nowhere near",
+        temperament: Temperament::Dangerous,
+        hunter_ahead: None,
+        expect: Act::Idle,
+    },
+    BehaviourCase {
+        what: "predator, hunter in plain sight",
+        temperament: Temperament::Dangerous,
+        hunter_ahead: Some(40.0),
+        expect: Act::Stalk,
+    },
+    BehaviourCase {
+        what: "prey, hunter nowhere near",
+        temperament: Temperament::Benign,
+        hunter_ahead: None,
+        expect: Act::Idle,
+    },
+    BehaviourCase {
+        what: "prey, hunter in plain sight",
+        temperament: Temperament::Benign,
+        hunter_ahead: Some(30.0),
+        expect: Act::Flee,
+    },
+];
+
+/// Long enough for the decision to settle and for the animal to have visibly
+/// moved, which is what makes the reported distance worth printing.
+const BEHAVIOUR_PHASE_SECONDS: f32 = 2.0;
 
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
@@ -545,6 +606,16 @@ impl Plugin for DevToolsPlugin {
         if has("--lava-test") {
             app.insert_resource(LavaTest { placed: false })
                 .add_systems(Update, lava_test);
+        }
+        if has("--behaviour-test") {
+            app.insert_resource(BehaviourTest {
+                phase: 0,
+                started: 0.0,
+                all_passed: true,
+                target: None,
+            })
+            // After the decision has been made this frame, not before it.
+            .add_systems(Update, behaviour_test.after(crate::creatures::Deciding));
         }
         if has("--perception-test") {
             app.insert_resource(PerceptionTest {
@@ -938,6 +1009,111 @@ fn perception_test(
         stated(senses.sees, case.expect_see),
         senses.hears,
         if clear { "clear" } else { "blocked" },
+    );
+
+    state.phase += 1;
+    state.started = now;
+}
+
+/// Show the hunter to one animal and report what it decides.
+///
+/// Parks the hunter dead ahead of the animal's own facing, so sight is
+/// guaranteed rather than left to where the animal happens to be looking —
+/// what is under test here is the *decision*, and `--perception-test` already
+/// covers whether the cone and the plume work.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a decision is only checkable beside what produced it: the \
+              animal, its senses, the hunter's position, the terrain under \
+              both, and the species settings being flipped mid-run"
+)]
+fn behaviour_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    player_params: Res<PlayerParams>,
+    mut creature_params: ResMut<CreatureParams>,
+    mut state: ResMut<BehaviourTest>,
+    mut exit: MessageWriter<AppExit>,
+    creatures: Query<(Entity, &Transform, &Creature, &Behaviour, &Senses)>,
+    player: Single<(&mut Player, &mut Transform), Without<Creature>>,
+) {
+    let now = time.elapsed_secs();
+    if now < 1.0 {
+        return;
+    }
+
+    let target = match state.target {
+        Some(target) => target,
+        None => {
+            let Some(first) = creatures.iter().next().map(|(entity, ..)| entity) else {
+                warn!("--behaviour-test: no creatures on this island");
+                exit.write(AppExit::Success);
+                return;
+            };
+            state.target = Some(first);
+            state.started = now;
+            first
+        }
+    };
+
+    let Ok((_, animal, creature, behaviour, senses)) = creatures.get(target) else {
+        warn!("--behaviour-test: the animal under test is gone");
+        exit.write(AppExit::Success);
+        return;
+    };
+
+    let Some(case) = BEHAVIOUR_CASES.get(state.phase) else {
+        info!(
+            "--behaviour-test: {}",
+            if state.all_passed {
+                "every situation produced the behaviour it should."
+            } else {
+                "FAILED — see the situations above."
+            }
+        );
+        exit.write(AppExit::Success);
+        return;
+    };
+
+    // Flipping the species mid-run is the point: one animal has to stand in
+    // for both halves of every rule until there is a herbivore.
+    creature_params.temperament = case.temperament;
+
+    let here = animal.translation.xz();
+    let stand = match case.hunter_ahead {
+        Some(distance) => here + heading_vector(creature.heading) * distance,
+        // Far enough that no sense reaches, and the memory has expired.
+        None => here + Vec2::new(900.0, 900.0),
+    };
+
+    let (mut player_state, mut transform) = player.into_inner();
+    player_state.noclip = false;
+    player_state.vertical_velocity = 0.0;
+    transform.translation = Vec3::new(
+        stand.x,
+        field.height_at(stand.x, stand.y) + player_params.stand_eye_height,
+        stand.y,
+    );
+
+    if now - state.started < BEHAVIOUR_PHASE_SECONDS {
+        return;
+    }
+
+    let passed = behaviour.act == case.expect;
+    state.all_passed &= passed;
+
+    info!(
+        "--behaviour-test: {} [{}] — {} (want {}); senses smell {} hear {} see {}, \
+         {:.0} m from the hunter, {:.0} m from home",
+        case.what,
+        if passed { "PASS" } else { "FAIL" },
+        behaviour.act.name(),
+        case.expect.name(),
+        senses.smells,
+        senses.hears,
+        senses.sees,
+        here.distance(stand),
+        here.distance(behaviour.home),
     );
 
     state.phase += 1;

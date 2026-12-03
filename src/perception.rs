@@ -76,8 +76,10 @@ pub struct PerceptionParams {
     /// How long a creature goes on knowing roughly where the hunter was after
     /// losing all three senses, in seconds.
     ///
-    /// Not used by anything yet — behaviour will read it — but recorded here
-    /// because [`Senses::since_detection`] is already counting.
+    /// After this, `last_known` is cleared and the animal genuinely does not
+    /// know. It is the number that decides how hard breaking contact is: too
+    /// short and stepping behind a rock erases you, too long and a predator
+    /// that smelled you once converges on that spot forever.
     pub memory_seconds: f32,
 }
 
@@ -164,6 +166,25 @@ pub struct HunterSignals {
     pub noise_radius: f32,
     /// Previous frame's position, for the speed measurement.
     last_eye: Vec3,
+}
+
+impl HunterSignals {
+    /// A hunter standing at a position, emitting nothing.
+    ///
+    /// Exists because building one by hand otherwise means setting `last_eye`,
+    /// which is bookkeeping for the speed measurement rather than state anyone
+    /// outside this module should be choosing. Used by the behaviour tests,
+    /// which need a hunter in a known place without a player entity to put
+    /// there.
+    #[allow(dead_code)]
+    pub fn standing_at(eye: Vec3) -> Self {
+        Self {
+            present: true,
+            eye,
+            last_eye: eye,
+            ..Self::default()
+        }
+    }
 }
 
 /// What one creature currently knows about the hunter.
@@ -381,6 +402,15 @@ fn sense_hunter(
             sensed.since_detection = Some(0.0);
         } else if let Some(since) = &mut sensed.since_detection {
             *since += dt;
+            // Forget where they were. Without this an animal that smelled the
+            // hunter once walks to that spot for the rest of the session —
+            // `last_known` is the only thing behaviour has to search towards,
+            // so a stale one is indistinguishable from a fresh one and the
+            // island slowly fills with predators converging on a place the
+            // player left ten minutes ago.
+            if *since > perception.memory_seconds {
+                sensed.last_known = None;
+            }
         }
     }
 }

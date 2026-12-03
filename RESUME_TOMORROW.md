@@ -3,27 +3,38 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-03**. **M1 complete** and **M2 most of the way**: the
-island, the dev tuning panel, randomised volcanoes or lakes, lethal lava, a
-procedural Allosaurus that walks it, **wind**, and now **perception** — all
-three senses, detecting but not yet reacting.
+Last session: **2026-12-03**, and a long one. **M1 complete** and **M2 all but
+done**: the island, the dev tuning panel, randomised volcanoes or lakes, lethal
+lava, a procedural Allosaurus, **wind**, **perception** — all three senses —
+and **behaviour and steering**, so the animals now stalk, investigate, flee,
+scatter and hold territory over terrain they steer around.
 
-**Pick up here:** **behaviour** (section 5, step 5). The animals now know when
-the hunter has given themselves away and do absolutely nothing about it, which
-is the next commit: flee, scatter, stalk, hold a territory, and fight only
-while wounded *and* able to see or smell you. Every rule it needs is settled —
-Andrew closed **every remaining design question** on 2026-12-03, so there is
-no decision left to wait on. Items 18–28 in section 6 are that batch.
+**Pick up here:** **audio** (section 5, step 7), which is the last item in M2
+and the other half of the sound mechanic. The footstep radius exists and
+nothing makes a sound.
 
-Before writing behaviour, run `cargo run -- --perception-test` and read the
-note in section 3 about the inverted scent bug. The senses are the input to
-everything behaviour does, and one of them was silently backwards for an hour.
+Everything else in M2 is either done or blocked on M3 rather than on design:
+the 500 m scatter on an attack and the wounded-animal rule both need an attack
+to exist. So **M2 closes on audio**, and after that M3 — weapons, the
+tranquiliser, the minimap and the radar assist.
 
-Also settled that day: the wind field is **two independent gradients** with the
-gale on the highest 15% of the map and shoreline cliffs excluded; the benchmark
-judges a **30 fps average with no second below 24** rather than counting late
-frames; and a trophy hunt can target **"any animal"** with as many captures as
-the player wants.
+**Before touching perception or behaviour, run both self-tests** and read the
+two notes in section 3 about what they caught: an inverted scent vector that
+would have reversed the whole stalking mechanic, and a memory that never
+expired. Neither was visible on screen or in a log.
+
+```sh
+cargo run -- --perception-test
+cargo run -- --behaviour-test
+```
+
+Also settled on 2026-12-03: the wind field is **two independent gradients**
+with the gale on the highest 15% of the map and shoreline cliffs excluded; the
+benchmark judges a **30 fps average with no second below 24**; a trophy hunt
+can target **"any animal"** with as many captures as the player likes; noise
+has **four gait tiers** with `Shift` tapping to hurry and holding to run; and
+there is an **animal radar** assist, off by default. Andrew closed every
+remaining design question that day — items 18–33 in section 6.
 
 ---
 
@@ -104,9 +115,10 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**40** tests — 9 on island generation and its coast field, 8 on the creature's
-anatomy and proportions, 8 on wind, 8 on perception, 3 on the player's gaits,
-and 4 on how the benchmark decides a run passed.
+**50** tests — 9 on island generation and its coast field, 8 on the creature's
+anatomy and proportions, 8 on wind, 8 on perception, 6 on behaviour, 4 on
+steering, 3 on the player's gaits, and 4 on how the benchmark decides a run
+passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -141,6 +153,7 @@ cargo run -- --creatures 25    # the worst-case population, for benchmarking
 cargo run -- --wind 225        # pin the wind, which is otherwise rolled per run
 cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
 cargo run -- --perception-test  # prove the three senses still work, then exit
+cargo run -- --behaviour-test   # prove predators close and prey leaves, then exit
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -276,8 +289,11 @@ src/
                        UiFocus (what the UI has taken), PlayerVitals, lava burns
   creatures/
     mod.rs             CreatureParams and SpeciesSenses, the skeleton as data,
-                       herd maintenance, placement, the walk placeholder,
-                       joint animation
+                       herd maintenance, placement, joint animation
+    behaviour.rs       named states scored over perception: stalk, investigate,
+                       flee, withdraw, hold a territory
+    steering.rs        the scored fan of candidate headings; the one seam a
+                       navmesh would replace
     body.rs            procedural body parts: tapered tubes, torso, neck, skull
                        and jaw, tail segments, limbs, feet
   world/
@@ -414,6 +430,41 @@ The fix was structural, not just a sign flip: the rule is now
 `perception::scent_reaches`, one pure function that both the simulation and the
 test call. **If you find yourself re-deriving a geometric rule inside a test,
 that test cannot catch the bug you are worried about.**
+
+### Behaviour and steering, and two bugs they turned up
+
+Built 2026-12-03, immediately after perception. Rules and rationale in
+DESIGN.md, "Behaviour, as built"; what matters for picking it up:
+
+- **`--behaviour-test` is the verification.** Four situations against one
+  animal — predator with and without the hunter in sight, then the *same
+  animal flipped to prey* for both. It flips `CreatureParams::temperament`
+  mid-run, which is the only way to exercise the prey rules while the
+  Allosaurus is the only species.
+- **Steering is one function.** `steering::steer` takes a `Goal` and returns a
+  heading. Do not reach around it; when compounds need a navmesh this is the
+  seam.
+- **Scores are constants, not sliders, and that is deliberate.** Their
+  *ordering* is the design — a carnivore at 90 m outranks a human at 30 — and
+  a slider on each would invite tuning the thing that should not move. The
+  distances and radii they compare are all sliders.
+
+**Two bugs this work exposed, both of the invisible kind:**
+
+1. **`PerceptionParams::memory_seconds` was not wired to anything.** `Senses::
+   last_known` was set on detection and never cleared, so the first animal to
+   smell the player would walk to that spot for the rest of the session — and
+   with nothing else to search towards, a stale memory is indistinguishable
+   from a fresh one. The island would slowly fill with predators converging on
+   a place the player left ten minutes ago. It now expires.
+2. **The herd respawned on *any* `CreatureParams` change.** Harmless when the
+   struct held only dimensions; adding senses and temperament to it meant
+   nudging a sight-range slider teleported all 25 animals to fresh positions.
+   `CreatureParams::herd_shape` is now the subset that is actually baked into
+   meshes, and only that triggers a rebuild — the same live-versus-structural
+   split the world params already make, one level down. `--behaviour-test`
+   found it by losing the animal it was testing the moment it flipped the
+   temperament.
 
 ### Settings and quality presets
 
@@ -580,25 +631,36 @@ order:
    coloured by what it knows. **Verify with `--perception-test`** — see
    section 3.
    **Nothing reacts yet.** That is deliberate and it is step 5.
-5. **Behaviour** — utility scoring over perception state, to the rules in
-   items 21-25: herbivores drift away from scent and flee on sight with a
-   per-animal flee distance, scatter at 100 m from a carnivore and 500 m on an
-   attack then regroup slowly, predators stalk towards scent and hold a
-   territory, and a wounded animal fights only while it can see or smell you.
-   The water rules and the trophy-reassignment HUD lines belong here too.
-6. **Navigation** by local steering over the heightfield: score candidate
-   headings on slope, water, lava and goal. Keep it behind a small interface,
-   because compounds and Detroit will need a navmesh later.
+5. ~~**Behaviour**~~ and 6. ~~**navigation**~~ — **done, 2026-12-03**, and they
+   came as one piece because a behaviour that cannot go anywhere is not
+   testable. `src/creatures/behaviour.rs` scores named states over perception
+   state; `src/creatures/steering.rs` is the scored fan of candidate headings,
+   behind one `steer` function so a navmesh later is one function to change.
+   Predators stalk scent, investigate sound, search the last known position
+   and hold a territory; prey withdraws from scent, flees on sight by a
+   per-animal distance and scatters from carnivores within 100 m. `Temperament`
+   switches the species between the two, which is the only way to watch the
+   prey rules before there is a herbivore. Verify with `--behaviour-test`.
+
+   **Left out, both blocked on M3 rather than on design:** the 500 m scatter
+   on an *attack* and the slow regroup need an attack to exist, and the
+   wounded-animal rule needs wounding. The perception half of the latter is
+   built and tested (`Senses::can_place_hunter`).
 7. **Audio**, the other half of the sound mechanic, plus the SFX/music buses.
 
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
 
-**Where to actually start tomorrow:** steps 1 to 3 are done and committed, so
-the next piece of work is **perception** (step 4) — all three senses, since
-every rule they need is now settled and the masking question that was blocking
-hearing is answered. Start with the species data and the scent half, because
-the wind field is already there and nothing reads it yet.
+**Where to actually start tomorrow:** steps 0 to 6 are done and committed, so
+the next piece of work is **audio** (step 7) — the other half of the sound
+mechanic plus the SFX and music buses, which are a stated requirement and the
+last thing standing between here and M2 being finished. The footstep radius is
+built, tuned and tested, and nothing in the game makes a sound.
+
+Worth doing alongside it, both small and both queued for a while: the
+**carnivore's permanent toothed jaw** (item 22 — readability, and the skull and
+jaw are already separate parts with a joint), and **an attack**, which is the
+one thing blocking the last two behaviour rules.
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets

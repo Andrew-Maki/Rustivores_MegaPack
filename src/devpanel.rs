@@ -37,6 +37,8 @@ use crate::world::terrain::{DropZone, TerrainRenderParams, surface_name};
 use crate::world::wind::{Wind, WindParams, WindZone, compass_name};
 use bevy::ecs::system::SystemParam;
 
+use crate::creatures::behaviour::{Activity, Behaviour, BehaviourParams, Temperament};
+use crate::creatures::steering::SteeringParams;
 use crate::creatures::{Creature, CreatureParams, Herd};
 
 /// The creature section's resources, bundled because panel_ui is at Bevy's
@@ -82,6 +84,23 @@ struct PerceptionPanel<'w, 's> {
     params: ResMut<'w, PerceptionParams>,
     signals: Res<'w, HunterSignals>,
     herd: Query<'w, 's, (&'static Transform, &'static Senses), With<Creature>>,
+}
+
+/// The behaviour section: what the animals are doing about what they know.
+#[derive(SystemParam)]
+struct BehaviourPanel<'w, 's> {
+    params: ResMut<'w, BehaviourParams>,
+    steering: ResMut<'w, SteeringParams>,
+    acts: Query<'w, 's, &'static Behaviour>,
+}
+
+/// The rebuild request and where the player lands, bundled — same ceiling,
+/// same reason, and they belong together anyway: the only thing that
+/// repositions the player is a rebuild.
+#[derive(SystemParam)]
+struct WorldPanel<'w> {
+    rebuild: ResMut<'w, WorldRebuild>,
+    drop_zone: Res<'w, DropZone>,
 }
 use crate::world::volcano::LavaParams;
 use crate::world::{BuiltFrom, WorldRebuild};
@@ -215,19 +234,19 @@ fn panel_ui(
     mut commands: Commands,
     mut contexts: EguiContexts,
     mut panel: ResMut<DevPanel>,
-    mut rebuild: ResMut<WorldRebuild>,
+    mut world: WorldPanel,
     mut terrain: ResMut<TerrainParams>,
     mut foliage: ResMut<FoliageParams>,
     mut grass: GrassPanel,
     mut creatures: CreaturePanel,
     mut awareness: PerceptionPanel,
+    mut doing: BehaviourPanel,
     mut lava: ResMut<LavaParams>,
     mut sky: ResMut<SkyParams>,
     mut movement: PlayerPanel,
     mut air: WindPanel,
     mut render: ResMut<TerrainRenderParams>,
     mut io: ResMut<SettingsIo>,
-    drop_zone: Res<DropZone>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
 
@@ -243,8 +262,8 @@ fn panel_ui(
         .show(&ctx, |ui| {
             // Anything the island on screen was not built from needs a rebuild
             // before it means anything.
-            let stale =
-                rebuild.built_from.as_ref() != Some(&BuiltFrom::capture(&terrain, &foliage, &lava));
+            let stale = world.rebuild.built_from.as_ref()
+                != Some(&BuiltFrom::capture(&terrain, &foliage, &lava));
 
             // Set by any structural slider that has just been let go of, so
             // auto-rebuild fires once per drag rather than once per frame.
@@ -257,20 +276,20 @@ fn panel_ui(
                     "Regenerate island"
                 };
                 if ui.button(label).clicked() {
-                    rebuild.requested = true;
+                    world.rebuild.requested = true;
                 }
                 ui.checkbox(&mut panel.auto_rebuild, "auto");
                 if ui.button("random seed").clicked() {
                     terrain.seed = fresh_seed();
-                    rebuild.requested = true;
+                    world.rebuild.requested = true;
                 }
             });
 
-            let stats = rebuild.stats;
+            let stats = world.rebuild.stats;
             ui.label(format!(
                 "last build {:.2?}  ·  {} chunks  ·  {} trees  ·  {} ferns  ·  {} boulders  ·  \
                  landmark: {}",
-                rebuild.last_build,
+                world.rebuild.last_build,
                 stats.chunks,
                 stats.palms + stats.conifers,
                 stats.ferns,
@@ -558,7 +577,7 @@ fn panel_ui(
             });
 
             // Grass is live rather than build-time: the patch follows the
-            // camera, so every slider here takes effect without a rebuild.
+            // camera, so every slider here takes effect without a world.rebuild.
             egui::CollapsingHeader::new("Near-field grass  (live)").show(ui, |ui| {
                 let turf = &mut *grass.params;
                 ui.checkbox(&mut turf.enabled, "grass");
@@ -849,7 +868,7 @@ fn panel_ui(
             // and each animal drawn on the wind map above, coloured by what it
             // currently knows.
             egui::CollapsingHeader::new("Perception  (live)")
-                .default_open(true)
+                .default_open(false)
                 .show(ui, |ui| {
                     let signals = *awareness.signals;
                     let tally = Awareness::tally(awareness.herd.iter().map(|(_, sense)| sense));
@@ -983,6 +1002,113 @@ fn panel_ui(
 
                     if ui.button("reset section").clicked() {
                         *awareness.params = PerceptionParams::default();
+                    }
+                });
+
+            // Named states rather than a utility score, because the question
+            // this section has to answer is "why is that animal walking over
+            // there" — and "scored 0.62" is not an answer anyone can act on.
+            egui::CollapsingHeader::new("Behaviour  (live)")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.checkbox(&mut doing.params.enabled, "behaviour");
+                    ui.label(Activity::tally(doing.acts.iter()).summary());
+
+                    ui.horizontal(|ui| {
+                        ui.label("this species is");
+                        for temperament in [Temperament::Dangerous, Temperament::Benign] {
+                            if ui
+                                .selectable_label(
+                                    creatures.params.temperament == temperament,
+                                    temperament.name(),
+                                )
+                                .clicked()
+                            {
+                                creatures.params.temperament = temperament;
+                            }
+                        }
+                    });
+                    ui.label(
+                        "the Allosaurus is a predator and ships as dangerous; flipping it to \
+                         benign is the only way to watch the prey rules — flee on sight, \
+                         withdraw from scent, scatter from carnivores — before there is a \
+                         herbivore to watch them on",
+                    );
+
+                    ui.add_space(4.0);
+                    let acts = &mut *doing.params;
+                    ui.label("predators hold a patch of the island rather than roaming it");
+                    slide(
+                        ui,
+                        &mut acts.territory_radius,
+                        20.0..=1200.0,
+                        "territory",
+                        " m",
+                    );
+                    slide(ui, &mut acts.stalk_distance, 1.0..=60.0, "closes to", " m");
+
+                    ui.add_space(4.0);
+                    ui.label("prey: flight distance is rolled per animal, not per species");
+                    slide(
+                        ui,
+                        &mut acts.flee_distance_min,
+                        5.0..=300.0,
+                        "runs at least",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.flee_distance_max,
+                        10.0..=600.0,
+                        "and at most",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.scatter_radius,
+                        10.0..=400.0,
+                        "scatters from carnivores within",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.flee_seconds,
+                        0.0..=30.0,
+                        "stays committed",
+                        " s",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "steering scores a fan of headings on slope, water, lava and the goal; \
+                         no navmesh until compounds",
+                    );
+                    let steer = &mut *doing.steering;
+                    slide(ui, &mut steer.candidates, 3..=32, "headings considered", "");
+                    slide(ui, &mut steer.look_ahead, 2.0..=60.0, "looks ahead", " m");
+                    slide(ui, &mut steer.turn_rate, 0.1..=6.0, "turn rate", " rad/s");
+                    slide(ui, &mut steer.turn_cost, 0.0..=4.0, "cost of turning", "");
+                    slide(ui, &mut steer.goal_weight, 0.0..=60.0, "goal weight", "");
+                    slide(ui, &mut steer.max_steepness, 0.0..=1.0, "climbs up to", "");
+                    slide(
+                        ui,
+                        &mut steer.slope_penalty,
+                        0.0..=80.0,
+                        "slope penalty",
+                        "",
+                    );
+                    slide(
+                        ui,
+                        &mut steer.water_penalty,
+                        0.0..=200.0,
+                        "water penalty",
+                        "",
+                    );
+                    slide_log(ui, &mut steer.lava_penalty, 1.0..=2000.0, "lava penalty");
+
+                    if ui.button("reset section").clicked() {
+                        *doing.params = BehaviourParams::default();
+                        *doing.steering = SteeringParams::default();
                     }
                 });
 
@@ -1124,7 +1250,7 @@ fn panel_ui(
             ui.separator();
             ui.horizontal(|ui| {
                 if ui.button("to drop zone").clicked() {
-                    rebuild.reposition_player = true;
+                    world.rebuild.reposition_player = true;
                 }
                 if ui.button("screenshot").clicked() {
                     devtools::capture_timestamped(&mut commands);
@@ -1133,7 +1259,7 @@ fn panel_ui(
             });
             ui.label(format!(
                 "drop zone {:.0}, {:.0}, {:.0}   ·   F8 flight   F12 screenshot",
-                drop_zone.0.x, drop_zone.0.y, drop_zone.0.z
+                world.drop_zone.0.x, world.drop_zone.0.y, world.drop_zone.0.z
             ));
             ui.label(
                 "the panel holds the cursor: WASD still moves, right-drag to look, \
@@ -1142,10 +1268,10 @@ fn panel_ui(
 
             if released
                 && panel.auto_rebuild
-                && rebuild.built_from.as_ref()
+                && world.rebuild.built_from.as_ref()
                     != Some(&BuiltFrom::capture(&terrain, &foliage, &lava))
             {
-                rebuild.requested = true;
+                world.rebuild.requested = true;
             }
         });
 
