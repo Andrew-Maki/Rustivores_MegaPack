@@ -22,7 +22,7 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Progression | Trophy points unlock weapons and gear; persistent save profile |
 | Modes | **Hunt** (three islands, simulation rules) and **Siege** (Detroit, action rules) |
 | Platform | Windows 10 / 11, native |
-| Perf floor | 1080p @ 30 fps on Intel UHD integrated graphics |
+| Perf target | 1080p, 30 fps average on Intel UHD integrated graphics, no second below 24 |
 | Perf ceiling | Scales up automatically on discrete GPUs |
 | Tuning | Hot-reloaded data files + in-game panel. **Never** source edits. |
 | Island size | 3 km square |
@@ -273,6 +273,20 @@ terrain:
 | By the shore | up to ~5 m/s |
 | On a mountain | up to ~20 m/s |
 
+**Two separate gradients, not one combined figure.** Refined by Andrew
+2026-12-03:
+
+- **Sheltered to shore, 1 → 5 m/s, on distance to water alone. Elevation is
+  not a factor in it.**
+- **Sheltered to mountain top, 1 → 20 m/s, on altitude alone, and only the
+  highest ~15% of the map gets the high wind — excluding shoreline cliffs.**
+
+So a clifftop above the surf is a breezy shore and not a gale, which is the
+reverse of the first implementation. It is the better rule because it makes
+"gale" mean *the high interior* and nothing else: the player reads their
+exposure off where they are on the island, not off a coincidence of local
+relief at the water's edge.
+
 An animal smells the player when the player is upwind of it, within a scent
 range set by the wind speed where the player is standing, scaled by that
 species' sensitivity. Being downwind of an animal is the safe approach;
@@ -337,15 +351,26 @@ settled provisionally:
   two-pass chamfer distance transform at island build time and carved *after*
   the lake, so a lake shore and a crescent's bay both count as coast. Measured
   at **11.8 ms** of a ~320 ms island build.
-- **The three thresholds** — how far inland shelter begins, and what counts as
-  a mountain — were never specified. They are `shelter_distance` 180 m,
-  `exposed_altitude` 100 m and `mountain_altitude` 215 m, set by eye against
-  the dev panel's wind map and landing at roughly **42% sheltered, 46% shore,
-  12% exposed** of land area on the default island, 43/49/8 on a crescent.
-  Exposed ground is deliberately a small minority: at a third of the island the
-  gale was ordinary and nothing felt sheltered.
-- **Altitude beats shelter** where they disagree, so a sea cliff is a gale
-  rather than a 5 m/s beach.
+- **The two gradients are taken whichever is stronger,** and the mountain term
+  is suppressed across the same shoreline strip the shore term occupies. That
+  is what excludes shoreline cliffs, and it is why the two can be independent
+  without fighting: inside the strip the shore term is the larger, beyond it
+  the shore term has decayed to 1 m/s and the mountain term is free. The field
+  stays continuous everywhere.
+- **High ground is a share of the island, not a number of metres.** The
+  heightfield keeps a histogram of its own land altitudes, so "the top 15%"
+  resolves to whatever altitude that happens to be on *this* seed — 160 m on
+  the default island, 144 m on a crescent — and it tracks the peak-altitude
+  slider for free. This replaced a first attempt that set the band in metres,
+  which worked on the island it was tuned against and meant nothing on the
+  next one: the scale-dependent-constant trap this project has now been bitten
+  by four times.
+- The band runs from the top 25% of land, where the wind starts rising, to the
+  top 15%, where it is a full gale; `shelter_distance` is 180 m. Measured land
+  area on the default island: **59% sheltered, 21% shore, 21% exposed**, and
+  46/35/19 on a crescent. "Exposed" reads above the 15% gale fraction because
+  ground part-way up the climb is already windy enough to class as exposed
+  without being a full gale.
 - **North is +Z, east is +X**, and a bearing is degrees clockwise from north —
   `(sin, cos)` in world (x, z), which is what the sun already used. One
   function, `wind::compass_heading`, so nothing restates it.
@@ -354,10 +379,10 @@ settled provisionally:
   a replayed island, which is the one thing rolling it exists to prevent.
   `--wind <degrees>` pins it for reproducing a bug.
 - **The dev panel draws the field** as a north-up plan view of the island
-  coloured by wind speed, with the flow arrow through the player and the land
-  area share of each zone printed under it. The thresholds cannot be judged
-  from three numbers — this is what they were set against, and it is how any
-  change to them should be judged.
+  coloured by wind speed, with the flow arrow through the player, the gale
+  band's resolved altitudes, and the land area share of each zone. The
+  thresholds cannot be judged from a few numbers — this is what they were set
+  against, and it is how any change to them should be judged.
 
 Sound masking is **not** built: that it happens is settled, the curve is not,
 and inventing one would have pre-empted the question.
@@ -855,12 +880,31 @@ creatures are the next large cost and the 60 fps bar left nothing to pay for
 them with. At the 30 fps bar the same machine has at least 43% of its frame
 budget spare in play, measured, and that spare budget is what M2 spends.
 
-The benchmark enforces both halves of this, because the two failure modes
-look nothing alike: a steady 29.5 fps with no late frames is a slideshow, and
-60 fps average with frequent late frames is a stutter. A run has to clear the
-floor on *average* and keep missed frames under 5%. The average-fps half was
-added after a `high` preset run on the iGPU passed at 29.5 fps average — no
-single frame was late enough to count against a 50 ms threshold.
+### 30 fps is a target average, not a per-frame floor
+
+Settled 2026-12-03. Andrew: *"30 fps is not a floor — if it could maintain that
+average it would be great. If there are certain times where it drops to
+averages of say 28, 27, 24.5 but then jumps back up to 30, 40, 60 that would be
+acceptable for this remake. We are not making a movie quality game."*
+
+So the benchmark judges **sustained** frame rate, in two parts:
+
+- the phase has to average **30 fps**;
+- and **no one-second window of it may fall below 24 fps**.
+
+A sliding one-second window is the measure because it is the only one that
+separates the two things apart: a single 100 ms frame — a shader compile, an
+allocation spike — barely moves a one-second average, while a stretch that
+settles at 20 fps moves it a lot. A hitch is acceptable; a stall is not.
+
+The share of individually late frames is still reported and is **no longer
+judged**. It used to fail a run at 11% late while that run averaged 35.7 fps,
+which is not the failure this project needs protecting from. Both earlier
+rules survive inside the new one: the 29.5 fps slideshow that passed a
+late-frame test still fails the average, and a stutter bad enough to matter
+still fails the one-second window.
+
+### The measurement trap on this machine
 
 The development machine has both an Intel UHD iGPU and an NVIDIA RTX A2000
 Laptop GPU, with DisplayLink USB displays attached. DisplayLink outputs
@@ -868,6 +912,13 @@ cannot be driven by the discrete GPU directly, so frame rates measured on
 those screens are not representative. The engine therefore requests a
 discrete adapter explicitly and reports the adapter actually selected
 on-screen, so performance work is never done against a phantom.
+
+That is not sufficient, and 2026-12-03 proved it. The same binary on the same
+reported adapter measured 35.7 fps with 11.1% late frames in one run and a
+clean 60.0 fps with 0.0% late an hour later, with a DisplayLink display
+attached at exactly the benchmark's 1920×1080 in between. The adapter line was
+identical and correct both times. **The benchmark should report which monitor
+the window is on**, for the same reason it reports the adapter.
 
 Quality tiers are auto-detected from the adapter, overridable in settings,
 and persisted to `userdata/settings.ron`. They change **rendering cost only**

@@ -262,6 +262,12 @@ pub enum IslandShape {
     Crescent,
 }
 
+/// Width of one bucket of [`Heightfield::land_altitudes`], in metres.
+const ALTITUDE_BUCKET_M: f32 = 2.0;
+/// Number of altitude buckets, covering 0 m to 1 km of land. The peak-altitude
+/// slider stops at 600 m, so nothing reaches the top of this.
+const ALTITUDE_BUCKETS: usize = 512;
+
 /// The generated island.
 #[derive(Resource)]
 pub struct Heightfield {
@@ -269,6 +275,9 @@ pub struct Heightfield {
     /// Metres from each sample to the nearest water, as a second grid the same
     /// shape as `heights`. See [`Heightfield::coast_distance_at`].
     coast_distance: Vec<f32>,
+    /// How much of the island's land sits at each altitude, in 2 m buckets.
+    /// See [`Heightfield::top_land_altitude`].
+    land_altitudes: Box<[u32; ALTITUDE_BUCKETS]>,
     volcano: Option<VolcanoSite>,
     lake: Option<LakeSite>,
 }
@@ -282,8 +291,10 @@ impl Default for Heightfield {
         Self {
             heights: vec![SEA_LEVEL; GRID_VERTS * GRID_VERTS],
             // All of it is at sea level, so all of it is water, so nowhere is
-            // any distance from the coast.
+            // any distance from the coast, and there is no land to have an
+            // altitude distribution.
             coast_distance: vec![0.0; GRID_VERTS * GRID_VERTS],
+            land_altitudes: Box::new([0; ALTITUDE_BUCKETS]),
             volcano: None,
             lake: None,
         }
@@ -370,6 +381,7 @@ impl Heightfield {
         let mut field = Self {
             heights,
             coast_distance: Vec::new(),
+            land_altitudes: Box::new([0; ALTITUDE_BUCKETS]),
             volcano: None,
             lake: None,
         };
@@ -388,8 +400,11 @@ impl Heightfield {
 
         // Last, because the lake is dug below sea level and therefore *is*
         // coast: its shore has to show up in this field as water, which it only
-        // does once the basin has been carved.
+        // does once the basin has been carved. Same for the altitude
+        // distribution — the volcano's cone is some of the island's highest
+        // ground and the lake removes some of its lowest.
         field.coast_distance = field.measure_coast_distance();
+        field.land_altitudes = field.measure_land_altitudes();
 
         field
     }
@@ -489,6 +504,60 @@ impl Heightfield {
             *d = (*d * GRID_SPACING).min(WORLD_SIZE);
         }
         distance
+    }
+
+    /// Count how much of the island's land sits at each altitude.
+    ///
+    /// Exists so that "high ground" can be expressed as a share of the island
+    /// rather than as a number of metres. The wind field needs to know what
+    /// counts as a mountain *on this island*, and a fixed altitude cannot
+    /// answer that: 150 m is a summit on one seed and a hillside on the next,
+    /// and it stops meaning anything at all the moment the peak-altitude slider
+    /// moves. "The highest 15% of the land" means the same thing on every
+    /// island, at every setting, which is exactly the property the scale-
+    /// dependent constants this project has already been bitten by all lacked.
+    fn measure_land_altitudes(&self) -> Box<[u32; ALTITUDE_BUCKETS]> {
+        let mut buckets = Box::new([0u32; ALTITUDE_BUCKETS]);
+
+        for &h in &self.heights {
+            if h <= SEA_LEVEL {
+                continue;
+            }
+            let bucket = (h / ALTITUDE_BUCKET_M) as usize;
+            buckets[bucket.min(ALTITUDE_BUCKETS - 1)] += 1;
+        }
+
+        buckets
+    }
+
+    /// The altitude that the highest `fraction` of the island's land lies above.
+    ///
+    /// `top_land_altitude(0.15)` is the height of the top 15% of the island by
+    /// land area — the line above which, by definition, a seventh of the
+    /// walkable island sits. Returns 0 for a fraction of 1 and the summit for a
+    /// fraction of 0, and 0 for an island with no land at all.
+    ///
+    /// Resolution is the 2 m bucket width, which is finer than any decision
+    /// read off it.
+    pub fn top_land_altitude(&self, fraction: f32) -> f32 {
+        let land: u32 = self.land_altitudes.iter().sum();
+        if land == 0 {
+            return SEA_LEVEL;
+        }
+
+        let wanted = (land as f32 * fraction.clamp(0.0, 1.0)) as u32;
+        let mut above = 0u32;
+
+        // Down from the summit, accumulating land area until enough of the
+        // island is above the line.
+        for (bucket, &count) in self.land_altitudes.iter().enumerate().rev() {
+            above += count;
+            if above >= wanted {
+                return bucket as f32 * ALTITUDE_BUCKET_M;
+            }
+        }
+
+        SEA_LEVEL
     }
 
     /// Pick a site and push a cone up out of the existing terrain.

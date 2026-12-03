@@ -723,10 +723,24 @@ fn panel_ui(
                             air.field.height_at(here.x, here.y),
                         ));
                     }
-                    // The number the thresholds are really being set against:
-                    // how much of *this* island plays as each zone. Three
-                    // sliders cannot be judged without it, and it moves with
-                    // every seed.
+                    // The gale band in metres as well as in land share, because
+                    // a fraction cannot be pictured and an altitude can — and
+                    // because watching these metres change from seed to seed is
+                    // the whole argument for setting the band as a fraction.
+                    let band = air.params.gale_band(&air.field);
+                    ui.label(format!(
+                        "full {:.0} m/s on the top {:.0}% of the land, which on this island is \
+                         above {:.0} m; the climb to it starts at {:.0} m",
+                        air.params.mountain_speed,
+                        air.params.gale_land_fraction * 100.0,
+                        band.summit,
+                        band.foot,
+                    ));
+                    // And the softer measure beside it: how much of the island
+                    // plays as each zone. It reads higher than the gale fraction
+                    // on purpose — ground part-way up the climb is already windy
+                    // enough to count as exposed without being a full gale — and
+                    // it is the number worth judging the balance on.
                     ui.label(format!(
                         "land area:  {:.0}% sheltered  ·  {:.0}% shore  ·  {:.0}% exposed",
                         share[0] * 100.0,
@@ -749,27 +763,36 @@ fn panel_ui(
                     slide(ui, &mut wind.mountain_speed, 0.0..=40.0, "mountain", " m/s");
 
                     ui.add_space(4.0);
-                    ui.label("where those zones sit, which is not specified and wants your eye");
+                    ui.label(
+                        "where those zones sit. the two gradients are independent: distance to \
+                         water alone drives the shore wind, altitude alone drives the mountain \
+                         wind, and the mountain term is switched off across the shore band so a \
+                         clifftop above the surf is a shore and not a gale",
+                    );
                     slide(
                         ui,
                         &mut wind.shelter_distance,
                         20.0..=1200.0,
-                        "sheltered past",
-                        " m",
+                        "shore wind reaches",
+                        " m inland",
+                    );
+                    // Land-area shares rather than altitudes, so they mean the
+                    // same thing on every seed and survive the peak-altitude
+                    // slider moving. The resolved metres are printed under the
+                    // map, because a fraction is not something you can picture.
+                    slide(
+                        ui,
+                        &mut wind.gale_land_fraction,
+                        0.01..=0.60,
+                        "full gale on the top",
+                        " of the land",
                     );
                     slide(
                         ui,
-                        &mut wind.exposed_altitude,
-                        0.0..=400.0,
-                        "exposure from",
-                        " m",
-                    );
-                    slide(
-                        ui,
-                        &mut wind.mountain_altitude,
-                        10.0..=600.0,
-                        "full gale at",
-                        " m",
+                        &mut wind.high_ground_fraction,
+                        0.02..=0.90,
+                        "wind starts rising at the top",
+                        " of the land",
                     );
 
                     ui.add_space(4.0);
@@ -981,6 +1004,9 @@ fn wind_map(
         let mut pixels = Vec::with_capacity(CELLS * CELLS);
         let mut counts = [0.0f32; 3];
         let mut land = 0.0f32;
+        // Resolved once for the island rather than per sample: it walks an
+        // altitude histogram, and this loop runs 4096 times.
+        let band = params.gale_band(field);
 
         // An image's first row is its top one, and the top of the map is north,
         // which is +Z — so the rows are walked backwards through world z. Same
@@ -999,7 +1025,7 @@ fn wind_map(
                     egui::Color32::from_rgb(26, 36, 54)
                 } else {
                     let speed =
-                        params.speed_from(altitude, field.coast_distance_at(here.x, here.y));
+                        params.speed_in(altitude, field.coast_distance_at(here.x, here.y), band);
                     land += 1.0;
                     counts[match params.zone(speed) {
                         WindZone::Sheltered => 0,

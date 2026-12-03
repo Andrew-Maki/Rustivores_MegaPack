@@ -109,10 +109,16 @@ pub struct WindParams {
     /// 3 km island the land ring is only a few hundred metres wide in places,
     /// so a large value leaves nowhere genuinely sheltered.
     pub shelter_distance: f32,
-    /// Altitude at which height starts adding exposure at all.
-    pub exposed_altitude: f32,
-    /// Altitude at which `mountain_speed` is reached in full.
-    pub mountain_altitude: f32,
+    /// Share of the island's land, highest first, that gets the full
+    /// `mountain_speed` — the top 0.15 of it by default. A share rather than an
+    /// altitude so that it means the same thing on every seed; see
+    /// [`Heightfield::top_land_altitude`].
+    pub gale_land_fraction: f32,
+    /// Share of the island's land, highest first, at which altitude begins to
+    /// lift the wind at all. Everything below this line gets no mountain wind
+    /// whatever, so the gradient runs across the slice of land between this
+    /// fraction and `gale_land_fraction`.
+    pub high_ground_fraction: f32,
     /// Scent range at `inland_speed`, in metres. Shorter than the footstep
     /// radius on purpose: in the sheltered interior, being heard is the risk.
     pub scent_range_still: f32,
@@ -124,24 +130,14 @@ impl Default for WindParams {
     /// The speeds and scent ranges are Andrew's, recorded in DESIGN.md, so they
     /// are specification rather than taste.
     ///
-    /// The three thresholds are not: they were never stated, and they are the
-    /// open question these numbers answer only provisionally. They were set by
-    /// eye against the dev panel's wind map, which reports what share of an
-    /// island's land each zone covers, and they land at roughly **42%
-    /// sheltered, 46% shore, 12% exposed** on the default island and 43/49/8 on
-    /// a crescent. That shape is deliberate:
+    /// The two land fractions are Andrew's too, 2026-12-03: **the highest 15%
+    /// of the map gets the high wind**, and shoreline cliffs are excluded from
+    /// counting as mountain. That replaced a first attempt that set the band in
+    /// metres of altitude, which worked on the island it was tuned against and
+    /// meant nothing on the next one.
     ///
-    /// * the sheltered interior is the common case, because it is where the
-    ///   hunting happens and where patience is the skill;
-    /// * the shore band is nearly as large, because it is the ambiguous ground
-    ///   the player has to think on, and an island is mostly coast;
-    /// * exposed ridges are a small minority, so finding one is a decision
-    ///   rather than the default state. A third of the island howling, which
-    ///   the first guess produced, made the gale ordinary and nothing felt
-    ///   sheltered.
-    ///
-    /// Judge any change to them the same way — on the map, over several seeds —
-    /// and not by whether the metres sound plausible.
+    /// Only `shelter_distance` is still a bare distance, and it is the one
+    /// number here worth arguing with on the map.
     fn default() -> Self {
         Self {
             inland_speed: 1.0,
@@ -153,52 +149,99 @@ impl Default for WindParams {
             // arm is narrower still — which is why a crescent comes out as the
             // more exposed kind of island without anyone arranging that.
             shelter_distance: 180.0,
-            // Above the forest band and below the 149 m at which the default
-            // terrain starts calling ground alpine, so the gale broadly
-            // coincides with bare rock and the player can read their exposure
-            // off what they are standing on.
-            exposed_altitude: 100.0,
-            // Just under the 240 m default peak: a full gale is the summit,
-            // not the hillside.
-            mountain_altitude: 215.0,
+            gale_land_fraction: 0.15,
+            // Roughly a fifth of the island between the two, which is the slice
+            // the wind climbs across. Starting the lift at the top third rather
+            // than at sea level is what keeps the great bulk of the island
+            // genuinely still: below this line altitude contributes nothing at
+            // all, so a wooded hill is as sheltered as the valley beside it.
+            high_ground_fraction: 0.25,
             scent_range_still: 25.0,
             scent_range_gale: 175.0,
         }
     }
 }
 
+/// The altitudes one island's mountain gradient runs between, resolved from
+/// that island's own distribution of land heights.
+///
+/// Carried as a value rather than looked up per sample because resolving it
+/// walks an altitude histogram, and the wind map evaluates the field 4096 times
+/// in a row against the same island.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct GaleBand {
+    /// Altitude at which altitude starts lifting the wind at all. Below this,
+    /// the only wind is the shore gradient.
+    pub foot: f32,
+    /// Altitude at which the wind reaches `mountain_speed`. At and above it,
+    /// inland, the wind is a full gale.
+    pub summit: f32,
+}
+
 impl WindParams {
+    /// Resolve this island's gale band from its land-area altitude
+    /// distribution.
+    pub fn gale_band(&self, field: &Heightfield) -> GaleBand {
+        GaleBand {
+            foot: field.top_land_altitude(self.high_ground_fraction),
+            summit: field.top_land_altitude(self.gale_land_fraction),
+        }
+    }
+
     /// Wind speed at a world position, in m/s.
     ///
     /// Sampled at the player and nowhere else — see DESIGN.md. Averaging along
     /// the path to the animal would be more physical and would make the mechanic
     /// unreadable, because the player can see the ground they are standing on
     /// and not the ground between them and something they have not spotted yet.
+    ///
+    /// Resolves the gale band on every call. Fine for the once-a-frame HUD
+    /// sample; anything sweeping the island should hoist
+    /// [`WindParams::gale_band`] out and call [`WindParams::speed_in`].
     pub fn speed_at(&self, field: &Heightfield, x: f32, z: f32) -> f32 {
-        self.speed_from(field.height_at(x, z), field.coast_distance_at(x, z))
+        self.speed_in(
+            field.height_at(x, z),
+            field.coast_distance_at(x, z),
+            self.gale_band(field),
+        )
     }
 
-    /// The field itself, as a function of the only two things it depends on.
+    /// The field itself: **two independent gradients, whichever is stronger.**
     ///
-    /// Split out from [`WindParams::speed_at`] so it can be reasoned about and
-    /// tested without generating an island.
+    /// * **Distance to water drives the shore gradient,** `inland_speed` up to
+    ///   `shore_speed`, and **elevation is not a factor in it.** A cliff at the
+    ///   waterline is a breezy shore, not a gale — Andrew's rule, 2026-12-03,
+    ///   replacing a first version in which altitude won outright and every sea
+    ///   cliff howled. It is the better rule for a reason worth keeping: it
+    ///   makes "gale" mean *the high interior* and nothing else, so a player
+    ///   can read their exposure off where they are rather than off a
+    ///   coincidence of local relief.
+    /// * **Altitude drives the mountain gradient,** `inland_speed` up to
+    ///   `mountain_speed` across the gale band, and it is **suppressed across
+    ///   the same shoreline strip** the shore gradient occupies. That is what
+    ///   excludes shoreline cliffs, and it is why the two gradients can be
+    ///   independent without fighting: in the strip the shore term is the
+    ///   larger one, beyond it the shore term has decayed to `inland_speed`
+    ///   and the mountain term is free.
     ///
-    /// Altitude wins where the two disagree: a cliff above the sea is a gale,
-    /// not a 5 m/s beach. That is why this interpolates *towards* the mountain
-    /// speed from whatever the low-ground speed came out as, rather than taking
-    /// a maximum or a sum.
-    pub fn speed_from(&self, altitude: f32, coast_distance: f32) -> f32 {
+    /// The result is continuous everywhere, and both ends of the island read
+    /// the way the design describes: a sheltered valley at 1 m/s, a beach at 5,
+    /// an inland ridge at 20, and a clifftop above the surf at 5 rather than 20.
+    pub fn speed_in(&self, altitude: f32, coast_distance: f32, band: GaleBand) -> f32 {
         let openness = 1.0 - smoothstep(0.0, self.shelter_distance.max(1.0), coast_distance);
-        let low_ground = self.inland_speed + (self.shore_speed - self.inland_speed) * openness;
+        let shore = self.inland_speed + (self.shore_speed - self.inland_speed) * openness;
 
         let height = smoothstep(
-            self.exposed_altitude,
-            // Guarded, because the two altitude sliders are independent and
-            // dragging them past each other must not divide by zero.
-            self.mountain_altitude.max(self.exposed_altitude + 1.0),
+            band.foot,
+            // Guarded: the two fraction sliders are independent, and dragging
+            // them past each other must not divide by zero.
+            band.summit.max(band.foot + 1.0),
             altitude,
         );
-        low_ground + (self.mountain_speed - low_ground) * height
+        let mountain = self.inland_speed
+            + (self.mountain_speed - self.inland_speed) * height * (1.0 - openness);
+
+        shore.max(mountain)
     }
 
     /// How far the player's scent carries at a given wind speed, in metres.
@@ -348,54 +391,160 @@ mod tests {
         );
     }
 
+    /// A band for the tests that do not want to generate an island, standing in
+    /// for one whose high ground runs from 100 m to 150 m.
+    const TEST_BAND: GaleBand = GaleBand {
+        foot: 100.0,
+        summit: 150.0,
+    };
+
     /// The three rows of DESIGN.md's wind table, as a test. These are Andrew's
     /// numbers; the field is only correct if it actually produces them.
     #[test]
     fn the_field_produces_the_three_specified_speeds() {
         let params = WindParams::default();
 
-        let inland = params.speed_from(20.0, params.shelter_distance * 2.0);
+        let inland = params.speed_in(20.0, params.shelter_distance * 2.0, TEST_BAND);
         assert!(
             (inland - params.inland_speed).abs() < 0.05,
             "deep inland lowland should be still, got {inland} m/s",
         );
 
-        let shore = params.speed_from(2.0, 0.0);
+        let shore = params.speed_in(2.0, 0.0, TEST_BAND);
         assert!(
             (shore - params.shore_speed).abs() < 0.05,
             "the waterline should be breezy, got {shore} m/s",
         );
 
-        let mountain = params.speed_from(params.mountain_altitude + 40.0, 900.0);
+        let mountain = params.speed_in(TEST_BAND.summit + 40.0, 900.0, TEST_BAND);
         assert!(
             (mountain - params.mountain_speed).abs() < 0.05,
-            "a peak should be a gale, got {mountain} m/s",
-        );
-
-        // And altitude has to win over shelter, or a sea cliff would read as a
-        // sheltered valley.
-        let cliff = params.speed_from(params.mountain_altitude + 40.0, 0.0);
-        assert!(
-            (cliff - params.mountain_speed).abs() < 0.05,
-            "a clifftop above the sea should be a gale, got {cliff} m/s",
+            "an inland peak should be a gale, got {mountain} m/s",
         );
     }
 
-    /// Walking inland from the beach must get quieter the whole way, with no
-    /// step backwards — a player reading the landscape is relying on that.
+    /// **A shoreline cliff is a shore, not a mountain.** Andrew's rule, and the
+    /// reversal of the first version of this field, in which altitude won
+    /// outright and every sea cliff on every island howled at 20 m/s. It is the
+    /// single most reversible-looking line in the file and the one most worth a
+    /// test: nothing about the game would look wrong if it broke, the player
+    /// would just quietly be broadcasting their scent 175 m up and down every
+    /// coast.
     #[test]
-    fn exposure_falls_off_monotonically_walking_inland() {
+    fn a_clifftop_above_the_surf_is_a_shore_and_not_a_gale() {
         let params = WindParams::default();
-        let mut previous = f32::MAX;
 
+        // High enough for a full gale, standing at the waterline.
+        let cliff = params.speed_in(TEST_BAND.summit + 60.0, 0.0, TEST_BAND);
+        assert!(
+            (cliff - params.shore_speed).abs() < 0.05,
+            "a clifftop at the waterline should read as shore ({} m/s), got {cliff}",
+            params.shore_speed,
+        );
+
+        // The same height, inland, is the gale it should be — so the rule is
+        // about the shoreline and not about ignoring altitude.
+        let ridge = params.speed_in(
+            TEST_BAND.summit + 60.0,
+            params.shelter_distance * 2.0,
+            TEST_BAND,
+        );
+        assert!(
+            (ridge - params.mountain_speed).abs() < 0.05,
+            "the same height inland should be a gale, got {ridge} m/s",
+        );
+
+        // And nothing in between dips below the shore gradient or spikes past
+        // the gale, which is what taking the stronger of the two buys.
+        for step in 0..=60 {
+            let coast = step as f32 / 60.0 * params.shelter_distance * 2.0;
+            let speed = params.speed_in(TEST_BAND.summit + 60.0, coast, TEST_BAND);
+            assert!(
+                (params.inland_speed - 0.01..=params.mountain_speed + 0.01).contains(&speed),
+                "walking the cliff edge inland gave {speed} m/s at {coast} m",
+            );
+        }
+    }
+
+    /// Walking inland from the beach gets quieter the whole way **on low
+    /// ground**, with no step backwards, because a player reading the landscape
+    /// relies on that. Climbing as you go inland does the opposite, which is
+    /// the inversion the whole mechanic turns on, so both directions are pinned
+    /// here rather than just the one that looks tidy.
+    #[test]
+    fn low_ground_calms_inland_and_high_ground_does_not() {
+        let params = WindParams::default();
+
+        let mut previous = f32::MAX;
         for step in 0..=40 {
             let coast = step as f32 / 40.0 * params.shelter_distance * 1.5;
-            let speed = params.speed_from(10.0, coast);
+            let speed = params.speed_in(10.0, coast, TEST_BAND);
             assert!(
                 speed <= previous + 1e-6,
-                "wind rose from {previous} to {speed} m/s at {coast} m inland",
+                "on low ground the wind rose from {previous} to {speed} m/s at {coast} m inland",
             );
             previous = speed;
+        }
+
+        // Same walk, but climbing out of the gale band's foot to its summit.
+        let beach = params.speed_in(0.0, 0.0, TEST_BAND);
+        let summit = params.speed_in(TEST_BAND.summit, params.shelter_distance * 1.5, TEST_BAND);
+        assert!(
+            summit > beach,
+            "climbing inland should end windier than the beach: {beach} to {summit} m/s",
+        );
+    }
+
+    /// "Only the highest 15% of the map has the high wind" has to be true of
+    /// the land area, not just of the altitude number, or the slider is
+    /// measuring something other than what it says.
+    #[test]
+    fn the_gale_band_covers_the_land_fraction_it_claims() {
+        use crate::world::heightfield::{GRID_VERTS, Heightfield, SEA_LEVEL, TerrainParams};
+
+        let params = WindParams::default();
+
+        for seed in [0xC0FFEE, 2, 3] {
+            let field = Heightfield::generate(&TerrainParams {
+                seed,
+                ..TerrainParams::default()
+            });
+            let band = params.gale_band(&field);
+
+            let mut land = 0.0f32;
+            let mut above = 0.0f32;
+            for j in 0..GRID_VERTS {
+                for i in 0..GRID_VERTS {
+                    let altitude = field.at(i, j);
+                    if altitude <= SEA_LEVEL {
+                        continue;
+                    }
+                    land += 1.0;
+                    if altitude >= band.summit {
+                        above += 1.0;
+                    }
+                }
+            }
+
+            assert!(land > 0.0, "seed {seed} generated no land");
+            let share = above / land;
+            // Within a percentage point: the histogram's buckets are 2 m, so
+            // the line lands on a bucket edge rather than exactly on the
+            // fraction.
+            assert!(
+                (share - params.gale_land_fraction).abs() < 0.01,
+                "seed {seed}: the gale line at {:.0} m has {:.1}% of the land above it, \
+                 not {:.1}%",
+                band.summit,
+                share * 100.0,
+                params.gale_land_fraction * 100.0,
+            );
+            assert!(
+                band.foot < band.summit,
+                "seed {seed}: the gale band is inverted, {:.0} m to {:.0} m",
+                band.foot,
+                band.summit,
+            );
         }
     }
 
@@ -419,6 +568,7 @@ mod tests {
                 ..TerrainParams::default()
             });
 
+            let band = params.gale_band(&field);
             let mut counts = [0usize; 3];
             for j in (0..GRID_VERTS).step_by(3) {
                 for i in (0..GRID_VERTS).step_by(3) {
@@ -426,7 +576,7 @@ mod tests {
                     if altitude <= SEA_LEVEL {
                         continue;
                     }
-                    let speed = params.speed_from(altitude, field.coast_distance_at_grid(i, j));
+                    let speed = params.speed_in(altitude, field.coast_distance_at_grid(i, j), band);
                     counts[match params.zone(speed) {
                         WindZone::Sheltered => 0,
                         WindZone::Shore => 1,

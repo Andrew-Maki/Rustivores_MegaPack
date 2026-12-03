@@ -173,12 +173,16 @@ struct Benchmark {
 
 /// Frame-time statistics.
 ///
-/// Deliberately *not* centred on average fps. Windows composites windowed
-/// applications, so the frame rate is pinned to the refresh rate whatever
-/// present mode is requested — the average came back as exactly 60.0 on a
-/// 60 Hz panel in every phase, which says only that vsync works. What does
-/// carry information is how often a frame missed the budget, and how bad the
-/// misses were: a stutter while a predator charges is what a player notices.
+/// Be careful with the average in both directions. Windows composites windowed
+/// applications, so when the GPU has headroom the frame rate is pinned to the
+/// refresh rate whatever present mode is requested — the average came back as
+/// exactly 60.0 on a 60 Hz panel in every phase, which says only that vsync
+/// works, and says nothing about how much budget is spare. It is only
+/// informative once it falls *below* the refresh rate, which it can only do by
+/// the game genuinely being slower.
+///
+/// So the average is the headline but not the whole picture, and
+/// `worst_second_fps` is what the verdict leans on.
 struct Stats {
     frames: usize,
     average_fps: f32,
@@ -186,9 +190,19 @@ struct Stats {
     worst_frame_ms: f32,
     /// Share of frames that took longer than the floor-spec budget.
     over_budget: f32,
+    /// The worst one-second stretch of the phase, as an average frame rate.
+    ///
+    /// This is the figure the pass/fail rule is actually written against, and
+    /// the reason it exists is Andrew's, 2026-12-03: "if there are certain times
+    /// where it drops to averages of say 28, 27, 24.5 but then jumps back up to
+    /// 30, 40, 60 that would be acceptable". A single late frame barely moves a
+    /// one-second window; a stretch that *stays* down moves it a lot. So this
+    /// separates the hitch the remake is happy to live with from the stall it
+    /// is not, which counting individual missed frames cannot do.
+    worst_second_fps: f32,
 }
 
-/// The frame rate the floor spec actually requires, as opposed to the refresh
+/// The frame rate the spec asks for **on average**, as opposed to the refresh
 /// rate the game runs at when it can.
 ///
 /// 30, not 60. This is a remake of games from 1998-2002 and 30 fps is what
@@ -196,6 +210,10 @@ struct Stats {
 /// than it looks, because it is the difference between the Intel UHD having no
 /// headroom and having roughly double the budget it needs — and animated
 /// creatures are the next thing to spend that on.
+///
+/// Andrew, 2026-12-03: "30 fps is not a floor — if it could maintain that
+/// average it would be great." So this is a target for the average and
+/// [`SUSTAINED_FLOOR_FPS`] is the actual floor, which is lower.
 const FLOOR_SPEC_FPS: f32 = 30.0;
 /// The floor-spec budget in milliseconds.
 const FRAME_BUDGET_MS: f32 = 1000.0 / FLOOR_SPEC_FPS;
@@ -207,15 +225,24 @@ const FRAME_BUDGET_MS: f32 = 1000.0 / FLOOR_SPEC_FPS;
 /// interval costs a whole frame, so 1.5× is the first threshold that means
 /// something.
 const MISSED_FRAME_FACTOR: f32 = 1.5;
-/// Share of genuinely missed frames tolerated before a run counts as failing.
+/// The frame rate no one-second stretch of play may fall below.
 ///
-/// Deliberately generous. This is a remake of an early-2000s game and the
-/// occasional hitch is acceptable; what matters is that it does not spend its
-/// time below the floor. A sustained slideshow fails, a stutter does not.
-const DROPPED_FRAME_TOLERANCE: f32 = 0.05;
+/// Andrew's rule, 2026-12-03, and the whole shape of the verdict: **30 fps is a
+/// target average, not a floor every frame has to clear.** Dipping to a second
+/// or two averaging 28, 27, even 24.5 and then recovering to 30, 40, 60 is
+/// acceptable in a remake of a 1998 game — "we are not making a movie quality
+/// game". What is not acceptable is settling down there.
+///
+/// 24 rather than 24.5 so the figure he named as tolerable passes rather than
+/// sits exactly on the line.
+const SUSTAINED_FLOOR_FPS: f32 = 24.0;
 
 impl Stats {
     fn from(mut frames: Vec<f32>) -> Self {
+        // Measured before sorting, because it is the only figure here that
+        // depends on what order the frames arrived in.
+        let worst_second_fps = worst_second_fps(&frames);
+
         frames.sort_by(f32::total_cmp);
         let count = frames.len().max(1);
         let total: f32 = frames.iter().sum();
@@ -232,17 +259,63 @@ impl Stats {
             low_1_percent_fps: 1.0 / frames.get(index.min(count - 1)).copied().unwrap_or(1.0),
             worst_frame_ms: frames.last().copied().unwrap_or(0.0) * 1000.0,
             over_budget: missed as f32 / count as f32,
+            worst_second_fps,
         }
     }
 
+    /// Two conditions, and they are deliberately about *sustained* frame rate
+    /// rather than about individual frames.
+    ///
+    /// The average has to make the target, and no second of it may sit below
+    /// [`SUSTAINED_FLOOR_FPS`]. Nothing fails for dropped frames any more: a
+    /// previous version failed a run at 11% missed frames while it averaged
+    /// 35.7 fps, which is not the game this project is trying to protect
+    /// against. A hitch is acceptable; a stall is not. The missed-frame share
+    /// is still reported, because it is the first thing to look at once a run
+    /// *has* failed.
     fn holds_frame_rate(&self) -> bool {
-        // Both conditions matter, and missing either one is a different kind of
-        // bad. A low missed-frame count with a sub-floor average is a steady
-        // slideshow, which passed the missed-frame test alone because no single
-        // frame was late enough to count — measured at 29.5 fps average with
-        // 0.0% missed. A good average with many misses is a stutter.
-        self.over_budget <= DROPPED_FRAME_TOLERANCE && self.average_fps >= FLOOR_SPEC_FPS
+        self.average_fps >= FLOOR_SPEC_FPS && self.worst_second_fps >= SUSTAINED_FLOOR_FPS
     }
+}
+
+/// The lowest frame rate sustained over any one second of a phase.
+///
+/// A sliding window that always covers at least a second of wall time, taking
+/// the worst. Windowing by time rather than by a fixed number of frames is the
+/// point: at 60 fps a hundred-frame window is nearly two seconds, and at 20 fps
+/// it is five, so a frame-count window would measure a different duration
+/// exactly when the frame rate is the thing in question.
+fn worst_second_fps(frames: &[f32]) -> f32 {
+    const WINDOW_SECONDS: f32 = 1.0;
+
+    let total: f32 = frames.iter().sum();
+    if frames.is_empty() {
+        return 0.0;
+    }
+    // A phase shorter than the window has no one-second stretch to speak of, so
+    // its own average is the honest answer.
+    if total < WINDOW_SECONDS {
+        return frames.len() as f32 / total.max(f32::EPSILON);
+    }
+
+    let mut worst = f32::MAX;
+    let mut start = 0usize;
+    let mut window = 0.0f32;
+
+    for (end, &frame) in frames.iter().enumerate() {
+        window += frame;
+        // Shrink from the left while the window still covers a full second, so
+        // it is always the *tightest* second ending at this frame.
+        while start < end && window - frames[start] >= WINDOW_SECONDS {
+            window -= frames[start];
+            start += 1;
+        }
+        if window >= WINDOW_SECONDS {
+            worst = worst.min((end - start + 1) as f32 / window);
+        }
+    }
+
+    worst
 }
 
 /// One leg of the benchmark path.
@@ -466,8 +539,8 @@ fn benchmark(
         adapter.name, adapter.device_type
     );
     info!(
-        "{:<32} {:>8} {:>9} {:>12} {:>12}",
-        "phase", "avg fps", "1% low", "worst frame", "missed"
+        "{:<32} {:>8} {:>10} {:>9} {:>12} {:>9}",
+        "phase", "avg fps", "worst sec", "1% low", "worst frame", "late"
     );
 
     let mut gameplay_holds = true;
@@ -477,9 +550,10 @@ fn benchmark(
     let mut slowest_gameplay_ms = 0.0f32;
     for (name, gameplay, stats) in &state.results {
         info!(
-            "{:<32} {:>8.1} {:>9.1} {:>9.1} ms {:>11.1}%   ({} frames)",
+            "{:<32} {:>8.1} {:>10.1} {:>9.1} {:>9.1} ms {:>8.1}%   ({} frames)",
             name,
             stats.average_fps,
+            stats.worst_second_fps,
             stats.low_1_percent_fps,
             stats.worst_frame_ms,
             stats.over_budget * 100.0,
@@ -496,27 +570,29 @@ fn benchmark(
 
     info!("");
     info!(
-        "The floor spec is {:.0} fps. Average fps is pinned to the refresh rate because \
-         Windows composites windowed apps, so no present mode escapes it — judge by \
-         'missed', frames that took longer than {:.1} ms.",
+        "The target is a {:.0} fps average with no second below {:.0}. Brief dips that \
+         recover are fine — this is a remake of a 1998 game, not a movie. 'late' is the \
+         share of frames over {:.1} ms and is reported, not judged; a hitch is \
+         acceptable, a stall is not, and 'worst sec' is what tells them apart.",
         FLOOR_SPEC_FPS,
+        SUSTAINED_FLOOR_FPS,
         FRAME_BUDGET_MS * MISSED_FRAME_FACTOR
     );
     if gameplay_holds {
         info!(
-            "VERDICT: holds {:.0} fps in play on this adapter.",
+            "VERDICT: holds a {:.0} fps average in play on this adapter.",
             FLOOR_SPEC_FPS
         );
     } else {
         warn!(
-            "VERDICT: does NOT hold {:.0} fps in play on this adapter.",
+            "VERDICT: does NOT hold a {:.0} fps average in play on this adapter.",
             FLOOR_SPEC_FPS
         );
     }
     if !stress_holds {
         info!(
-            "The [stress] phase missed frames. That is an aerial vantage the player \
-             cannot reach on foot, so it does not block the floor spec — but it would \
+            "The [stress] phase fell short. That is an aerial vantage the player \
+             cannot reach on foot, so it does not block the target — but it would \
              if a map or flying view is ever added."
         );
     }
@@ -1001,4 +1077,121 @@ fn capture(commands: &mut Commands, path: &str) {
             #[allow(clippy::unnecessary_to_owned)]
             path.to_string(),
         ));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A phase of frames all the same length.
+    fn steady(fps: f32, seconds: f32) -> Vec<f32> {
+        vec![1.0 / fps; (fps * seconds) as usize]
+    }
+
+    /// Andrew's acceptance rule, 2026-12-03, as a test: "if there are certain
+    /// times where it drops to averages of say 28, 27, 24.5 but then jumps back
+    /// up to 30, 40, 60 that would be acceptable for this remake."
+    ///
+    /// This is the whole reason the verdict is not a missed-frame count. The
+    /// previous rule failed a run that averaged 35.7 fps because 11% of frames
+    /// were late, which is not the thing worth protecting against.
+    #[test]
+    fn a_dip_that_recovers_passes_and_a_stall_does_not() {
+        // Four seconds at 60, a dip averaging 24.5, four more at 60. The dip is
+        // comfortably longer than a second on purpose: a dip of *exactly* one
+        // second has no full second inside it that is not partly made of the
+        // fast frames either side, and the window honestly measures 25.7 — the
+        // first version of this test asserted otherwise and was wrong about
+        // what it had built, not about the code.
+        let mut dips = steady(60.0, 4.0);
+        dips.extend(steady(24.5, 1.5));
+        dips.extend(steady(60.0, 4.0));
+
+        let stats = Stats::from(dips);
+        assert!(
+            (stats.worst_second_fps - 24.5).abs() < 0.6,
+            "the worst second should be the 24.5 fps stretch, measured {:.1}",
+            stats.worst_second_fps,
+        );
+        assert!(
+            stats.holds_frame_rate(),
+            "a second at 24.5 fps that recovers should pass: {:.1} avg, {:.1} worst second",
+            stats.average_fps,
+            stats.worst_second_fps,
+        );
+
+        // The same run, but the dip settles at 20 and stays there.
+        let mut stalls = steady(60.0, 4.0);
+        stalls.extend(steady(20.0, 3.0));
+        stalls.extend(steady(60.0, 4.0));
+
+        let stats = Stats::from(stalls);
+        assert!(
+            !stats.holds_frame_rate(),
+            "three seconds at 20 fps should fail even at {:.1} fps average",
+            stats.average_fps,
+        );
+    }
+
+    /// One very late frame is a hitch, not a stall, and must not fail a run.
+    /// A single 100 ms frame is the kind of thing a shader compile or an
+    /// allocation spike produces, and it barely moves a one-second window —
+    /// which is exactly why the window is the measure.
+    #[test]
+    fn a_single_late_frame_is_a_hitch_and_not_a_stall() {
+        let mut frames = steady(60.0, 2.0);
+        frames.insert(60, 0.100);
+        frames.extend(steady(60.0, 2.0));
+
+        let stats = Stats::from(frames);
+        assert!(
+            stats.worst_frame_ms > 99.0,
+            "the 100 ms frame should show up as the worst frame, got {:.1} ms",
+            stats.worst_frame_ms,
+        );
+        assert!(
+            stats.worst_second_fps > SUSTAINED_FLOOR_FPS,
+            "one late frame dragged the worst second to {:.1} fps",
+            stats.worst_second_fps,
+        );
+        assert!(stats.holds_frame_rate());
+    }
+
+    /// A steady sub-target run fails on the average even though it has no
+    /// late frames at all — the slideshow case, which a missed-frame rule
+    /// alone used to pass at 29.5 fps with 0.0% missed.
+    #[test]
+    fn a_steady_slideshow_fails_on_the_average() {
+        let stats = Stats::from(steady(26.0, 6.0));
+
+        assert!(
+            stats.over_budget < 0.01,
+            "26 fps frames are not individually late, got {:.1}% late",
+            stats.over_budget * 100.0,
+        );
+        assert!(
+            !stats.holds_frame_rate(),
+            "a flat 26 fps should miss the {FLOOR_SPEC_FPS} fps average",
+        );
+    }
+
+    /// The window is measured in time, not in frames, so it covers one second
+    /// of wall clock whatever the frame rate is doing.
+    #[test]
+    fn the_window_is_a_second_of_time_not_a_count_of_frames() {
+        // Uniform runs: the worst second is simply the frame rate.
+        for fps in [15.0, 30.0, 60.0, 144.0] {
+            let measured = worst_second_fps(&steady(fps, 4.0));
+            assert!(
+                (measured - fps).abs() < fps * 0.05,
+                "{fps} fps steady measured as {measured:.1}",
+            );
+        }
+
+        // A phase too short to hold a window reports its own average rather
+        // than a sentinel.
+        let short = worst_second_fps(&steady(60.0, 0.25));
+        assert!((short - 60.0).abs() < 3.0, "short phase gave {short:.1}");
+        assert_eq!(worst_second_fps(&[]), 0.0);
+    }
 }

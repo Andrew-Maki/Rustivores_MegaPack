@@ -13,12 +13,14 @@ Committed locally and **not yet pushed**: `main` is three commits ahead of
 formatting fix it had missed, and wind. Ask before pushing.
 
 **Pick up here:** **perception** (section 5, step 4) — scent, sight cones and
-sound, against the wind field that now exists. Two things want your eye first,
-neither blocking: the wind thresholds in the dev panel's new wind map (section
-6, question 5 — a first pass is set, 42/46/12 on the default island), and the
-iGPU benchmark, which currently fails the 30 fps floor **on the pre-wind commit
-too** and almost certainly because a DisplayLink display is attached (section
-2).
+sound, against the wind field that now exists. One thing wants your eye first
+and does not block: the wind balance in the dev panel's wind map (section 6,
+question 5 — 59% sheltered / 21% shore / 21% exposed on the default island).
+
+Two things settled late in the session and recorded: the wind field is now
+**two independent gradients** with the gale on the highest 15% of the map and
+shoreline cliffs excluded, and the benchmark judges a **30 fps average with no
+second below 24** instead of counting late frames.
 
 ---
 
@@ -91,8 +93,9 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**22** tests — 9 on island generation and its coast field, 7 on the creature's
-anatomy and limb proportions, and 6 on wind.
+**28** tests — 9 on island generation and its coast field, 7 on the creature's
+anatomy and limb proportions, 8 on wind, and 4 on how the benchmark decides a
+run passed.
 
 The HUD's third line is the wind: speed where you are standing, the bearing it
 blows from, which of the three zones that is, and how far your scent carries.
@@ -129,6 +132,9 @@ cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
 `--wind <degrees>` exists because the wind bearing is the one value in the game
 deliberately *not* derived from the island seed, so `--seed 2` alone is not a
 reproducible situation. `--seed 2 --wind 90` is.
+
+`--benchmark` now judges a **30 fps average with no second below 24**, not a
+missed-frame count — see section 5.
 
 `--view-creature` stands side-on to the animal on the flattest ground it could
 find, 15 m out, on the sun-facing side — a front-lit silhouette is the only
@@ -176,22 +182,27 @@ all. **This is why the HUD prints the adapter name.** Before trusting any
 frame-rate measurement, read that line, and test on the internal or a
 directly-connected display.
 
-**This bit on 2026-12-03, so take it seriously.** `--benchmark --igpu`
-reported **does NOT hold 30 fps**, 11.1% missed frames at ground level, where
-the recorded result was "holds 60 fps in play with 43% of the budget spare".
-It is not a regression: `git stash`-ing the session's work and benchmarking the
-previous commit gave 9.6% — the same failure, slightly worse. The machine was
-on AC power (96%), and the adapter line was the Intel UHD as asked, but
-`Get-CimInstance Win32_VideoController` showed **an active DisplayLink display
-at exactly 1920×1080** while the Intel UHD drove the internal panel at
-2560×1600 — so the benchmark window almost certainly opened on the DisplayLink
-output. **Re-measure with the window on the internal display before believing
-any benchmark number, and before treating the floor spec as broken.**
+**This bit on 2026-12-03, and it is now proven rather than suspected.** The
+same binary, on the same reported adapter, measured both of these within an
+hour:
 
-Worth building next time the benchmark is touched: have it log the monitor the
-window is on, the way it already logs the adapter. The adapter line exists
-because this exact confusion cost hours once; the display is the other half of
-it and cost two benchmark runs this session.
+| | avg fps | late frames |
+|---|---|---|
+| First runs | 35.7 | 11.1% — verdict FAILED |
+| Later run | 60.0 | 0.0% — verdict passed, ≥50% budget spare |
+
+Nothing in the game changed between them; `git stash`-ing the session's work
+and benchmarking the previous commit gave the same failure, 9.6%, so it was
+never a code regression. The machine was on AC power (96%) throughout and the
+adapter line read Intel UHD as asked **both times**.
+`Get-CimInstance Win32_VideoController` showed an active DisplayLink display at
+exactly the benchmark's 1920×1080 while the Intel UHD drove the internal panel
+at 2560×1600, so the window opened on the DisplayLink output for the bad runs.
+
+**So: the adapter line is not enough.** Before believing any benchmark number,
+check which screen the window is on, and re-run — a second run cost two
+minutes and turned a "regression" into nothing. **Worth building next time the
+benchmark is touched: log the monitor, the way it already logs the adapter.**
 
 **Bevy 0.20 postdates the assistant's knowledge cutoff.** Do not trust recall
 of its API. Read the real source at
@@ -306,6 +317,21 @@ what matters for picking the work up:
   bearing is degrees clockwise from north, `(sin, cos)` in world (x, z) — the
   mapping the sun already used. Do not restate it anywhere; the creature pass
   lost an hour to exactly this kind of duplicated convention.
+- **Two independent gradients, whichever is stronger.** Distance to water
+  alone drives the shore wind, 1 → 5 m/s, with **elevation no factor in it**;
+  altitude alone drives the mountain wind, 1 → 20 m/s. The mountain term is
+  switched off across the same shoreline strip, which is what makes **a
+  clifftop above the surf a shore and not a gale** — Andrew's rule, and the
+  reverse of the first version. There is a test on it, because nothing on
+  screen would look wrong if it broke; the player would just quietly be
+  broadcasting scent 175 m up and down every coast.
+- **"High ground" is a share of the island, not an altitude.** The heightfield
+  keeps a 2 m histogram of its own land altitudes, and
+  `top_land_altitude(0.15)` resolves "the top 15% of the land" to whatever
+  that is on this seed — 160 m on the default island, 144 m on a crescent.
+  The first version set the band in metres and meant nothing on the second
+  island it saw. **Prefer this shape for anything similar**: it is the same
+  trap as the metre-based distances in section 4, item 10.
 - **Coast distance is a chamfer distance transform**, two sweeps over the
   768² grid at build time (measured at 11.8 ms), computed *after* the lake is
   dug so a lake shore and a crescent's bay count as coast. Both sweeps are
@@ -508,12 +534,21 @@ being picked up opportunistically — terrain texturing in particular is a large
 job that buys no gameplay. The exceptions are readability (anything the player
 must see to make a decision) and audio, both of which are mechanics.
 
-Re-run `cargo run -- --benchmark --igpu` whenever content lands. The recorded
-result is that the 30 fps floor is met with at least 43% of the frame budget
-spare on the Intel UHD at the low preset, which is the headroom the whole
-30-rather-than-60 decision exists to buy. **On 2026-12-03 it measured as
-failing, and so did the previous commit** — read the DisplayLink note in
-section 2 before acting on a bad number.
+Re-run `cargo run -- --benchmark --igpu` whenever content lands. As of
+2026-12-03 it reports a clean 60.0 fps with 0.0% late frames in every phase on
+the Intel UHD at the low preset, and **at least 50% of the frame budget
+spare** — the headroom the whole 30-rather-than-60 decision exists to buy. If
+it ever reports much worse, re-run it before believing it: see the DisplayLink
+note in section 2, where that exact figure was 35.7 fps an hour earlier for
+reasons that had nothing to do with the game.
+
+**What the benchmark judges changed on 2026-12-03**, at Andrew's direction: a
+**30 fps average** with **no one-second window below 24 fps**. Individually
+late frames are reported and no longer judged at all. "If there are certain
+times where it drops to averages of say 28, 27, 24.5 but then jumps back up to
+30, 40, 60 that would be acceptable for this remake. We are not making a movie
+quality game." A hitch is fine; a stall is not, and the one-second window is
+what tells them apart. Four tests in `devtools.rs` pin that distinction.
 
 ---
 
@@ -702,22 +737,25 @@ Still genuinely open:
    ground a free-movement zone and may be too strong, given scent is the thing
    meant to punish it.
 5. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
-   given; what counts as "a mountain" or "the shore" was not. **Now a first
-   pass rather than an open hole, 2026-12-03:** 180 m of shelter distance,
-   exposure from 100 m, full gale at 215 m, which give 42% sheltered / 46%
-   shore / 12% exposed of land area on the default island and 43/49/8 on a
-   crescent. The reasoning: the sheltered interior should be the common case
-   because that is where the hunting happens, the shore band should be nearly
-   as large because an island is mostly coast, and exposed ridges should be a
-   findable minority — at a third of the island, which the first guess
-   produced, the gale was ordinary and nothing felt sheltered.
+   given; what counts as "a mountain" or "the shore" was not. **Largely
+   answered by Andrew on 2026-12-03:** two independent gradients, elevation no
+   factor in the shore one, and the full gale on the highest ~15% of the map
+   with shoreline cliffs excluded. Built that way, with the band expressed as
+   land-area shares so it self-calibrates per seed.
 
-   **What is still open is whether Andrew agrees with that balance.** Open the
-   dev panel, "Wind and exposure", and look at the map: it reports the three
-   shares for the island on screen and the sliders move it live. Try several
-   seeds, since a crescent plays as a more exposed island than a round one
-   purely because its arm is narrow — which is the mechanic working, not a
-   bug. Nothing downstream depends on the exact numbers yet.
+   Current settings: `shelter_distance` 180 m, full gale on the top 15% of
+   land, wind starting to rise at the top 25%. Measured land area: **59%
+   sheltered / 21% shore / 21% exposed** on the default island, 46/35/19 on a
+   crescent. "Exposed" reads above 15% because ground part-way up the climb is
+   already windy enough to class as exposed without being a full gale; the
+   panel prints both figures so the distinction is visible.
+
+   **What is left is whether that balance feels right.** Open the dev panel,
+   "Wind and exposure": the map, the resolved gale-band altitudes and the three
+   shares are all there for the island on screen, and the sliders move them
+   live. Try several seeds, since a crescent plays as a more exposed island
+   than a round one purely because its arm is narrow — the mechanic working,
+   not a bug. Nothing downstream depends on the exact numbers yet.
 
 6. **Which species actually fight which?** "Creatures fight each other" is
    settled and it drives trophy reassignment, but whether predators also
