@@ -901,9 +901,17 @@ floor spec with budget to spare.
   textures in place of vertex colour, atmospheric scattering in place of the
   flat sky and linear fog, and skirts or stitching to close the hairline
   cracks between terrain LOD levels.
-- **M2 — Life.** One species end to end: a procedural Allosaurus, wind,
+- **M2 — Life.** One species end to end: a procedural Allosaurus ✅, wind,
   perception to the rules in "Perception and behaviour", utility AI, flight
-  and pursuit, and local steering over the heightfield.
+  and pursuit, and local steering over the heightfield. The Allosaurus landed
+  2026-12-02 — body parts from the same `MeshBuilder` the plants use, a
+  skeleton described as data and posed by rotating joints from a
+  distance-driven gait phase. It also answered the cost question: **25
+  creatures cost nothing measurable** — 50.0–56.2 fps on the Intel UHD at the
+  low preset, 0.0% missed frames, ≥40% of the frame budget still spare. The
+  budget for perception, behaviour and audio is therefore intact, and the
+  bottleneck on integrated graphics remains shadow-map sampling rather than
+  anything to do with creatures.
 - **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
   the tranquiliser, extraction, scoring.
 - **M4 — Vertical slice.** A compound with the raptor-incursion mechanic,

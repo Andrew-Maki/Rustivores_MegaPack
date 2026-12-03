@@ -31,6 +31,17 @@ use crate::world::heightfield::{LakeParams, TerrainParams, VolcanoParams, WORLD_
 use crate::world::sky::SkyParams;
 use crate::settings::{Quality, SettingsIo};
 use crate::world::terrain::{DropZone, TerrainRenderParams};
+use bevy::ecs::system::SystemParam;
+
+use crate::creatures::{CreatureParams, Herd};
+
+/// The creature section's resources, bundled because panel_ui is at Bevy's
+/// sixteen-parameter ceiling and a SystemParam struct counts as one.
+#[derive(SystemParam)]
+struct CreaturePanel<'w> {
+    params: ResMut<'w, CreatureParams>,
+    herd: Res<'w, Herd>,
+}
 use crate::world::volcano::LavaParams;
 use crate::world::{BuiltFrom, WorldRebuild};
 
@@ -151,6 +162,7 @@ fn panel_ui(
     mut foliage: ResMut<FoliageParams>,
     mut grass: ResMut<GrassParams>,
     patch: Res<GrassPatch>,
+    mut creatures: CreaturePanel,
     mut lava: ResMut<LavaParams>,
     mut sky: ResMut<SkyParams>,
     mut movement: ResMut<PlayerParams>,
@@ -385,6 +397,46 @@ fn panel_ui(
 
                 if ui.button("reset section").clicked() {
                     *grass = GrassParams::default();
+                }
+            });
+
+            // Creatures respawn themselves whenever any of this changes, since
+            // the dimensions are baked into the meshes — so no island rebuild
+            // is needed, but the herd does jump back to fresh positions.
+            egui::CollapsingHeader::new("Creatures  (live, respawns the herd)").show(ui, |ui| {
+                ui.checkbox(&mut creatures.params.enabled, "creatures");
+                slide(ui, &mut creatures.params.count, 0..=60, "count", "");
+
+                ui.label("body — lengths are gameplay: hits-to-down comes from total length");
+                slide(ui, &mut creatures.params.body_length, 0.5..=8.0, "torso", " m");
+                slide(ui, &mut creatures.params.body_radius, 0.1..=2.0, "torso radius", " m");
+                slide(ui, &mut creatures.params.neck_length, 0.2..=5.0, "neck", " m");
+                slide(ui, &mut creatures.params.head_length, 0.2..=3.0, "head", " m");
+                slide(ui, &mut creatures.params.tail_length, 0.5..=12.0, "tail", " m");
+                slide(ui, &mut creatures.params.leg_length, 0.3..=6.0, "hip height", " m");
+
+                ui.label("gait");
+                slide(ui, &mut creatures.params.walk_speed, 0.0..=12.0, "walk speed", " m/s");
+                slide(ui, &mut creatures.params.stride_rate, 0.1..=4.0, "strides", "/s");
+                slide(ui, &mut creatures.params.stride_swing, 0.0..=1.2, "leg swing", " rad");
+                slide(ui, &mut creatures.params.tail_sway, 0.0..=1.0, "tail sway", " rad");
+                slide(ui, &mut creatures.params.head_bob, 0.0..=0.5, "head bob", " rad");
+
+                // Total length is what the lethal hit scale reads, so show it
+                // rather than making anyone add up five sliders.
+                let total = creatures.params.tail_length
+                    + creatures.params.body_length
+                    + creatures.params.neck_length
+                    + creatures.params.head_length;
+                ui.label(format!(
+                    "{} alive  —  {:.1} m nose to tail, {} entities",
+                    creatures.herd.live_count(),
+                    total,
+                    creatures.herd.live_count() * 14,
+                ));
+
+                if ui.button("reset section").clicked() {
+                    *creatures.params = CreatureParams::default();
                 }
             });
 

@@ -129,6 +129,7 @@ fn build_world(
     mut hazard: ResMut<LavaHazard>,
     mut rebuild: ResMut<WorldRebuild>,
     mut grass_generation: ResMut<grass::GrassGeneration>,
+    mut creature_generation: ResMut<crate::creatures::CreatureGeneration>,
     terrain_params: Res<TerrainParams>,
     foliage_params: Res<FoliageParams>,
     lava_params: Res<LavaParams>,
@@ -150,6 +151,8 @@ fn build_world(
     // despawned all of them. Tell it so, or it will hold stale ids and leave
     // bald patches where the player has already been.
     grass_generation.0 = grass_generation.0.wrapping_add(1);
+    // Same for the herd: its roots carried WorldEntity, so they are gone.
+    creature_generation.0 = creature_generation.0.wrapping_add(1);
 
     *field = Heightfield::generate(&terrain_params);
     drop_zone.0 = field.find_drop_zone();

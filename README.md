@@ -26,6 +26,11 @@ to the creatures.
   only and never how the game plays.
 - An **in-game tuning panel** (`F1`) with a slider for every tunable, and
   island regeneration in about 240 ms.
+- **Animals that walk the island.** An Allosaurus built entirely in code —
+  body, neck, skull, hinged jaw, tail and limbs as jointed parts, animated by
+  rotating those joints to a gait phase driven by distance travelled, so its
+  feet do not slide at any speed. Nine and a half metres nose to tail, placed
+  off steep and lethal ground, and dimensioned from the dev panel.
 
 ## Running it
 
@@ -50,6 +55,7 @@ cargo run -- --aerial          # look at the whole island from above
 cargo run -- --view-volcano    # an aerial vantage over the volcano
 cargo run -- --view-lake       # from the shore of a volcano-free island's lake
 cargo run -- --seed 3          # pin a specific island
+cargo run -- --shot --view-creature --bare   # side-on portrait of one animal
 cargo run -- --benchmark       # measure frame times against the floor spec
 cargo run -- --benchmark --igpu # ... on the integrated GPU
 ```

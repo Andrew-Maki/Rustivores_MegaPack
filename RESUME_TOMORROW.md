@@ -34,12 +34,15 @@ Local commits on `main`:
 | `cc79001` | Weapon rules per hunt type, herds, and trophy reassignment |
 | `6a5a8be` | Unlimited ammo, gunshot attention, wounded animals, silent darts |
 | `ab1de56` | Gunfire scatters prey, wounded animals tire after a minute |
-| _latest_ | Trophy hunters have no lethal weapon; evasion is the answer |
+| `564d6da` | Trophy hunters have no lethal weapon; evasion is the answer |
+| _latest_ | M2: a procedural Allosaurus that walks the island |
 
 `git remote` is set to
-`https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
-been pushed**. That is now a recorded decision rather than an open question:
-publication waits until the islands, the glacier and Detroit all play.
+`https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
+**public and pushed**, at Andrew's instruction on 2026-12-02. That supersedes
+the earlier "nothing is pushed until all three settings play" decision, which
+is still recorded in DESIGN.md's locked decisions with the date it changed.
+Commit locally freely; **ask before pushing**.
 
 ### Verify it still works
 
@@ -70,7 +73,16 @@ cargo run -- --shot --view-lake # the lake on a volcano-free island (2, 3, 6, 11
 cargo run -- --benchmark       # fly a fixed path, report frame times, then exits
 cargo run -- --igpu            # force the Intel UHD, to test the 30 fps floor spec
 cargo run -- --quality low     # force a preset, ignoring the save file
+cargo run -- --shot --view-creature --bare   # side-on portrait of one Allosaurus
+cargo run -- --creatures 25    # the worst-case population, for benchmarking
 ```
+
+`--view-creature` stands side-on to the animal on the flattest ground it could
+find, 15 m out, on the sun-facing side — a front-lit silhouette is the only
+view in which a wrong joint is obvious. `--bare` strips foliage and grass,
+because an animal standing in long grass hides exactly the bugs you are
+looking for: the first pass shipped with its forelimbs buried inside its own
+torso and a screenshot under a palm did not show it.
 
 `--benchmark --igpu` is the floor-spec check, and it should report **holds 60
 fps in play**. Judge it by the `missed` column, never the average: Windows
@@ -144,6 +156,11 @@ src/
   hud.rs               fps / adapter / position / surface readout
   player/mod.rs        first-person controller, heightfield collision, noclip,
                        UiFocus (what the UI has taken), PlayerVitals, lava burns
+  creatures/
+    mod.rs             CreatureParams, the skeleton as data, herd maintenance,
+                       placement, the walk placeholder, joint animation
+    body.rs            procedural body parts: tapered tubes, torso, neck, skull
+                       and jaw, tail segments, limbs, feet
   world/
     mod.rs             build_world: the one place the island is generated
     heightfield.rs     THE source of truth: island generation, volcano, lake
@@ -329,11 +346,19 @@ order:
 0. **Context for all of it:** a map holds at most ~25 creatures (5 dangerous +
    20 benign), none respawning. That is the number to design spawning and the
    perf budget around.
-1. **A procedural Allosaurus**, built with `plants.rs`'s `MeshBuilder`: body,
-   neck, head, tail and limbs as parented parts, animated by rotating joints
-   from code. No CC0 download, no rig, no glTF loader — see "Creatures are
-   procedural first" in DESIGN.md. Entry-level carnivore, and the one species
-   that spawns whether or not it is the target.
+1. ~~**A procedural Allosaurus**~~ — **done.** `src/creatures/`: body parts
+   built with `plants.rs`'s `MeshBuilder`, a skeleton described as data
+   (`Bone`/`Part`) and walked at spawn to build the hierarchy, joints posed
+   from a distance-driven gait phase. 9.6 m nose to tail, head 3.5 m up, six
+   per island, placed off steep/lethal ground and 120 m clear of the drop
+   zone, all tunable live in the panel. Flags `--view-creature`, `--bare`,
+   `--creatures N`. Three bugs worth remembering, all invisible in logs:
+   positive X rotation pitches local +Z **downward** (the head sat below the
+   hips), `Vec2::from_angle` gives `(cos, sin)` while `Quat::from_rotation_y`
+   points +Z at `(sin, cos)` (they walked sideways), and limb lengths were
+   stated twice — once as mesh, once as bone — so the forelimbs were drawn at
+   half the length everything else believed. Limb proportions are now single
+   constants and a test asserts mesh and bone agree.
 2. **Wind**, because every sense now depends on it and it does not exist in
    any form today. Direction rolled once per session and then constant;
    speed read from the terrain, not from a clock.
@@ -519,13 +544,14 @@ Still genuinely open:
 1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
    five city dinosaurs against human agents. The roster is recorded for it, but
    whether the mode is in scope is undecided.
-2. **What a creature costs.** Now a bounded question rather than an open one:
-   the populations are settled, so the worst case is about **25 creatures on a
-   map** (5 dangerous + 20 benign), only a fraction of them near the player.
-   The 30 fps floor leaves at least 43% of the iGPU's budget spare at the low
-   preset and ~23% at medium. Measure the first procedural creature, multiply,
-   and that also settles whether integrated graphics can have shadows — see
-   DESIGN.md on `Quality::for_adapter`.
+2. ~~**What a creature costs.**~~ **Answered, 2026-12-02.** Measured, not
+   extrapolated: 25 animated creatures on the Intel UHD at the low preset run
+   **50.0–56.2 fps with 0.0% missed frames and at least 40% of the frame
+   budget spare** — statistically indistinguishable from an empty island.
+   Creatures are nearly free; the cliff on integrated graphics is shadow-map
+   sampling, not geometry or joint animation. It does **not** follow that the
+   iGPU can now have shadows: that headroom is what perception, behaviour and
+   audio will spend. Re-measure when they land.
 
 3. **The species numbers.** The rules are settled, the scent range is given
    (~25 m at 1 m/s to ~175 m at 20 m/s), and **body length is now load-bearing**

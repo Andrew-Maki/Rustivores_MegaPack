@@ -7,6 +7,9 @@
 //! cargo run -- --shot                 # capture, then exit
 //! cargo run -- --shot --view-volcano   # aerial vantage over the volcano
 //! cargo run -- --shot --view-lake      # from the shore of a volcano-free island's lake
+//! cargo run -- --shot --view-creature  # stand off a creature and look at it
+//! cargo run -- --bare                 # no vegetation, to inspect geometry
+//! cargo run -- --creatures 25         # a full map's worth, for the frame budget
 //! cargo run -- --shot --dev-panel      # with the tuning panel open
 //! cargo run -- --regen-test            # regenerate the island repeatedly
 //! cargo run -- --aerial                # look at the whole island from above
@@ -25,8 +28,11 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::creatures::{Creature, CreatureParams};
 use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::WorldRebuild;
+use crate::world::foliage::FoliageParams;
+use crate::world::grass::GrassParams;
 use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
 
@@ -50,6 +56,11 @@ struct FrameVolcano {
 
 #[derive(Resource)]
 struct FrameLake {
+    done: bool,
+}
+
+#[derive(Resource)]
+struct FrameCreature {
     done: bool,
 }
 
@@ -287,6 +298,45 @@ impl Plugin for DevToolsPlugin {
         if has("--view-lake") {
             app.insert_resource(FrameLake { done: false })
                 .add_systems(Update, frame_lake);
+        }
+        // Strip the vegetation. Nothing to do with gameplay: it exists because
+        // inspecting a creature's shape against a palm trunk in shadow tells
+        // you nothing, and because it isolates what a creature actually costs
+        // from what the forest costs.
+        if let Some(count) = args
+            .iter()
+            .position(|arg| arg == "--creatures")
+            .and_then(|i| args.get(i + 1))
+            .and_then(|value| value.parse::<usize>().ok())
+        {
+            info!("--creatures: placing {count}");
+            app.insert_resource(CreatureParams {
+                count,
+                ..default()
+            });
+        }
+        if has("--bare") {
+            info!("--bare: no trees, ferns, boulders or grass");
+            app.insert_resource(FoliageParams {
+                tree_density: 0.0,
+                fern_density: 0.0,
+                rock_density: 0.0,
+                ..default()
+            })
+            .insert_resource(GrassParams {
+                enabled: false,
+                ..default()
+            })
+            // The quality preset applies at `Startup` and turns grass back on,
+            // so inserting the resource is not enough - it has to be switched
+            // off again afterwards.
+            .add_systems(PostStartup, |mut grass: ResMut<GrassParams>| {
+                grass.enabled = false;
+            });
+        }
+        if has("--view-creature") {
+            app.insert_resource(FrameCreature { done: false })
+                .add_systems(Update, frame_creature);
         }
         if has("--aerial") {
             app.insert_resource(FrameIsland { done: false })
@@ -641,6 +691,84 @@ fn frame_lake(
     );
 }
 
+/// Stand off a creature at a few body-lengths and look at it, lit from behind
+/// the camera.
+///
+/// Waits for the herd to exist rather than latching on the first frame: the
+/// creatures are spawned by an `Update` system, so on frame one there is
+/// nothing to look at. The `--shot` capture fires at 2.5 s, which is plenty.
+///
+/// Three things had to be got right before this view said anything useful. It
+/// picks the animal standing on the flattest ground, because a creature on a
+/// slope is half-buried in it. It stands on the sun's side, because the first
+/// attempt put the camera between the sun and the subject and produced a
+/// featureless black silhouette. And it looks slightly down from above head
+/// height, because from below the body hides the legs.
+fn frame_creature(
+    mut state: ResMut<FrameCreature>,
+    field: Res<Heightfield>,
+    params: Res<PlayerParams>,
+    sky: Res<SkyParams>,
+    creatures: Query<&Transform, With<Creature>>,
+    player: Single<(&mut Player, &mut Transform), Without<Creature>>,
+) {
+    if state.done {
+        return;
+    }
+
+    // Flattest surroundings wins: sample a ring around each animal and keep the
+    // one with the least spread in ground height.
+    let mut best: Option<(f32, Vec3, Quat)> = None;
+    for creature in &creatures {
+        let at = creature.translation.xz();
+        let (mut low, mut high) = (f32::MAX, f32::MIN);
+        for s in 0..8 {
+            let probe = at + Vec2::from_angle(s as f32 / 8.0 * std::f32::consts::TAU) * 14.0;
+            let h = field.height_at(probe.x, probe.y);
+            low = low.min(h);
+            high = high.max(h);
+        }
+        let spread = high - low;
+        if best.is_none_or(|(b, _, _)| spread < b) {
+            best = Some((spread, creature.translation, creature.rotation));
+        }
+    }
+
+    let Some((spread, subject, subject_rotation)) = best else {
+        // Nothing spawned yet. Try again next frame.
+        return;
+    };
+    state.done = true;
+
+    // Stand side-on to the animal, because a creature seen from behind is a
+    // vertical stack of foreshortened parts that tells you nothing about
+    // whether its body is level or its legs are under it — which is exactly
+    // how the first version of this read, and it looked like a bug in the mesh
+    // rather than a bug in the camera. Of the two perpendiculars, take whichever
+    // faces more towards the sun, so the animal is lit rather than silhouetted.
+    let facing = subject_rotation.to_euler(EulerRot::YXZ).0;
+    let bearing = sky.sun_bearing.to_radians();
+    let toward_sun = Vec2::new(bearing.sin(), bearing.cos());
+    let across = Vec2::new(facing.cos(), -facing.sin());
+    let side = if across.dot(toward_sun) >= 0.0 {
+        across
+    } else {
+        -across
+    };
+
+    let stand = subject.xz() + side * 15.0;
+    let eye = Vec3::new(stand.x, field.height_at(stand.x, stand.y) + 3.4, stand.y);
+
+    place_camera(player, params.stand_eye_height, eye, subject);
+    info!(
+        "--view-creature: watching from {:.0}, {:.0} at {:.0} m, ground spread {:.1} m",
+        stand.x,
+        stand.y,
+        stand.distance(subject.xz()),
+        spread
+    );
+}
+
 fn frame_volcano(
     mut state: ResMut<FrameVolcano>,
     field: Res<Heightfield>,
@@ -710,8 +838,11 @@ fn aerial_vantage(
 
 /// Point the camera at something, in flight mode so gravity cannot drag it out
 /// of frame before a capture fires.
-fn place_camera(
-    player: Single<(&mut Player, &mut Transform)>,
+/// Generic over the query filter so a caller that also reads other
+/// Transforms - --view-creature has to look at a creature while moving the
+/// player - can pass a Without<..> filter to keep the two queries disjoint.
+fn place_camera<F: bevy::ecs::query::QueryFilter + 'static>(
+    player: Single<(&mut Player, &mut Transform), F>,
     eye_height: f32,
     eye: Vec3,
     target: Vec3,
