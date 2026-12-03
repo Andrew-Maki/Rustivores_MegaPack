@@ -729,11 +729,14 @@ because these are what the next few commits implement:
     weighted. Closes question 4.
 19. **The wind balance is good as built.** Closes question 5; the numbers in
     `WindParams::default` are now settled rather than provisional.
-20. **No trophy value at all** — "no trophy value other than successfully
-    capturing/culling creature". A hunt is completed, not scored. Gear unlocks
-    key off *which* species a profile has taken. Two locked-decision rows had
-    to change for this ("Trophy points unlock weapons and gear" was still in
-    the table).
+20. **Trophies count, but they are not worth points.** "No trophy value other
+    than successfully capturing/culling creature" — every trophy is worth
+    exactly one trophy, no species pays better than another, and a hunt is
+    completed rather than scored. But **the cumulative lifetime count widens
+    the armoury**: more trophies taken over time means more weapons to choose
+    from. So progression is a counter and a list, not an economy. Two
+    locked-decision rows had to change for this ("Trophy points unlock weapons
+    and gear" was still in the table).
 21. **Predators are solitary and territorial.** Never packs, and each holds a
     patch of the island rather than roaming it — so dangerous ground can be
     learned, and the dangerous population spreads out by construction.
@@ -754,10 +757,11 @@ because these are what the next few commits implement:
     you into a lake. It will not follow into the sea — but the sea carries a
     **1 in 5 chance** of being taken by a period-correct marine predator
     (*Mosasaurus*, *Cretoxyrhina* — named in the message, no model needed).
-    So the coast is a knowing gamble, not a free safety line. **One detail
-    assumed rather than given:** the roll fires once per commitment to deep
-    water, re-armed on reaching dry land, because rolling repeatedly while
-    swimming makes the ocean lethal with certainty given enough time.
+    So the coast is a knowing gamble, not a free safety line. The roll fires
+    **once per commitment to deep water, re-armed on reaching dry land**
+    (confirmed 2026-12-03) — not repeatedly while swimming, which would make
+    the sea a countdown rather than a gamble. The tunable is the probability,
+    not the cadence.
 26. **Trophy reassignment is announced, in these words:** `Main Quarry died ..
     selecting new`, or `No trophies available .. survival mode now` if it was
     the last of its species. Closes question 7.
@@ -819,6 +823,6 @@ Still genuinely open:
    either option that was on the table: a lake does not stop one, the ocean
    does but carries a 1-in-5 chance of being eaten. See item 25.
 
-So the design questions are **closed**. What is open from here is
-implementation detail and tuning, and the one assumption worth confirming is
-in item 25: when the ocean's 1-in-5 roll fires.
+So the design questions are **closed**, including the one assumption that was
+outstanding — the ocean roll re-arms on dry land, confirmed. What is open from
+here is implementation detail and tuning.

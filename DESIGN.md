@@ -19,7 +19,7 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Dev tooling | bevy_egui + bevy-inspector-egui live tuning panel |
 | View | First person, mouse + keyboard, single player. Third person for the playable dinosaur in Siege. |
 | Structure | Lodge hub → choose world, area, objective, loadout |
-| Progression | A record of which species have been taken unlocks weapons and gear. **No trophy points** — see "There is no trophy value". |
+| Progression | **How many** trophies a hunter has taken over time widens the weapon selection. No per-species point values — see "Trophies count, but they are not worth points". |
 | Modes | **Hunt** (three islands, simulation rules) and **Siege** (Detroit, action rules — human *or* dinosaur) |
 | Platform | Windows 10 / 11, native |
 | Perf target | 1080p, 30 fps average on Intel UHD integrated graphics, no second below 24 |
@@ -184,21 +184,31 @@ Each species is a data file, not code: body dimensions, mass, locomotion
 speeds, senses (visual acuity and arc, scent sensitivity, hearing range),
 temperament thresholds and herd behaviour.
 
-**There is no trophy value.** Andrew, 2026-12-03: the reward is "no trophy
-value other than successfully capturing/culling creature". So a species is not
-worth points, and a hunt is not scored — it is completed or it is not. That
-removes a whole axis the source games had, deliberately: a points economy
-would quietly rank the species and push every player towards the most
-lucrative one, when the design's intent is that the *choice* of quarry is a
-choice of which problem to solve. A Velociraptor hunt and a Triceratops hunt
-should be different, not cheaper and dearer.
+#### Trophies count, but they are not worth points
 
-It also simplifies M5's trophy progression into a record of what has been
-taken rather than a running total, and it means the first pass at the species
-numbers below has one fewer invented figure in it. **Gear unlocks therefore
-key off *which* species a profile has taken**, not off an accumulated score —
-the natural reading of "no trophy value", and the only one that leaves M5's
-unlock structure standing.
+Andrew, 2026-12-03: "no trophy value other than successfully capturing/culling
+creature", and then — "the more trophies the hunter has collected over time,
+the more weapons they have available to choose from."
+
+So the two halves are:
+
+- **Every trophy is worth exactly one trophy.** No species is worth more than
+  another, and a hunt is not scored — it is completed or it is not.
+- **The cumulative count widens the armoury.** Weapons unlock on how many
+  trophies a profile has taken over its lifetime, not on which ones and not on
+  a points total.
+
+The distinction matters. A per-species points economy would quietly rank the
+roster and push every player at whichever animal paid best, when the design's
+intent is that the *choice* of quarry is a choice of which problem to solve: a
+Velociraptor hunt and a Triceratops hunt should be different, not cheaper and
+dearer. A flat count keeps that intact while still rewarding a long campaign —
+the player who has taken forty animals has a wider armoury than the player who
+has taken four, whatever those animals were.
+
+It also means the first pass at the species numbers below has one fewer
+invented figure in it, and M5's progression is a counter and a list rather
+than an economy.
 
 ### Islands (Carnivores 1998 / Carnivores 2 1999)
 
@@ -866,11 +876,11 @@ It also sits correctly beside lava, which kills the player in ~1.5 s: lava is
 the hard wall that is lethal to touch, the ocean is the soft wall that is
 *probably* survivable, and a lake is not a wall at all.
 
-**Open:** when the roll happens. The sensible reading is once per commitment to
-deep water — rolled when the player goes beyond wading depth, re-armed when
-they next stand on dry land — rather than repeatedly while swimming, which
-would make the ocean lethal with certainty given enough time. Implemented that
-way, as a tunable, unless Andrew says otherwise.
+**When the roll happens, confirmed by Andrew 2026-12-03:** once per commitment
+to deep water, **re-armed on reaching dry land**. Not repeatedly while
+swimming, which would make the ocean lethal with certainty given enough time
+and turn a 1-in-5 gamble into a countdown. So a swim out and back is one roll;
+so is a long swim. The tunable is the probability, not the cadence.
 
 **The target is not protected.** If something else kills your trophy, a **new
 target of the same species is assigned** from whatever is still alive. If the
