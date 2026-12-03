@@ -61,6 +61,7 @@ Local commits on `main`:
 | `5ac4e26` | Record the design answers: every open question closed |
 | `f8a9f8b` | Trophies count without being worth points; the sea rolls once |
 | `3f29e5c` | Perception: the three senses, and the self-test that found them inverted |
+| `cf5e612` | "Any animal" pays nothing; the benchmark names its monitor |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
