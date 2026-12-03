@@ -3,20 +3,25 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-03**, and a long one. **M1 complete** and **M2 all but
-done**: the island, the dev tuning panel, randomised volcanoes or lakes, lethal
+Last session: **2026-12-03**, and a long one. **M1 and M2 both complete**:
+the island, the dev tuning panel, randomised volcanoes or lakes, lethal
 lava, a procedural Allosaurus, **wind**, **perception** — all three senses —
-and **behaviour and steering**, so the animals now stalk, investigate, flee,
-scatter and hold territory over terrain they steer around.
+**behaviour and steering**, so the animals stalk, investigate, flee, scatter
+and hold territory over terrain they steer around — and **audio**, which
+closed M2: synthesised wind that rises with the wind field, surf at the coast,
+footfalls voiced by the ground, and predators that call.
 
-**Pick up here:** **audio** (section 5, step 7), which is the last item in M2
-and the other half of the sound mechanic. The footstep radius exists and
-nothing makes a sound.
+**Pick up here: M3 — the hunt**, and its first job is an **attack**, because
+two settled rules are waiting on nothing else: the 500 m scatter when a herd is
+attacked with its slow regroup, and a wounded animal fighting only while it can
+see or smell you. Both are specified, the perception half of the second is
+already built and tested, and neither can be written until something can be
+hurt. After that: weapons and the tranquiliser, the corner minimap and the
+radar assist, extraction.
 
-Everything else in M2 is either done or blocked on M3 rather than on design:
-the 500 m scatter on an attack and the wounded-animal rule both need an attack
-to exist. So **M2 closes on audio**, and after that M3 — weapons, the
-tranquiliser, the minimap and the radar assist.
+**One thing wants your ears before anything else, though.** The audio has
+never been heard — see section 3. Put speakers on, walk from the sheltered
+interior up to a ridge, and listen to the wind rise.
 
 **Before touching perception or behaviour, run both self-tests** and read the
 two notes in section 3 about what they caught: an inverted scent vector that
@@ -117,10 +122,10 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**50** tests — 9 on island generation and its coast field, 8 on the creature's
+**58** tests — 9 on island generation and its coast field, 8 on the creature's
 anatomy and proportions, 8 on wind, 8 on perception, 6 on behaviour, 4 on
-steering, 3 on the player's gaits, and 4 on how the benchmark decides a run
-passed.
+steering, 3 on the player's gaits, 5 on synthesised audio and the mix, and 4
+on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -285,6 +290,10 @@ src/
   devtools.rs          screenshots, benchmark, self-driving verification flags
   settings.rs          quality presets, adapter auto-detection, RON persistence
   hud.rs               fps / adapter / position / surface / wind / noise readout
+  audio/
+    mod.rs             the mix, ambience driven by the wind field, footfalls,
+                       spatial predator calls
+    synth.rs           sounds generated in code: noise, filters, envelopes
   perception.rs        the three senses: what the hunter emits, what each animal
                        knows, scent plumes, terrain line of sight
   player/mod.rs        first-person controller, heightfield collision, noclip,
@@ -468,6 +477,37 @@ DESIGN.md, "Behaviour, as built"; what matters for picking it up:
    found it by losing the animal it was testing the moment it flipped the
    temperament.
 
+### Audio, and the one thing no test can check
+
+Built 2026-12-03, closing M2. `src/audio/mod.rs` is the plugin and the mix,
+`src/audio/synth.rs` the generators. Rationale in DESIGN.md, "Audio, as
+built"; what matters for picking it up:
+
+- **Everything is synthesised at startup.** No files, so `assets/CREDITS.md`
+  still says "None yet" under Audio. Not via a WAV in memory either — Bevy's
+  `wav` and `vorbis` decoders are off by default, so `Synth` is a custom
+  `Decodable`, the same route Bevy's own `Pitch` takes.
+- **Noise is hashed, not random**, so a build always makes identical audio and
+  a test can assert against it.
+- **`PlaybackSettings` does not affect playing audio.** Bevy documents this
+  and it is easy to miss: a loop's volume has to be set through its
+  `AudioSink` every frame, which is why the wind and surf carry marker
+  components. One-shots set their level at spawn.
+- **Unattended runs mute the master, they do not skip the plugin.** Skipping
+  would mean `--shot` and `--benchmark` never ran a line of audio code. The
+  level guards were removed from the one-shot systems for the same reason —
+  they spawn at zero volume rather than not spawning, so there is one code
+  path whether muted or not.
+
+**The honest limit: none of this has been heard.** The tests assert no
+clipping, no click at a loop seam, that consecutive footfalls differ, that the
+four surface timbres are distinguishable, that durations match what was asked
+for, and that either mute silences its bus. They cannot assert that it sounds
+like wind. **Put speakers on, walk from the sheltered interior up to a ridge,
+and listen to the wind rise** — and if a synthesised growl sounds wrong rather
+than merely cheap, the fix is CC0 recordings behind the same code, which
+DESIGN.md already sanctions.
+
 ### Settings and quality presets
 
 `settings.rs` owns three presets (low / medium / high) and the save file at
@@ -648,7 +688,18 @@ order:
    on an *attack* and the slow regroup need an attack to exist, and the
    wounded-animal rule needs wounding. The perception half of the latter is
    built and tested (`Senses::can_place_hunter`).
-7. **Audio**, the other half of the sound mechanic, plus the SFX/music buses.
+7. ~~**Audio**~~ — **done, 2026-12-03.** `src/audio/`: every sound
+   synthesised at startup in ~10 ms, no files. Wind whose loudness and pitch
+   track the wind field, surf driven off the distance-to-coast grid, footfalls
+   voiced by the surface and silent at a crouch, and **spatial predator
+   calls** — Andrew's rule, and the warning that makes evasion possible in a
+   mode with no weapon. Master / SFX / music buses with mutes, persisted.
+   No music in play by design. See section 3.
+
+   **This is the one system not verified by looking or listening.** The tests
+   cover clipping, loop seams, step variation, surface distinguishability,
+   durations and the bus maths. Whether it *sounds* right is Andrew's call
+   with speakers on — that is the open item.
 
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.

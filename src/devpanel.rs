@@ -37,6 +37,8 @@ use crate::world::terrain::{DropZone, TerrainRenderParams, surface_name};
 use crate::world::wind::{Wind, WindParams, WindZone, compass_name};
 use bevy::ecs::system::SystemParam;
 
+use crate::audio::synth::Footfall;
+use crate::audio::{AudioParams, audible_predators};
 use crate::creatures::behaviour::{Activity, Behaviour, BehaviourParams, Temperament};
 use crate::creatures::steering::SteeringParams;
 use crate::creatures::{Creature, CreatureParams, Herd};
@@ -101,6 +103,22 @@ struct BehaviourPanel<'w, 's> {
 struct WorldPanel<'w> {
     rebuild: ResMut<'w, WorldRebuild>,
     drop_zone: Res<'w, DropZone>,
+}
+
+/// How the world looks: the sky and light, and the terrain's LOD distances.
+/// Two adjacent sections about appearance, and one parameter slot.
+#[derive(SystemParam)]
+struct LookPanel<'w> {
+    sky: ResMut<'w, SkyParams>,
+    render: ResMut<'w, TerrainRenderParams>,
+}
+
+/// The mix, and what is currently making a noise.
+#[derive(SystemParam)]
+struct AudioPanel<'w, 's> {
+    params: ResMut<'w, AudioParams>,
+    signals: Res<'w, HunterSignals>,
+    creatures: Query<'w, 's, &'static Transform, With<Creature>>,
 }
 use crate::world::volcano::LavaParams;
 use crate::world::{BuiltFrom, WorldRebuild};
@@ -242,10 +260,10 @@ fn panel_ui(
     mut awareness: PerceptionPanel,
     mut doing: BehaviourPanel,
     mut lava: ResMut<LavaParams>,
-    mut sky: ResMut<SkyParams>,
+    mut look: LookPanel,
     mut movement: PlayerPanel,
     mut air: WindPanel,
-    mut render: ResMut<TerrainRenderParams>,
+    mut audio: AudioPanel,
     mut io: ResMut<SettingsIo>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?.clone();
@@ -1112,44 +1130,155 @@ fn panel_ui(
                     }
                 });
 
+            // The two buses are a stated requirement; the rest is tuning. The
+            // readout matters more than it looks, because this is the one
+            // system in the project that cannot be verified from a screenshot
+            // or a log — the only honest check is listening, so the panel at
+            // least says what *should* be audible.
+            egui::CollapsingHeader::new("Audio  (live)")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let mix = &mut *audio.params;
+                    ui.horizontal(|ui| {
+                        ui.checkbox(&mut mix.master_muted, "mute all");
+                        ui.checkbox(&mut mix.sfx_muted, "mute SFX");
+                        ui.checkbox(&mut mix.music_muted, "mute music");
+                    });
+                    slide(ui, &mut mix.master_volume, 0.0..=1.0, "master", "");
+                    slide(ui, &mut mix.sfx_volume, 0.0..=1.0, "SFX", "");
+                    slide(ui, &mut mix.music_volume, 0.0..=1.0, "music", "");
+                    ui.label(
+                        "no music plays during a hunt by design — it would mask the sound \
+                         cues the whole perception mechanic rests on. The bus is here for \
+                         the lodge and the menus.",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label("ambience, driven by where the player is standing");
+                    slide(ui, &mut mix.wind_volume, 0.0..=1.0, "wind in a gale", "");
+                    slide(ui, &mut mix.surf_volume, 0.0..=1.0, "surf at the shore", "");
+                    slide(
+                        ui,
+                        &mut mix.surf_distance,
+                        20.0..=800.0,
+                        "surf carries",
+                        " m",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label("the player's own footfalls, voiced by the ground underfoot");
+                    slide(ui, &mut mix.footstep_volume, 0.0..=1.0, "footsteps", "");
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "predators call so that an unseen one is not an unavoidable one — \
+                         in a trophy hunt there is no weapon, and evasion needs a warning",
+                    );
+                    slide(ui, &mut mix.call_volume, 0.0..=1.0, "calls", "");
+                    slide(
+                        ui,
+                        &mut mix.call_interval,
+                        2.0..=60.0,
+                        "roughly every",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut mix.call_distance,
+                        20.0..=600.0,
+                        "heard up to",
+                        " m",
+                    );
+
+                    ui.add_space(4.0);
+                    let surface = air.field.surface_at_world(
+                        audio.signals.eye.x,
+                        audio.signals.eye.z,
+                        &terrain,
+                    );
+                    ui.label(format!(
+                        "underfoot: {} ({} footfall)  ·  SFX bus {:.2}  ·  music bus {:.2}",
+                        surface_name(surface),
+                        Footfall::for_surface(surface).name(),
+                        audio.params.sfx(),
+                        audio.params.music(),
+                    ));
+                    ui.label(format!(
+                        "{} of {} animals are within earshot",
+                        audible_predators(
+                            &audio.params,
+                            &audio.signals,
+                            audio.creatures.iter().map(|at| at.translation),
+                        ),
+                        audio.creatures.iter().len(),
+                    ));
+
+                    if ui.button("reset section").clicked() {
+                        *audio.params = AudioParams::default();
+                    }
+                });
+
             egui::CollapsingHeader::new("Sky and light  (live)").show(ui, |ui| {
-                slide(ui, &mut sky.sun_elevation, 0.0..=90.0, "sun elevation", "°");
-                slide(ui, &mut sky.sun_bearing, 0.0..=360.0, "sun bearing", "°");
+                slide(
+                    ui,
+                    &mut look.sky.sun_elevation,
+                    0.0..=90.0,
+                    "sun elevation",
+                    "°",
+                );
+                slide(
+                    ui,
+                    &mut look.sky.sun_bearing,
+                    0.0..=360.0,
+                    "sun bearing",
+                    "°",
+                );
                 slide_log(
                     ui,
-                    &mut sky.sun_illuminance,
+                    &mut look.sky.sun_illuminance,
                     100.0..=130_000.0,
                     "sun illuminance",
                 );
-                slide_log(ui, &mut sky.ambient_brightness, 10.0..=30_000.0, "ambient");
+                slide_log(
+                    ui,
+                    &mut look.sky.ambient_brightness,
+                    10.0..=30_000.0,
+                    "ambient",
+                );
 
                 ui.add_space(4.0);
-                ui.checkbox(&mut sky.shadows_enabled, "shadows");
+                ui.checkbox(&mut look.sky.shadows_enabled, "shadows");
                 slide(
                     ui,
-                    &mut sky.shadow_distance,
+                    &mut look.sky.shadow_distance,
                     100.0..=2000.0,
                     "shadow distance",
                     " m",
                 );
-                slide(ui, &mut sky.shadow_cascades, 1..=4, "shadow cascades", "");
+                slide(
+                    ui,
+                    &mut look.sky.shadow_cascades,
+                    1..=4,
+                    "shadow cascades",
+                    "",
+                );
 
                 ui.add_space(4.0);
-                slide(ui, &mut sky.fog_start, 0.0..=3000.0, "fog start", " m");
-                slide(ui, &mut sky.fog_end, 100.0..=6000.0, "fog end", " m");
+                slide(ui, &mut look.sky.fog_start, 0.0..=3000.0, "fog start", " m");
+                slide(ui, &mut look.sky.fog_end, 100.0..=6000.0, "fog end", " m");
 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
-                    ui.color_edit_button_rgb(&mut sky.sky_color);
+                    ui.color_edit_button_rgb(&mut look.sky.sky_color);
                     ui.label("sky");
-                    ui.color_edit_button_rgb(&mut sky.fog_color);
+                    ui.color_edit_button_rgb(&mut look.sky.fog_color);
                     ui.label("fog");
-                    ui.color_edit_button_rgb(&mut sky.ambient_color);
+                    ui.color_edit_button_rgb(&mut look.sky.ambient_color);
                     ui.label("ambient");
                 });
 
                 if ui.button("reset section").clicked() {
-                    *sky = SkyParams::default();
+                    *look.sky = SkyParams::default();
                 }
             });
 
@@ -1158,13 +1287,13 @@ fn panel_ui(
                     "distance at which each terrain LOD takes over; closer is cheaper \
                           but shows seams",
                 );
-                let [near, mid, far] = &mut render.lod_distances;
+                let [near, mid, far] = &mut look.render.lod_distances;
                 slide(ui, near, 60.0..=600.0, "LOD 1 from", " m");
                 slide(ui, mid, 100.0..=1200.0, "LOD 2 from", " m");
                 slide(ui, far, 200.0..=2500.0, "LOD 3 from", " m");
 
                 if ui.button("reset section").clicked() {
-                    *render = TerrainRenderParams::default();
+                    *look.render = TerrainRenderParams::default();
                 }
             });
 

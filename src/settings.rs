@@ -25,6 +25,7 @@ use bevy::render::renderer::RenderAdapterInfo;
 use serde::{Deserialize, Serialize};
 use wgpu_types::DeviceType;
 
+use crate::audio::AudioParams;
 use crate::player::PlayerParams;
 use crate::world::WorldBuild;
 use crate::world::foliage::FoliageParams;
@@ -171,6 +172,9 @@ pub struct Settings {
     /// The wind field's numbers. Not this session's rolled *direction*, which
     /// is deliberately not persisted — see [`Wind`](crate::world::wind::Wind).
     pub wind: WindParams,
+    /// The mix. Volumes and mutes are exactly the kind of thing that must
+    /// survive a restart.
+    pub audio: AudioParams,
 }
 
 impl Settings {
@@ -247,6 +251,7 @@ fn load_at_startup(
     mut player: ResMut<PlayerParams>,
     mut render: ResMut<TerrainRenderParams>,
     mut wind: ResMut<WindParams>,
+    mut audio: ResMut<AudioParams>,
 ) {
     // An explicit `--quality` on the command line wins, so a benchmark can
     // measure a preset without touching the saved file.
@@ -266,6 +271,7 @@ fn load_at_startup(
         *player = settings.player;
         *render = settings.render;
         *wind = settings.wind;
+        *audio = settings.audio;
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
         return;
@@ -292,6 +298,7 @@ fn service_requests(
     mut player: ResMut<PlayerParams>,
     mut render: ResMut<TerrainRenderParams>,
     mut wind: ResMut<WindParams>,
+    mut audio: ResMut<AudioParams>,
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
@@ -312,6 +319,7 @@ fn service_requests(
             player: player.clone(),
             render: render.clone(),
             wind: wind.clone(),
+            audio: audio.clone(),
         };
 
         io.status = match settings.write(&settings_path()) {
@@ -332,6 +340,7 @@ fn service_requests(
                 *player = settings.player;
                 *render = settings.render;
                 *wind = settings.wind;
+                *audio = settings.audio;
                 format!("loaded {SETTINGS_FILE}")
             }
             None => format!("no readable {SETTINGS_FILE}"),

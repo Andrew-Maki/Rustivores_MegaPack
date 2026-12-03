@@ -3,6 +3,7 @@
 //! Milestone M1: a procedurally generated island you can walk around, with a
 //! live tuning panel on `F1`.
 
+mod audio;
 mod creatures;
 mod devpanel;
 mod devtools;
@@ -82,6 +83,7 @@ fn main() {
             player::PlayerPlugin,
             creatures::CreaturesPlugin,
             perception::PerceptionPlugin,
+            audio::GameAudioPlugin,
             hud::HudPlugin,
             devtools::DevToolsPlugin,
             devpanel::DevPanelPlugin,

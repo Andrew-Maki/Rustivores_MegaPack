@@ -624,6 +624,52 @@ It also makes high ground genuinely fast. Sprinting a ridge line costs nothing
 in noise, which is the reward for taking the exposed route — and the scent
 cone trailing 175 m downwind is the price.
 
+### Audio, as built (2026-12-03)
+
+`src/audio/`. Andrew's three calls, and what they produced.
+
+**Synthesised, not sourced.** Every sound is generated at startup from noise
+and oscillators — ~10 ms, no files, nothing to credit, nothing to download.
+DESIGN.md sanctions both routes; this one puts no asset pipeline in front of
+the mechanic, which is the same argument that made the creatures procedural
+first. Recordings later are a different source behind the same code.
+
+Not via a WAV in memory, either: Bevy's `wav` and `vorbis` decoders are off by
+default, and enabling one to decode audio the game generated itself would be
+absurd. `Synth` is a custom `Decodable`, which is how Bevy's own `Pitch` works.
+
+**The wind is audible and tracks the wind field.** Its loudness and pitch both
+follow the same 0-to-1 ramp that the scent range and the noise masking run
+along, so the player *hears* their exposure change as they climb. The HUD
+readout teaches the rule; this makes it felt. The surf does the same job for
+the coast, driven off the distance-to-coast field.
+
+**Predators call** — Andrew's rule, and the most mechanically important sound
+in the game. In a trophy hunt there is no weapon and evasion is the only
+answer, which requires a warning; an unannounced predator is an unavoidable
+one. Calls are spatial, carry further than the animal's own senses, and are
+one-shots fired from where the animal was, so the player gets a bearing to a
+place rather than a sound that follows the thing about.
+
+**The player's own footfalls are voiced by the ground and silent at a crouch**
+— the same four gait tiers the animals hear. That agreement is the point: a
+footstep sound playing while the hunter was mechanically silent would teach
+the player the wrong rule.
+
+**No music in play.** Lodge and menus only. The bus exists, is mixed and has
+its toggle; music masks the exact cues the perception mechanic rests on.
+
+**Unattended runs mute the master rather than skipping the plugin.** Skipping
+would mean `--shot` and `--benchmark` never execute a line of audio code, so
+the generators would be unexercised by every automated check and the benchmark
+would be measuring a game with a system missing.
+
+The honest limit: **none of this has been verified by listening.** The tests
+assert no clipping, no click at a loop seam, that consecutive footfalls differ,
+that the four surfaces are distinguishable, that durations match, and that
+either mute silences its bus. Whether it *sounds* like wind is a judgement
+only a person with speakers can make.
+
 ### Gunfire
 
 A gunshot is by far the loudest thing in the game, and it is the only signal
@@ -1415,12 +1461,19 @@ floor spec with budget to spare.
   textures in place of vertex colour, atmospheric scattering in place of the
   flat sky and linear fog, and skirts or stitching to close the hairline
   cracks between terrain LOD levels.
-- **M2 — Life.** One species end to end: a procedural Allosaurus ✅, wind ✅,
-  perception to the rules in "Perception and behaviour", utility AI, flight
-  and pursuit, and local steering over the heightfield. Wind landed
-  2026-12-03 — a rolled direction, a speed field read off altitude and a new
-  per-sample distance-to-coast grid, the exposure readout in the HUD, and a
-  wind map in the dev panel. See "The wind field, as built". The Allosaurus landed
+- **M2 — Life.** ✅ One species end to end, all of it landed 2026-12-02 and
+  2026-12-03: a procedural Allosaurus ✅, wind ✅, perception ✅, utility-scored
+  behaviour ✅, local steering over the heightfield ✅ and audio ✅. Each has a
+  section above describing what it actually became: "The wind field, as
+  built", "Behaviour, as built", "Audio, as built".
+
+  Two rules are specified, tested where they can be, and **deliberately not
+  built**, because both need an attack to exist and attacks are M3: the 500 m
+  scatter on an attack with its slow regroup, and a wounded animal fighting
+  only while it can see or smell the hunter. The perception half of the latter
+  is built and tested.
+
+  The Allosaurus landed
   2026-12-02 — body parts from the same `MeshBuilder` the plants use, a
   skeleton described as data and posed by rotating joints from a
   distance-driven gait phase. It also answered the cost question: **25
@@ -1445,4 +1498,5 @@ The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
 `F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
 Tuning animal behaviour without it would have meant a rebuild per guess.
 
-Current milestone: **M2 — Life**.
+Current milestone: **M3 — The hunt**, as of 2026-12-03. M2 is complete bar two
+rules that need an attack to exist, which is M3's first job.
