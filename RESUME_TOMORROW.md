@@ -8,9 +8,9 @@ island, the dev tuning panel, randomised volcanoes or lakes, lethal lava, a
 procedural Allosaurus that walks it — and now **wind**, the field every sense
 is about to be built on.
 
-Committed locally and **not yet pushed**: `main` is two commits ahead of
-`origin/main` (`e88afee` the repo-wide rustfmt, and the wind commit). Ask
-before pushing.
+Committed locally and **not yet pushed**: `main` is three commits ahead of
+`origin/main`, which is still at `17e1e37` — the repo-wide rustfmt, a dev-panel
+formatting fix it had missed, and wind. Ask before pushing.
 
 **Pick up here:** **perception** (section 5, step 4) — scent, sight cones and
 sound, against the wind field that now exists. Two things want your eye first,
@@ -49,7 +49,8 @@ Local commits on `main`:
 | `a4b0ac6` | M2: a procedural Allosaurus that walks the island |
 | `17e1e37` | Resume notes for the formatting question and wind |
 | `e88afee` | Format the whole repo with rustfmt — mechanical, no behaviour |
-| *(head)* | Wind: a rolled direction and a speed field read off the terrain |
+| `094e42f` | Unblock rustfmt on the dev panel; name the landmark honestly |
+| `f0bc0ac` | Wind: a rolled direction, and a speed read off the terrain |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -64,6 +65,16 @@ whole repo was reformatted once in `e88afee` and the check is clean. Run it
 alongside `cargo clippy --all-targets`, which stays at zero warnings. Do not
 hand-format against rustfmt; it wins, including on import order inside braces
 (`{hash_grid, hash3}`, version-sorted).
+
+**A trap worth knowing, because `fmt --check` passing does not mean a file is
+formatted.** rustfmt abandons an *entire expression* it cannot fit rather than
+formatting part of it, and reports success. `panel_ui` in `devpanel.rs` is one
+enormous `egui::Window::new(..).show(..)` chain containing a 104-column string
+literal, and that single line suppressed formatting for the whole function
+through `e88afee` — which reported itself clean. The giveaway was slider lines
+sitting at four different indentations. Wrapping the string let rustfmt finish
+(`094e42f`). If a file looks unformatted after a clean `fmt --check`, look for
+one over-long line inside a large expression rather than doubting the check.
 
 ### Verify it still works
 
