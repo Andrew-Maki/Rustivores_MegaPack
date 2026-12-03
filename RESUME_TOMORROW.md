@@ -75,6 +75,8 @@ Local commits on `main`:
 | `cf5e612` | "Any animal" pays nothing; the benchmark names its monitor |
 | `e20a55f` | An animal radar, off by default, showing what the animals know |
 | `151e2a0` | Four gait tiers for noise, via a squared speed term |
+| `1d470cb` | The hurry gait; shipped UI is Bevy UI, egui stays dev-only |
+| `9e27c95` | Behaviour and steering: the animals act on what they know |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
