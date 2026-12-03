@@ -32,7 +32,8 @@ Local commits on `main`:
 | `f675823` | Wind speed from terrain, fixed direction, wind masks sound |
 | `3247503` | Hunt types, populations and end conditions |
 | `cc79001` | Weapon rules per hunt type, herds, and trophy reassignment |
-| _latest_ | Unlimited ammo, gunshot attention, wounded animals, silent darts |
+| `6a5a8be` | Unlimited ammo, gunshot attention, wounded animals, silent darts |
+| _latest_ | Gunfire scatters prey, wounded animals tire after a minute |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -462,17 +463,27 @@ Settled 2026-12-02, later the same day:
       Allosaurus/Stegosaurus/Triceratops 3, T. rex 4, Spinosaurus 5,
       Brachiosaurus 10.
     - **Every shot alerts dangerous creatures within 300 m and moves each one
-      30 m towards the sound** - investigating, not charging. Ten shots brings
-      a predator from the edge of its hearing to the player, i.e. half a
-      magazine. **This is what replaces scarce ammunition:** the cost of
-      shooting is attention, immediate and visible, rather than a counter.
+      30 m towards the sound** - investigating, not charging - **and scatters
+      benign ones within 300 m by 50-75 m away.** Both are **one discrete step
+      per shot**, after which the creature resumes what it was doing; no single
+      shot starts a pursuit, which is what makes repeated fire the threat.
+      Ten shots brings a predator from the edge of its hearing to the player,
+      i.e. half a magazine. The two radii pull opposite ways, so **gunfire
+      empties the island of everything harmless and fills it with everything
+      dangerous** - prey leaves faster than the hunter arrives. **This is what
+      replaces scarce ammunition:** the cost of shooting is attention,
+      immediate and visible, rather than a counter.
     - **Sense hierarchy:** gunfire 300 m > scent 25-175 m > footsteps 30-50 m.
       The loudest thing on the island is the player's own weapon.
 11. **A wounded animal is a dangerous animal** - any species, herbivores
     included. The ceratopsians charging when wounded is now the rule rather
     than their quirk. This is what gives the hit scale teeth: the four shots
     before a Spinosaurus drops do not make a dying animal, they make an angry
-    one, while each shot drags everything within 300 m closer.
+    one, while each shot drags everything within 300 m closer. **It calms down
+    after about a minute**, exhausted - so breaking contact and hiding is a
+    real answer to a failed kill, and because nothing respawns or heals, that
+    timer is what stops a long hunt accumulating permanent hostiles until the
+    island is unplayable.
 12. **The island does not protect your trophy.** Herbivores can spawn in herds
     of their own kind, so the target may be one of several identical animals.
     Dangerous species are typically solitary but there can be several about,
@@ -513,36 +524,30 @@ Still genuinely open:
    and want a data file plus panel sliders rather than a guess in code, and
    the first pass can be invented and then tuned by eye now that there is a
    dev panel to tune them in.
-4. **Does a wounded animal ever calm down?** It attacks - settled - but
-   whether it stays hostile for the rest of the session, loses interest, or
-   heals is not. It matters because nothing respawns: a half-finished
-   Spinosaurus is a permanent feature of that island otherwise.
-5. **Do herbivores react to gunfire?** The 300 m rule names dangerous
-   creatures. Benign ones presumably scatter, which would make a noisy
-   survival hunt actively drive the trophy species away - a nice interaction,
-   but it is not stated and should not be assumed.
-6. **How hard the wind masks sound.** That it does is settled; the curve is
+4. **Can a trophy hunter defend themselves?** The tranquiliser is the trophy
+   hunt's weapon and it is 4 s to onset, 4 s to reload, 2 darts on anything
+   large - which is not a defence against an Allosaurus that has decided to
+   come. Either that is the point ("tranquilise it or die trying", and
+   evasion is the only answer), or the trophy loadout needs a lethal sidearm,
+   which would reintroduce the 300 m noise rule into the quiet hunt. This is
+   the one real gap left in the hunt spec.
+5. **How hard the wind masks sound.** That it does is settled; the curve is
    not. The question that matters is whether a 20 m/s ridge should silence the
    player completely or merely halve the radius — complete silence makes high
    ground a free-movement zone and may be too strong, given scent is the thing
    meant to punish it.
-7. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
+6. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
    given; what counts as "a mountain" or "the shore" in metres of altitude and
    distance from the coast is not, and those thresholds decide how much of any
    given island plays as which zone. Worth setting by eye on a generated
    island with the wind field shown in the dev panel, rather than by guessing.
 
-8. **Which species actually fight which?** "Creatures fight each other" is
+7. **Which species actually fight which?** "Creatures fight each other" is
    settled and it drives trophy reassignment, but whether predators also
    fight each other, and whether a herd defends one of its own, is not. The
    ceratopsians already "charge when wounded rather than fleeing", so a herd
    that answers back is in keeping.
-9. **How does the player learn the trophy has been reassigned?** A target
+8. **How does the player learn the trophy has been reassigned?** A target
    dying off-screen and silently becoming a different animal would read as a
    bug. Probably wants a HUD line, which is a readability issue rather than
    decoration - see the visuals decision.
-10. **Is the 300 m investigation a single step or a persistent hunt?** Read as
-    one discrete 30 m move per shot, after which the creature resumes what it
-    was doing - that is what makes repeated fire the threat rather than any
-    single shot. Worth confirming, because a persistent approach would make
-    one shot nearly as bad as ten.

@@ -368,6 +368,17 @@ rather than a lost trophy. The player who fires at a Triceratops and does not
 finish it has not wasted a bullet — ammunition is unlimited — they have made
 a problem that is coming towards them.
 
+**A wounded animal calms down after about a minute**, exhausted. So the threat
+is real but bounded: breaking contact and staying hidden for a minute is a
+legitimate answer to something you failed to put down, which rewards
+disengaging instead of forcing every mistake to end in a fight.
+
+That timer matters more than it looks, because nothing respawns and nothing
+heals the island. Without it, every half-finished animal would stay hostile
+for the rest of the session and a long hunt would silently accumulate
+permanent enemies until the map became unplayable. A minute of fury followed
+by exhaustion keeps mistakes expensive without making them cumulative.
+
 ### Sound
 
 Noise is a function of how fast the player is moving and what they are moving
@@ -397,6 +408,15 @@ the player emits deliberately.
 towards where the shot came from.** They investigate rather than charge — they
 do not know what you are yet, only where the noise was.
 
+**Every shot also scatters benign creatures within 300 m, each moving 50–75 m
+away from it.** They do not investigate; they leave.
+
+**Both are per shot** — one discrete step each time the trigger is pulled,
+after which the creature resumes what it was doing. No single shot starts a
+pursuit. That is what makes *repeated* fire the threat rather than any
+individual round, and it is why a player who fires once and moves is in a
+different situation from one who empties a magazine where they stand.
+
 The arithmetic is deliberately legible: 300 m of alert radius closed 30 m at a
 time means **ten shots bring a predator from the edge of its hearing all the
 way to you**. Half a magazine. So rapid fire is not merely noisy in the
@@ -404,6 +424,15 @@ abstract, it is a countdown with a number the player can feel, and the
 difference between one carefully placed shot and a panicked burst is the
 difference between an animal that noticed something and an animal that is
 standing in front of you.
+
+And the two radii pull in opposite directions, which is the part worth having:
+**gunfire empties the island of everything harmless and fills it with
+everything dangerous.** A herbivore is 50–75 m further away per shot while a
+predator is 30 m nearer — so the prey leaves faster than the hunter arrives,
+and three or four rounds turn a living landscape into a funnel. For a
+hunt-and-survive run that is exactly the right pressure: shooting your way
+through the problem is an available strategy that visibly makes the island
+worse.
 
 This is what replaces scarce ammunition. Unlimited rounds with a 300 m price
 tag per trigger pull enforces restraint far better than a dwindling counter,
