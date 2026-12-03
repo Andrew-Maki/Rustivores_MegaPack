@@ -1,3 +1,4 @@
+| `e6aeb72` | Audio, synthesised in code — and M2 is complete |
 # Resume tomorrow
 
 Working notes for picking this up cold. Design rationale lives in
@@ -82,6 +83,7 @@ Local commits on `main`:
 | `151e2a0` | Four gait tiers for noise, via a squared speed term |
 | `1d470cb` | The hurry gait; shipped UI is Bevy UI, egui stays dev-only |
 | `9e27c95` | Behaviour and steering: the animals act on what they know |
+| `e6aeb72` | Audio, synthesised in code — and M2 is complete |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
