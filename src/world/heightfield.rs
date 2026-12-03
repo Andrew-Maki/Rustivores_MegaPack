@@ -671,8 +671,12 @@ impl Heightfield {
     }
 
     pub fn normal_at(&self, x: f32, z: f32) -> Vec3 {
-        let i = ((x - WORLD_MIN) / GRID_SPACING).round().clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
-        let j = ((z - WORLD_MIN) / GRID_SPACING).round().clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
+        let i = ((x - WORLD_MIN) / GRID_SPACING)
+            .round()
+            .clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
+        let j = ((z - WORLD_MIN) / GRID_SPACING)
+            .round()
+            .clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
         self.normal_at_grid(i, j)
     }
 
@@ -740,8 +744,12 @@ impl Heightfield {
 
     /// Classify the nearest grid sample to a world position.
     pub fn surface_at_world(&self, x: f32, z: f32, params: &TerrainParams) -> Surface {
-        let i = ((x - WORLD_MIN) / GRID_SPACING).round().clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
-        let j = ((z - WORLD_MIN) / GRID_SPACING).round().clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
+        let i = ((x - WORLD_MIN) / GRID_SPACING)
+            .round()
+            .clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
+        let j = ((z - WORLD_MIN) / GRID_SPACING)
+            .round()
+            .clamp(0.0, (GRID_VERTS - 1) as f32) as usize;
         self.surface_at_grid(i, j, params)
     }
 
@@ -832,7 +840,8 @@ mod tests {
 
         // And deeper than the plain ocean floor, or `bay_depth` is doing
         // nothing and the bite reads as a puddle.
-        let open_sea = Vec2::from_angle(bay.to_angle() + std::f32::consts::PI) * (WORLD_SIZE * 0.49);
+        let open_sea =
+            Vec2::from_angle(bay.to_angle() + std::f32::consts::PI) * (WORLD_SIZE * 0.49);
         assert!(
             field.height_at(bay.x, bay.y) < field.height_at(open_sea.x, open_sea.y),
             "bay floor {} m should sit below the open seabed {} m",
@@ -895,7 +904,9 @@ mod tests {
             ..TerrainParams::default()
         };
         let field = Heightfield::generate(&params);
-        let lake = *field.lake().expect("seed 2 rolls no volcano, so it has a lake");
+        let lake = *field
+            .lake()
+            .expect("seed 2 rolls no volcano, so it has a lake");
 
         assert!(
             field.height_at(lake.center.x, lake.center.y) < lake.surface,

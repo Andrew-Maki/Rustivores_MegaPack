@@ -157,8 +157,7 @@ fn apply_sky(
             elevation.sin(),
             elevation.cos() * bearing.cos(),
         );
-        *transform =
-            Transform::from_translation(direction * 100.0).looking_at(Vec3::ZERO, Vec3::Y);
+        *transform = Transform::from_translation(direction * 100.0).looking_at(Vec3::ZERO, Vec3::Y);
         *config = cascades(&params);
     }
 

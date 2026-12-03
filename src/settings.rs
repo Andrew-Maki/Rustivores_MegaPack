@@ -299,7 +299,7 @@ fn service_requests(
             quality: Quality::default(),
             terrain: terrain.clone(),
             foliage: foliage.clone(),
-        grass: grass.clone(),
+            grass: grass.clone(),
             lava: lava.clone(),
             sky: sky.clone(),
             player: player.clone(),
@@ -318,7 +318,7 @@ fn service_requests(
             Some(settings) => {
                 *terrain = settings.terrain;
                 *foliage = settings.foliage;
-        *grass = settings.grass;
+                *grass = settings.grass;
                 *lava = settings.lava;
                 *sky = settings.sky;
                 *player = settings.player;

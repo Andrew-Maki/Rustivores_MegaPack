@@ -45,7 +45,6 @@ pub struct FoliageParams {
     /// Distance past which undergrowth stops being drawn. Ferns are dense and
     /// individually small, so drawing them to the horizon is wasted work.
     pub undergrowth_draw_distance: f32,
-
 }
 
 impl Default for FoliageParams {
@@ -62,7 +61,6 @@ impl Default for FoliageParams {
             max_tree_steepness: 0.38,
             clearing_radius: 11.0,
             undergrowth_draw_distance: 150.0,
-
         }
     }
 }
@@ -167,7 +165,6 @@ pub(super) fn scatter(
         ..default()
     });
 
-
     let treeline = terrain.max_altitude * params.treeline_fraction;
     let clearing = drop_zone.xz();
     let mut stats = ScatterStats::default();
@@ -181,8 +178,7 @@ pub(super) fn scatter(
             }
 
             // Jitter off the lattice, or the forest reads as an orchard.
-            let Some((x, z, y)) = candidate(field, i, j, params.tree_spacing, 0x1111)
-            else {
+            let Some((x, z, y)) = candidate(field, i, j, params.tree_spacing, 0x1111) else {
                 continue;
             };
 
@@ -263,8 +259,7 @@ pub(super) fn scatter(
                 continue;
             }
 
-            let Some((x, z, y)) = candidate(field, i, j, params.fern_spacing, 0xa1a1)
-            else {
+            let Some((x, z, y)) = candidate(field, i, j, params.fern_spacing, 0xa1a1) else {
                 continue;
             };
 
@@ -322,8 +317,7 @@ pub(super) fn scatter(
                 continue;
             }
 
-            let Some((x, z, y)) = candidate(field, i, j, params.rock_spacing, 0x6666)
-            else {
+            let Some((x, z, y)) = candidate(field, i, j, params.rock_spacing, 0x6666) else {
                 continue;
             };
             if y < 1.0 {
@@ -370,4 +364,3 @@ pub(super) fn candidate(
 
     Some((x, z, field.height_at(x, z)))
 }
-

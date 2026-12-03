@@ -281,10 +281,7 @@ impl Plugin for DevToolsPlugin {
             .and_then(|value| value.parse::<u32>().ok())
         {
             info!("--seed: generating island {seed}");
-            app.insert_resource(TerrainParams {
-                seed,
-                ..default()
-            });
+            app.insert_resource(TerrainParams { seed, ..default() });
         }
 
         if has("--shot") {
@@ -310,10 +307,7 @@ impl Plugin for DevToolsPlugin {
             .and_then(|value| value.parse::<usize>().ok())
         {
             info!("--creatures: placing {count}");
-            app.insert_resource(CreatureParams {
-                count,
-                ..default()
-            });
+            app.insert_resource(CreatureParams { count, ..default() });
         }
         if has("--bare") {
             info!("--bare: no trees, ferns, boulders or grass");
@@ -432,7 +426,14 @@ fn benchmark(
     let resolution = windows
         .iter()
         .next()
-        .map(|w| format!("{}x{} {:?}", w.physical_width(), w.physical_height(), w.present_mode))
+        .map(|w| {
+            format!(
+                "{}x{} {:?}",
+                w.physical_width(),
+                w.physical_height(),
+                w.present_mode
+            )
+        })
         .unwrap_or_else(|| "unknown".into());
 
     info!("");
@@ -513,7 +514,12 @@ fn benchmark(
 
 /// The path itself, kept separate so the phases read as a description of what
 /// is being stressed rather than as camera maths.
-fn benchmark_path(phase: usize, elapsed: f32, field: &Heightfield, eye_height: f32) -> (Vec3, Vec3) {
+fn benchmark_path(
+    phase: usize,
+    elapsed: f32,
+    field: &Heightfield,
+    eye_height: f32,
+) -> (Vec3, Vec3) {
     match phase {
         // Warm-up: sit at the drop zone looking out.
         0 => {
@@ -530,7 +536,11 @@ fn benchmark_path(phase: usize, elapsed: f32, field: &Heightfield, eye_height: f
             let ahead = here + heading * 40.0;
             (
                 Vec3::new(here.x, field.height_at(here.x, here.y) + eye_height, here.y),
-                Vec3::new(ahead.x, field.height_at(ahead.x, ahead.y) + eye_height, ahead.y),
+                Vec3::new(
+                    ahead.x,
+                    field.height_at(ahead.x, ahead.y) + eye_height,
+                    ahead.y,
+                ),
             )
         }
         // Airborne: orbit the island so most of it is on screen at once, which
@@ -675,7 +685,10 @@ fn frame_lake(
         }
     }
 
-    let spot = best.map_or(site.center + Vec2::from_angle(2.1) * site.radius, |(_, s)| s);
+    let spot = best.map_or(
+        site.center + Vec2::from_angle(2.1) * site.radius,
+        |(_, s)| s,
+    );
 
     let eye = Vec3::new(spot.x, field.height_at(spot.x, spot.y) + 8.0, spot.y);
     let target = Vec3::new(site.center.x, site.surface, site.center.y);
@@ -938,7 +951,10 @@ fn regen_test(
     state.shot_pending = true;
     state.next_at = now + 0.75;
 
-    terrain.seed = terrain.seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+    terrain.seed = terrain
+        .seed
+        .wrapping_mul(1_664_525)
+        .wrapping_add(1_013_904_223);
     rebuild.requested = true;
     info!("--regen-test: rebuilding with seed {}", terrain.seed);
 }

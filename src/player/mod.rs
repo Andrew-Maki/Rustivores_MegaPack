@@ -110,10 +110,7 @@ impl Plugin for PlayerPlugin {
             // PostStartup so the world builder has run and we can pick a spawn
             // point that is actually on dry land.
             .add_systems(PostStartup, spawn_player)
-            .add_systems(
-                PostStartup,
-                grab_cursor.run_if(move || interactive),
-            )
+            .add_systems(PostStartup, grab_cursor.run_if(move || interactive))
             .add_systems(
                 Update,
                 (
@@ -143,8 +140,10 @@ fn spawn_player(mut commands: Commands, drop_zone: Res<DropZone>, params: Res<Pl
             far: 4000.0,
             ..default()
         }),
-        Transform::from_translation(spawn + Vec3::Y * params.stand_eye_height)
-            .looking_at(spawn + Vec3::new(0.0, params.stand_eye_height, -10.0), Vec3::Y),
+        Transform::from_translation(spawn + Vec3::Y * params.stand_eye_height).looking_at(
+            spawn + Vec3::new(0.0, params.stand_eye_height, -10.0),
+            Vec3::Y,
+        ),
         Player {
             yaw: 0.0,
             pitch: 0.0,
@@ -156,7 +155,10 @@ fn spawn_player(mut commands: Commands, drop_zone: Res<DropZone>, params: Res<Pl
         Name::new("Player"),
     ));
 
-    info!("Player spawned at {:.0}, {:.0}, {:.0}", spawn.x, spawn.y, spawn.z);
+    info!(
+        "Player spawned at {:.0}, {:.0}, {:.0}",
+        spawn.x, spawn.y, spawn.z
+    );
 }
 
 pub fn grab_cursor(cursor: Single<&mut CursorOptions, With<PrimaryWindow>>) {
@@ -213,8 +215,7 @@ fn look(
     player.yaw -= delta.x * params.look_sensitivity;
     player.pitch = (player.pitch - delta.y * params.look_sensitivity).clamp(-1.54, 1.54);
 
-    transform.rotation =
-        Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
+    transform.rotation = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
 }
 
 fn movement(
@@ -319,7 +320,9 @@ fn movement(
     player.eye_height += (target_eye - player.eye_height) * (12.0 * dt).min(1.0);
 
     // Wading is allowed, but you cannot sink below the seabed.
-    let ground = field.height_at(position.x, position.z).max(-terrain.ocean_depth);
+    let ground = field
+        .height_at(position.x, position.z)
+        .max(-terrain.ocean_depth);
     let floor = ground + player.eye_height;
 
     if position.y <= floor {

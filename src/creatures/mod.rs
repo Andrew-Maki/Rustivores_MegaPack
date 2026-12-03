@@ -27,9 +27,9 @@ use serde::{Deserialize, Serialize};
 use std::f32::consts::TAU;
 
 use crate::util::{hash3, unit};
+use crate::world::WorldEntity;
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
-use crate::world::WorldEntity;
 
 /// Shape, gait and population of the island's creatures.
 ///
@@ -428,7 +428,11 @@ fn skeleton(params: &CreatureParams) -> Vec<Bone> {
     for segment in 0..3usize {
         bones.push(Bone {
             limb: Limb::Tail(segment as u8),
-            parent: if segment == 0 { Some(0) } else { Some(bones.len() - 1) },
+            parent: if segment == 0 {
+                Some(0)
+            } else {
+                Some(bones.len() - 1)
+            },
             translation: if segment == 0 {
                 Vec3::ZERO
             } else {
@@ -759,7 +763,12 @@ mod tests {
             let position = parent_position + parent_rotation * bone.translation;
             let rotation = parent_rotation * bone.rest;
             global.push((position, rotation));
-            out.push((bone.limb, bone.part, position, position + rotation * bone.tip));
+            out.push((
+                bone.limb,
+                bone.part,
+                position,
+                position + rotation * bone.tip,
+            ));
         }
 
         out

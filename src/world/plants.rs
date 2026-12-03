@@ -287,7 +287,10 @@ pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
         let layer_height = height * 0.34 * (1.0 - f * 0.45);
         let layer_radius = radius * (1.0 - f * 0.62);
 
-        let apex = builder.push(Vec3::new(0.0, base_y + layer_height, 0.0), Vec2::new(0.5, 1.0));
+        let apex = builder.push(
+            Vec3::new(0.0, base_y + layer_height, 0.0),
+            Vec2::new(0.5, 1.0),
+        );
 
         let rim: Vec<u32> = (0..SIDES)
             .map(|side| {
@@ -310,4 +313,3 @@ pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
 
     builder.build()
 }
-

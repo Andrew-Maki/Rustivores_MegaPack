@@ -25,11 +25,11 @@ use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::devtools;
 use crate::player::{self, PlayerParams, PlayerVitals, UiFocus};
+use crate::settings::{Quality, SettingsIo};
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::{GrassParams, GrassPatch};
 use crate::world::heightfield::{LakeParams, TerrainParams, VolcanoParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
-use crate::settings::{Quality, SettingsIo};
 use crate::world::terrain::{DropZone, TerrainRenderParams};
 use bevy::ecs::system::SystemParam;
 
@@ -70,27 +70,24 @@ impl Plugin for DevPanelPlugin {
         // run can show it: `cargo run -- --shot --dev-panel`.
         let open = std::env::args().any(|arg| arg == "--dev-panel");
 
-        app.insert_resource(DevPanel {
-            open,
-            ..default()
-        })
-        .add_plugins(WorldInspectorPlugin::default().run_if(inspector_shown))
-        // Before the player's own Escape handling, so that closing the
-        // panel with Escape does not also re-grab the mouse. `report_focus`
-        // comes first so the controller sees this frame's egui state.
-        .add_systems(
-            Update,
-            (report_focus, toggle_panel)
-                .chain()
-                .before(player::toggle_cursor),
-        )
-        .add_systems(
-            PostStartup,
-            // After the player grabs the cursor, so an initially open panel
-            // ends up with a usable pointer.
-            release_cursor.after(player::grab_cursor).run_if(panel_open),
-        )
-        .add_systems(EguiPrimaryContextPass, panel_ui.run_if(panel_open));
+        app.insert_resource(DevPanel { open, ..default() })
+            .add_plugins(WorldInspectorPlugin::default().run_if(inspector_shown))
+            // Before the player's own Escape handling, so that closing the
+            // panel with Escape does not also re-grab the mouse. `report_focus`
+            // comes first so the controller sees this frame's egui state.
+            .add_systems(
+                Update,
+                (report_focus, toggle_panel)
+                    .chain()
+                    .before(player::toggle_cursor),
+            )
+            .add_systems(
+                PostStartup,
+                // After the player grabs the cursor, so an initially open panel
+                // ends up with a usable pointer.
+                release_cursor.after(player::grab_cursor).run_if(panel_open),
+            )
+            .add_systems(EguiPrimaryContextPass, panel_ui.run_if(panel_open));
     }
 }
 

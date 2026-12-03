@@ -95,8 +95,8 @@ pub(super) fn spawn_chunks(
 
     for cj in 0..CHUNKS_PER_SIDE {
         for ci in 0..CHUNKS_PER_SIDE {
-            let lods =
-                LOD_STRIDES.map(|stride| meshes.add(build_chunk_mesh(field, params, ci, cj, stride)));
+            let lods = LOD_STRIDES
+                .map(|stride| meshes.add(build_chunk_mesh(field, params, ci, cj, stride)));
 
             let half = CHUNK_CELLS as f32 * GRID_SPACING * 0.5;
             let center_x = WORLD_MIN + ci as f32 * CHUNK_CELLS as f32 * GRID_SPACING + half;
@@ -188,12 +188,15 @@ fn build_chunk_mesh(
 
     // RENDER_WORLD only: nothing CPU-side queries these meshes, because
     // collision and placement sample the heightfield directly instead.
-    Mesh::new(PrimitiveTopology::TriangleList, RenderAssetUsages::RENDER_WORLD)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
-        .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
-        .with_inserted_indices(Indices::U32(indices))
+    Mesh::new(
+        PrimitiveTopology::TriangleList,
+        RenderAssetUsages::RENDER_WORLD,
+    )
+    .with_inserted_attribute(Mesh::ATTRIBUTE_POSITION, positions)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_NORMAL, normals)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_COLOR, colors)
+    .with_inserted_attribute(Mesh::ATTRIBUTE_UV_0, uvs)
+    .with_inserted_indices(Indices::U32(indices))
 }
 
 /// Smooth low-frequency value noise over the terrain grid, in 0..1.
@@ -216,8 +219,7 @@ fn patch_tint(gi: usize, gj: usize) -> f32 {
     let sx = tx * tx * (3.0 - 2.0 * tx);
     let sz = tz * tz * (3.0 - 2.0 * tz);
 
-    let corner =
-        |di: i32, dj: i32| unit(hash_grid(x0 as i32 + di, z0 as i32 + dj, 0x51ed_2b07));
+    let corner = |di: i32, dj: i32| unit(hash_grid(x0 as i32 + di, z0 as i32 + dj, 0x51ed_2b07));
 
     let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * sx;
     let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * sx;

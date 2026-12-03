@@ -8,7 +8,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::util::{hash3, hash_grid, unit};
+use crate::util::{hash_grid, hash3, unit};
 
 use super::WorldEntity;
 use super::heightfield::{Heightfield, VolcanoSite};

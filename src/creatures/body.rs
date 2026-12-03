@@ -170,8 +170,8 @@ pub fn head(length: f32, radius: f32) -> Mesh {
     );
 
     // Jaw, dropped under the skull and angled down so the mouth is ajar.
-    let jaw = Mat4::from_translation(Vec3::new(0.0, -radius * 0.42, 0.0))
-        * Mat4::from_rotation_x(0.16);
+    let jaw =
+        Mat4::from_translation(Vec3::new(0.0, -radius * 0.42, 0.0)) * Mat4::from_rotation_x(0.16);
     tube(
         &mut builder,
         jaw,
