@@ -84,8 +84,12 @@ cargo run
 ```
 
 Expect a window, a green 3 km island with palms and conifers, 60–70 fps, and
-an NVIDIA RTX A2000 adapter line in the HUD. The island builds in ~260 ms:
-576 chunks, around 20,000 foliage entities and the distance-to-coast field.
+an NVIDIA RTX A2000 adapter line in the HUD. The island builds in **260–380 ms**
+— 576 chunks, around 20,000 foliage entities and the distance-to-coast field,
+of which the distance transform is a measured 11.8 ms. The recorded figure was
+~220 ms before today, and the spread between runs of the same seed is wider
+than the difference, so do not read a regression into it without measuring
+repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
 **22** tests — 9 on island generation and its coast field, 7 on the creature's
 anatomy and limb proportions, and 6 on wind.
@@ -303,8 +307,9 @@ what matters for picking the work up:
   mapping the sun already used. Do not restate it anywhere; the creature pass
   lost an hour to exactly this kind of duplicated convention.
 - **Coast distance is a chamfer distance transform**, two sweeps over the
-  768² grid at build time, computed *after* the lake is dug so a lake shore and
-  a crescent's bay count as coast. Both sweeps are needed — the forward one
+  768² grid at build time (measured at 11.8 ms), computed *after* the lake is
+  dug so a lake shore and a crescent's bay count as coast. Both sweeps are
+  needed — the forward one
   alone only sees water up and to the left, which would report every
   west-facing beach as deep inland. There is a test for that, too.
 - **The dev panel's wind map is a cached texture, not drawn each frame.** The

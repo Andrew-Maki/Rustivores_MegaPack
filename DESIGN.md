@@ -335,8 +335,8 @@ settled provisionally:
 
 - **Distance-to-coast is a second grid beside the heights,** computed by a
   two-pass chamfer distance transform at island build time and carved *after*
-  the lake, so a lake shore and a crescent's bay both count as coast. Costs
-  a few milliseconds of a ~260 ms island build.
+  the lake, so a lake shore and a crescent's bay both count as coast. Measured
+  at **11.8 ms** of a ~320 ms island build.
 - **The three thresholds** — how far inland shelter begins, and what counts as
   a mountain — were never specified. They are `shelter_distance` 180 m,
   `exposed_altitude` 100 m and `mountain_altitude` 215 m, set by eye against
