@@ -30,7 +30,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::creatures::behaviour::{Act, Behaviour, Temperament};
+use crate::creatures::behaviour::{Act, Activity, Behaviour, Temperament};
 use crate::creatures::{Creature, CreatureParams};
 use crate::perception::{PerceptionParams, Senses};
 use crate::player::{Player, PlayerParams, PlayerVitals};
@@ -276,6 +276,35 @@ struct AttackTest {
 /// notice, close, warn and bite twice.
 const ATTACK_TEST_SECONDS: f32 = 25.0;
 
+/// Drives `--predation-test`: put prey near predators and watch what happens.
+///
+/// On a real island this is rare — 25 animals over 3 km, a predator noticing
+/// prey at 120 m, closing, and catching it unaware. A nineteen-second
+/// benchmark saw no kills at all, which is the correct *ecology* and a useless
+/// *test*. So this moves the herd together and reports the loop: hunt, kill,
+/// carcass, feed, carcass finished, move on.
+///
+/// It exists because that loop is the most valuable thing in the simulation —
+/// a carcass is a place the player can learn — and it is entirely invisible
+/// unless something forces an encounter.
+#[derive(Resource)]
+struct PredationTest {
+    gathered: bool,
+    started: f32,
+    /// Seconds of progress already reported.
+    reported: f32,
+    kills: usize,
+    /// Population last frame, for spotting a kill.
+    alive: usize,
+    /// Highest number of animals seen eating at once, which is the other half
+    /// of what this checks: grazing has to actually happen.
+    most_eating: usize,
+}
+
+/// Long enough for a predator to cross sixty metres, catch something and work
+/// through a few meals.
+const PREDATION_TEST_SECONDS: f32 = 70.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -284,7 +313,22 @@ const ATTACK_TEST_SECONDS: f32 = 25.0;
 /// whatever they were doing until the process exits — which is exactly what it
 /// did before this existed.
 pub fn is_automated() -> bool {
-    has_flag("--shot") || has_flag("--regen-test") || has_flag("--lava-test") || is_benchmark()
+    // Every flag that drives itself and exits on its own. New self-tests go
+    // here as they are written, or they take the human's mouse and speakers
+    // for as long as they run — which the perception, behaviour, attack and
+    // predation tests all did until this list caught up with them.
+    [
+        "--shot",
+        "--regen-test",
+        "--lava-test",
+        "--perception-test",
+        "--behaviour-test",
+        "--attack-test",
+        "--predation-test",
+    ]
+    .iter()
+    .any(|flag| has_flag(flag))
+        || is_benchmark()
 }
 
 /// `--benchmark` needs the window and the renderer configured before the app is
@@ -312,6 +356,31 @@ pub fn forced_quality() -> Option<crate::settings::Quality> {
         Some(quality) => Some(quality),
         None => {
             warn!("--quality {name} is not one of low, medium, high");
+            None
+        }
+    }
+}
+
+/// `--prey-share <0..1>` makes a share of the herd behave as prey.
+///
+/// Predation needs a predator and prey on the same island, and there is one
+/// species — so without this the rule the behaviour layer now turns on cannot
+/// be watched at all. `--prey-share 0.6 --creatures 25` gives ten predators
+/// and fifteen herbivores to hunt them.
+///
+/// A development affordance, like the panel slider it drives, and it goes away
+/// when species become data.
+pub fn forced_prey_share() -> Option<f32> {
+    let args: Vec<String> = std::env::args().collect();
+    let index = args.iter().position(|arg| arg == "--prey-share")?;
+
+    match args
+        .get(index + 1)
+        .and_then(|value| value.parse::<f32>().ok())
+    {
+        Some(share) => Some(share.clamp(0.0, 1.0)),
+        None => {
+            warn!("--prey-share wants a fraction, e.g. --prey-share 0.5");
             None
         }
     }
@@ -642,6 +711,17 @@ impl Plugin for DevToolsPlugin {
             })
             // After the decision has been made this frame, not before it.
             .add_systems(Update, behaviour_test.after(crate::creatures::Deciding));
+        }
+        if has("--predation-test") {
+            app.insert_resource(PredationTest {
+                gathered: false,
+                started: 0.0,
+                reported: 0.0,
+                kills: 0,
+                alive: 0,
+                most_eating: 0,
+            })
+            .add_systems(Update, predation_test.after(crate::creatures::Deciding));
         }
         if has("--attack-test") {
             app.insert_resource(AttackTest {
@@ -1153,6 +1233,133 @@ fn behaviour_test(
 
     state.phase += 1;
     state.started = now;
+}
+
+/// Gather the herd, then report the predation loop as it runs.
+fn predation_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    params: Res<CreatureParams>,
+    mut state: ResMut<PredationTest>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: Query<(&mut Transform, &Behaviour), With<Creature>>,
+    player: Single<&mut Transform, (With<Player>, Without<Creature>)>,
+) {
+    let now = time.elapsed_secs();
+    if now < 1.0 {
+        return;
+    }
+
+    if !state.gathered {
+        state.gathered = true;
+        state.started = now;
+
+        // The hunter goes to the far corner. A predator would rather have a
+        // human than a herbivore, and this test is about the herbivores.
+        let mut hunter = player.into_inner();
+        hunter.translation = Vec3::new(1300.0, 400.0, 1300.0);
+
+        // Where the predators are, then the prey moved in among them.
+        let dens: Vec<Vec3> = animals
+            .iter()
+            .filter(|(_, b)| b.temperament == Temperament::Dangerous)
+            .map(|(at, _)| at.translation)
+            .collect();
+        if dens.is_empty() {
+            warn!("--predation-test: no predators — pass --prey-share below 1.0");
+            exit.write(AppExit::Success);
+            return;
+        }
+
+        let mut moved = 0usize;
+        for (index, (mut at, behaviour)) in animals.iter_mut().enumerate() {
+            if behaviour.temperament != Temperament::Benign {
+                continue;
+            }
+            let den = dens[index % dens.len()];
+            let offset = Vec2::from_angle(index as f32 * 1.7) * 45.0;
+            let spot = den.xz() + offset;
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + params.leg_length,
+                spot.y,
+            );
+            moved += 1;
+        }
+
+        // Counted from here, not from `usize::MAX` — which is what the first
+        // version did, and it reported 18446744073709551590 kills.
+        state.alive = animals.iter().count();
+
+        info!(
+            "--predation-test: {} predators, {moved} prey moved to within 45 m of one. \
+             Hunter sent to the far corner. Watching for {PREDATION_TEST_SECONDS:.0} s.",
+            dens.len(),
+        );
+        return;
+    }
+
+    let alive = animals.iter().count();
+    let prey = animals
+        .iter()
+        .filter(|(_, b)| b.temperament == Temperament::Benign)
+        .count();
+    let eating = animals.iter().filter(|(_, b)| b.unaware()).count();
+    state.most_eating = state.most_eating.max(eating);
+
+    // A kill is an animal that is no longer there. Counted by watching the
+    // population rather than by plumbing an event through, because the
+    // population dropping is the thing that actually matters and it cannot be
+    // faked.
+    if alive < state.alive {
+        state.kills += state.alive - alive;
+    }
+    state.alive = alive;
+
+    // Every few seconds, what the herd is doing and how close anything has
+    // got. Two failed runs were spent guessing at why no kill happened; this
+    // is cheaper than a third.
+    if now - state.started > state.reported + 10.0 {
+        state.reported += 10.0;
+
+        let mut closest = f32::MAX;
+        for (hunter, predator) in animals.iter() {
+            if predator.temperament != Temperament::Dangerous {
+                continue;
+            }
+            for (target, quarry) in animals.iter() {
+                if quarry.temperament == Temperament::Benign {
+                    closest = closest.min(hunter.translation.distance(target.translation));
+                }
+            }
+        }
+
+        info!(
+            "--predation-test: t+{:.0}s  {}  ·  closest predator to prey {:.1} m",
+            now - state.started,
+            Activity::tally(animals.iter().map(|(_, b)| b)).summary(),
+            closest,
+        );
+    }
+
+    if now - state.started > PREDATION_TEST_SECONDS {
+        info!(
+            "--predation-test: {alive} animals left, {prey} of them prey. \
+             {} were eating at once at the peak.",
+            state.most_eating,
+        );
+        if state.most_eating == 0 {
+            warn!("--predation-test: FAIL — nothing ever stopped to eat.");
+        } else if state.kills == 0 {
+            warn!(
+                "--predation-test: FAIL — nothing was taken in \
+                 {PREDATION_TEST_SECONDS:.0} s with prey at 45 m."
+            );
+        } else {
+            info!("--predation-test: {} taken. The loop works.", state.kills);
+        }
+        exit.write(AppExit::Success);
+    }
 }
 
 /// Stand in front of a predator and report the attack as it unfolds.

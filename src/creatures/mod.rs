@@ -347,6 +347,7 @@ impl Plugin for CreaturesPlugin {
                     maintain_herd,
                     behaviour::decide_and_move,
                     behaviour::strike_the_hunter,
+                    behaviour::hunt_the_herd,
                     animate,
                 )
                     .chain()
@@ -433,6 +434,7 @@ fn maintain_herd(
         // being territorial keeps them there.
         commands.entity(entity).insert(behaviour::Behaviour::roll(
             &behaviour_params,
+            params.temperament,
             spot,
             index as u32,
         ));

@@ -1119,6 +1119,75 @@ fn panel_ui(
                     );
 
                     ui.add_space(4.0);
+                    ui.label(
+                        "eating. Grazing is what makes an animal unaware, which is the only \
+                         reason an ambush can succeed — and a carcass is a place a predator \
+                         returns to, which is what makes one predictable.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.graze_interval,
+                        2.0..=180.0,
+                        "eats every",
+                        " s",
+                    );
+                    slide(ui, &mut acts.graze_seconds, 1.0..=60.0, "grazes for", " s");
+                    slide(ui, &mut acts.feed_seconds, 1.0..=120.0, "feeds for", " s");
+                    slide(ui, &mut acts.carcass_meals, 1..=20, "meals per carcass", "");
+                    slide(
+                        ui,
+                        &mut acts.grazing_alertness,
+                        0.0..=1.0,
+                        "head-down, notices within this much of the scatter radius",
+                        "",
+                    );
+                    slide(ui, &mut acts.ambush_seconds, 0.0..=30.0, "head start", " s");
+                    ui.label(format!(
+                        "so a feeding animal lets a predator reach {:.0} m, and is then run \
+                         down for {:.0} s — which at a {:.1} m/s speed advantage closes \
+                         {:.0} m",
+                        acts.scatter_radius * acts.grazing_alertness,
+                        acts.ambush_seconds,
+                        creatures.params.charge_speed * 0.15,
+                        acts.ambush_seconds * creatures.params.charge_speed * 0.15,
+                    ));
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "wounded: any animal, herbivores included, and only while it can see \
+                         or smell you. Slower, which is how 'unable to get away' works.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.wounded_seconds,
+                        1.0..=300.0,
+                        "stays furious",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.wounded_speed,
+                        0.05..=1.0,
+                        "keeps this much speed",
+                        "",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "DEV ONLY: with one species there is no way to have a predator and \
+                         prey on the same island, so predation cannot be watched. This makes \
+                         a share of the herd behave as prey. It goes away when species \
+                         become data.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.prey_share,
+                        0.0..=1.0,
+                        "of the herd is prey",
+                        "",
+                    );
+
+                    ui.add_space(4.0);
                     ui.label("prey: flight distance is rolled per animal, not per species");
                     slide(
                         ui,

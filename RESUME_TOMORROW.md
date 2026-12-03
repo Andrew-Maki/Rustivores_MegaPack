@@ -126,7 +126,7 @@ than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
 **60** tests — 9 on island generation and its coast field, 8 on the creature's
-anatomy and proportions, 8 on wind, 8 on perception, 6 on behaviour, 4 on
+anatomy and proportions, 8 on wind, 8 on perception, 12 on behaviour and predation, 4 on
 steering, 3 on the player's gaits, 7 on synthesised audio and the mix, and 4
 on how the benchmark decides a run passed.
 
@@ -164,6 +164,8 @@ cargo run -- --wind 225        # pin the wind, which is otherwise rolled per run
 cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
 cargo run -- --perception-test  # prove the three senses still work, then exit
 cargo run -- --behaviour-test   # prove predators close and prey leaves, then exit
+cargo run -- --attack-test     # close, warn, charge, bite, until dead
+cargo run -- --predation-test --creatures 25 --prey-share 0.5  # the kill loop
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -479,6 +481,44 @@ DESIGN.md, "Behaviour, as built"; what matters for picking it up:
    split the world params already make, one level down. `--behaviour-test`
    found it by losing the animal it was testing the moment it flipped the
    temperament.
+
+### Predation, and three ways I got Andrew's rule wrong
+
+Built 2026-12-03. The rule: "a carnivore could kill a herbivore if it was
+unaware of the carnivore and the predator could overtake it. Or if it was
+wounded and unable to get away." Simple to read, and it took four runs of
+`--predation-test` to actually produce a kill. **Read this before touching
+any of these numbers**, because each failure looked like working code.
+
+1. **A grazing animal still scattered at the full 100 m**, so being head-down
+   never made it unaware and no unwounded animal was ever catchable.
+   `grazing_alertness` is the fix: head down, it notices at a tenth of that.
+2. **Unawareness was tested at the moment of contact.** By then every
+   ambushed animal is sprinting and alert, so the check could never pass —
+   "could overtake it" only means anything if the prey is *running*. So
+   unawareness is tested when the predator commits and `ambushed_for` carries
+   it through the chase.
+3. **Predators stalked their prey at 2.3 m/s.** An alert herbivore bolts at
+   100 m, so the predator has to cross most of that *inside* a twelve-second
+   graze — forty seconds at a stalk, nine at a charge. It **runs at prey and
+   creeps at people**, which is also the right behaviour: a human's attention
+   is the thing being managed, a herbivore's head start is not.
+
+The symptom of all three was identical and misleading: predators trailing
+1.1 m behind prey indefinitely, which reads as a broken strike rule. What
+found it was adding a periodic activity tally and a closest-pair distance to
+the test — two runs were wasted theorising first.
+
+**The loop now runs**: hunt, pounce, kill, carcass, feed, and the carcass
+outlasting several visits. A carcass is deliberately longer-lived than the
+70 s test window, so the test checks kills and feeding rather than a carcass
+being finished.
+
+`--prey-share <0..1>` and the panel's prey-share slider are **development
+affordances** that make a fraction of the herd behave as prey. With one
+species there is otherwise no way to have predator and prey on the same
+island, so none of this would be observable. Both default to 0 and both go
+away when species become data.
 
 ### Audio, and the one thing no test can check
 

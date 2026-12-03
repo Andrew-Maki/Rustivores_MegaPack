@@ -1099,6 +1099,45 @@ last one" ending work.
   benefit, and a predator will take a herbivore — including the one the player
   came for.
 
+#### But a predator does not simply get its kill
+
+Andrew, 2026-12-03: "A carnivore could kill a herbivore if it was unaware of
+the carnivore and the predator could overtake it. Or if it was wounded and
+unable to get away."
+
+So predation has two routes and neither is automatic:
+
+1. **Ambush** — the prey had not noticed, and the predator was fast enough.
+2. **The wounded** — it noticed, but could not get away.
+
+This is the rule that makes everything else pay off, and it does it without a
+single new system:
+
+- **Being alert is a herbivore's survival mechanism**, which is exactly what
+  the perception system already models. An alert herd is a safe herd. The 100 m
+  scatter stops being atmosphere and becomes the thing that keeps them alive.
+- **Grazing is what makes an ambush possible.** A feeding animal has its head
+  down and does not notice — so the two rules Andrew gave in consecutive
+  breaths combine into the ambush mechanism, with nothing invented in between.
+  A grazing animal is a vulnerable animal, which is also precisely what makes
+  it a stalkable one for the player.
+- **Relative speed decides the chase**, so the roster writes its own outcomes:
+  the light fast herbivores outrun most things, and the heavy armoured ones —
+  Stegosaurus, Ankylosaurus, Triceratops — cannot and must rely on being
+  unkillable instead. Nobody has to script who eats whom.
+- **And the player's careless shot rings a dinner bell.** A wounded animal is
+  one that cannot get away, so wounding something and failing to finish it does
+  not merely make an angry animal — it makes a predator's meal, while the shot
+  itself has already pulled every predator within 300 m thirty metres closer.
+  The hunter's mistakes are what stock the island with carcasses, and carcasses
+  are what make predators predictable. That loop closes itself.
+
+**Two derivations rather than instructions**, flagged as mine so they can be
+overruled: that a **wounded animal moves slower** is how "unable to get away"
+has to work mechanically; and that **some herbivores are faster than some
+carnivores** is what makes the first route a real contest rather than a
+formality.
+
 #### Feeding, and what a carcass is
 
 Andrew, 2026-12-03: "Herbivores do stop and eat on a regular basis. A carnivore
