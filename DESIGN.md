@@ -952,18 +952,83 @@ to lose, so a predator taking something is a lost opportunity rather than a
 changed objective, and the hunt only becomes a survival run if the island runs
 out of animals entirely.
 
+#### The animal radar: an assist, off by default
+
+Andrew, 2026-12-03: "Can we have a radar on the HUD that shows all the animals
+if the user is new and struggling. I mean sure a skilled user could turn that
+on but the only one they are cheating is themselves. It would be a toggle
+somewhere."
+
+**Yes, and it is an accessibility toggle rather than a game system.** It shows
+every animal on the island regardless of loadout, it is **off by default**, and
+turning it on costs the player nothing.
+
+This supersedes nothing — it sits *outside* the rules below rather than
+replacing them, and the distinction is worth being precise about because the
+two would otherwise read as contradictory:
+
+| | The minimap | The radar assist |
+| --- | --- | --- |
+| What it is | **Gear.** A loadout choice | **A difficulty setting.** Outside the game's economy |
+| Contacts | Only what your detection gear earns | Everything, free |
+| Default | You bring it or you do not | Off |
+
+So "contact fidelity depends on which detection gear you brought" still governs
+the *game*; the radar is a player deciding to turn the game's information
+economy off. Both exist, and the gear path stays meaningful for anyone who
+leaves the assist alone.
+
+**"The only one they are cheating is themselves" is the governing principle,**
+and it settles the questions that usually get this wrong: no achievement
+gating, no "assists were used" marker, no separate progression. **Trophies
+count normally with the radar on.** A player who needs it to finish a hunt has
+finished a hunt.
+
+**It should show what the animals *know*, not only where they are.** This is
+the one place I would push beyond the request, because it is nearly free and it
+changes what the feature is for. A struggling player's real problem is not
+"where are the animals" — it is *"why does everything run away before I get
+near it"*. A radar that marks which animals currently smell, hear or see the
+player, next to the wind direction, answers that directly: you watch a
+contact turn hostile as you cross the wind, and the rule teaches itself.
+
+That makes it a tutor rather than a crutch, and a tutor is a thing players
+switch off. The data already exists — `perception::Senses` holds exactly this
+per animal — and the dev panel's wind map already draws it, so the
+player-facing version is a reskin of a widget that works.
+
+What it shows, then: every animal, dangerous ones marked, each coloured by what
+it currently knows about the player, with the wind's flow across it.
+
+**One architectural decision this forces, and it is not settled:** the radar
+would be the project's first player-facing *graphical* UI. The HUD today is
+Bevy UI text and the dev panel is egui, which is a development dependency with
+a development look. Shipping a radar means deciding what draws shipped UI. My
+recommendation is **Bevy UI with a generated texture**, keeping egui strictly
+dev-only — the radar is a small image and a handful of markers, which Bevy UI
+does without dragging a toolkit's styling into the game. Worth settling before
+the minimap is built, since they are the same widget.
+
+Lands with the **corner minimap in M3**. It is not on M2's path, and it is
+worth more once the animals actually react to being detected — a radar of
+animals that do nothing teaches nothing.
+
 #### What the HUD shows on an "any animal" hunt
 
 Andrew asked the question and left it to me, 2026-12-03. **The roster, not the
-positions**: which species the island holds and how many of each are still
-alive, with the dangerous ones marked, updating as animals are taken or killed.
-Plus the count captured this session, since taking several is the point.
+positions** — by default, with the radar assist above as the player's own
+override: which species the island holds and how many of each are still alive,
+with the dangerous ones marked, updating as animals are taken or killed. Plus
+the count captured this session, since taking several is the point.
 
 Three reasons that is the right line to draw:
 
-- **Positions would gut the game.** Finding an animal by reading wind, ground
-  and cover *is* the game; a list of where things are replaces all of it with
-  navigation. Nothing on the HUD should ever say where an animal is.
+- **Positions would gut the game — as a default.** Finding an animal by
+  reading wind, ground and cover *is* the game; a list of where things are
+  replaces all of it with navigation. So nothing on the HUD says where an
+  animal is **unless the player has asked it to**, which is exactly what the
+  radar assist is and why it being opt-in and off by default is the whole of
+  the design.
 - **The roster is information a hunter would plausibly have** — a survey of
   what was dropped where — and without it "any animal" is a wander rather than
   a choice. Knowing the island holds a Tyrannosaur *and* three Velociraptors
@@ -1257,8 +1322,8 @@ floor spec with budget to spare.
   budget for perception, behaviour and audio is therefore intact, and the
   bottleneck on integrated graphics remains shadow-map sampling rather than
   anything to do with creatures.
-- **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
-  the tranquiliser, extraction, scoring.
+- **M3 — The hunt.** Weapons, ballistics, wounding, tracking, the corner
+  minimap and the optional animal radar, the tranquiliser, extraction.
 - **M4 — Vertical slice.** A compound with the raptor-incursion mechanic,
   3–4 species, two weapons, and both island hunt types in "A hunt, start to
   finish" — trophy, and hunt-and-survive.

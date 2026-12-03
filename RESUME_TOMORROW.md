@@ -828,6 +828,10 @@ because these are what the next few commits implement:
     selecting new`, or `No trophies available .. survival mode now` if it was
     the last of its species. Closes question 7. Neither applies to an "any
     animal" hunt — see item 28.
+27. **Siege lets the player be a human or a dinosaur.** Closes question 1 —
+    Cityscape's playable dinosaurs are in scope. Affordable because perception
+    is observer-agnostic; the real costs are a third-person camera, a melee
+    verb and human agents worth fighting, all of it M8.
 28. **"Any animal" is a selectable quarry, and the player may take as many as
     they like.** A capture no longer ends the hunt unless they choose it to;
     they may finish, walk to extraction, or carry on hunting. The difficulty
@@ -851,10 +855,29 @@ because these are what the next few commits implement:
     the whole game with navigation, and "most dangerous only" throws away the
     half of the information that shapes a route. Still open, and small: whether
     a named hunt shows the same roster or only its quarry.
-27. **Siege lets the player be a human or a dinosaur.** Closes question 1 —
-    Cityscape's playable dinosaurs are in scope. Affordable because perception
-    is observer-agnostic; the real costs are a third-person camera, a melee
-    verb and human agents worth fighting, all of it M8.
+31. **An animal radar, as an accessibility toggle, off by default.** Shows
+    every animal regardless of loadout, for players who are new or stuck;
+    "the only one they are cheating is themselves", so **trophies count
+    normally with it on** — no gating, no marker, no separate progression.
+    It sits *outside* the game's information economy rather than replacing it:
+    the M3 minimap is still gear whose contact fidelity you earn with a
+    loadout, and the radar is the player switching that economy off. Recorded
+    with that distinction in a table in DESIGN.md, because the two read as
+    contradictory otherwise. It is also the one case where item 30's "never
+    show positions" is overridden — by the player, knowingly, which is the
+    whole design.
+
+    **Two things worth knowing before building it.** First, it should show what
+    the animals *know*, not only where they are — `perception::Senses` already
+    holds it and the dev panel's wind map already draws it, and a struggling
+    player's real question is "why does everything run from me", not "where is
+    everything". That makes it a tutor players switch off rather than a crutch
+    they keep. Second, it forces an unsettled architectural decision: it would
+    be the first player-facing *graphical* UI, and the HUD is Bevy UI text
+    while the dev panel is egui, a dev dependency with a dev look. My
+    recommendation is Bevy UI with a generated texture and egui stays dev-only.
+    Settle that before the minimap, since they are one widget. Lands with the
+    minimap in **M3**, and is worth more once animals react at all.
 
 Still genuinely open:
 
