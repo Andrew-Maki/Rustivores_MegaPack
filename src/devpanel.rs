@@ -24,6 +24,7 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::devtools;
+use crate::perception::{Awareness, HunterSignals, PerceptionParams, Senses};
 use crate::player::{self, Player, PlayerParams, PlayerVitals, UiFocus};
 use crate::settings::{Quality, SettingsIo};
 use crate::world::foliage::FoliageParams;
@@ -36,7 +37,7 @@ use crate::world::terrain::{DropZone, TerrainRenderParams};
 use crate::world::wind::{Wind, WindParams, WindZone, compass_name};
 use bevy::ecs::system::SystemParam;
 
-use crate::creatures::{CreatureParams, Herd};
+use crate::creatures::{Creature, CreatureParams, Herd};
 
 /// The creature section's resources, bundled because panel_ui is at Bevy's
 /// sixteen-parameter ceiling and a SystemParam struct counts as one.
@@ -64,6 +65,23 @@ struct WindPanel<'w, 's> {
     /// A `Query` rather than a `Single` so the panel still draws before the
     /// player has spawned — the map is useful without the marker on it.
     player: Query<'w, 's, &'static Transform, With<Player>>,
+}
+
+/// The grass section's two, bundled for the same reason: `panel_ui` is at
+/// Bevy's sixteen-parameter ceiling and a `SystemParam` struct counts as one.
+#[derive(SystemParam)]
+struct GrassPanel<'w> {
+    params: ResMut<'w, GrassParams>,
+    patch: Res<'w, GrassPatch>,
+}
+
+/// The perception section: the shared numbers, what the hunter is emitting,
+/// and what every animal currently knows.
+#[derive(SystemParam)]
+struct PerceptionPanel<'w, 's> {
+    params: ResMut<'w, PerceptionParams>,
+    signals: Res<'w, HunterSignals>,
+    herd: Query<'w, 's, (&'static Transform, &'static Senses), With<Creature>>,
 }
 use crate::world::volcano::LavaParams;
 use crate::world::{BuiltFrom, WorldRebuild};
@@ -200,9 +218,9 @@ fn panel_ui(
     mut rebuild: ResMut<WorldRebuild>,
     mut terrain: ResMut<TerrainParams>,
     mut foliage: ResMut<FoliageParams>,
-    mut grass: ResMut<GrassParams>,
-    patch: Res<GrassPatch>,
+    mut grass: GrassPanel,
     mut creatures: CreaturePanel,
+    mut awareness: PerceptionPanel,
     mut lava: ResMut<LavaParams>,
     mut sky: ResMut<SkyParams>,
     mut movement: PlayerPanel,
@@ -542,29 +560,30 @@ fn panel_ui(
             // Grass is live rather than build-time: the patch follows the
             // camera, so every slider here takes effect without a rebuild.
             egui::CollapsingHeader::new("Near-field grass  (live)").show(ui, |ui| {
-                ui.checkbox(&mut grass.enabled, "grass");
-                slide(ui, &mut grass.spacing, 0.5..=6.0, "spacing", " m");
-                slide(ui, &mut grass.density, 0.0..=1.0, "density", "");
+                let turf = &mut *grass.params;
+                ui.checkbox(&mut turf.enabled, "grass");
+                slide(ui, &mut turf.spacing, 0.5..=6.0, "spacing", " m");
+                slide(ui, &mut turf.density, 0.0..=1.0, "density", "");
                 slide(
                     ui,
-                    &mut grass.draw_distance,
+                    &mut turf.draw_distance,
                     5.0..=120.0,
                     "draw distance",
                     " m",
                 );
-                slide(ui, &mut grass.height, 0.05..=1.2, "tuft height", " m");
-                slide(ui, &mut grass.max_steepness, 0.0..=1.0, "max steepness", "");
+                slide(ui, &mut turf.height, 0.05..=1.2, "tuft height", " m");
+                slide(ui, &mut turf.max_steepness, 0.0..=1.0, "max steepness", "");
 
                 // The live count is the thing worth watching: it grows with the
                 // square of the draw distance and is the entire cost of the
                 // layer.
                 ui.label(format!(
                     "{} tufts live around the camera",
-                    patch.live_count()
+                    grass.patch.live_count()
                 ));
 
                 if ui.button("reset section").clicked() {
-                    *grass = GrassParams::default();
+                    *grass.params = GrassParams::default();
                 }
             });
 
@@ -679,12 +698,15 @@ fn panel_ui(
             // baked into anything, so every slider here moves the map the same
             // frame and no rebuild is involved.
             //
-            // Open by default, unlike the other optional sections, and with the
-            // map first: it is the one section whose numbers are still a guess,
-            // and the map is how they get settled, so it goes in front of
-            // whoever opens the panel next rather than under 400 px of sliders.
+            // The map goes first inside the section rather than under 400 px of
+            // sliders, because it is the thing worth looking at. The section
+            // itself started open while its numbers were unsettled; Andrew
+            // approved the balance on 2026-12-03, so default-open passes to
+            // Perception, which is where the guesses now live. Whichever
+            // section has an open question is the one that should be in front
+            // of whoever opens the panel next.
             egui::CollapsingHeader::new("Wind and exposure  (live)")
-                .default_open(true)
+                .default_open(false)
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
                         let bearing = air.wind.from_bearing;
@@ -701,6 +723,14 @@ fn panel_ui(
                     // `xz()` because the map is a plan view: x is world x and y
                     // is world z throughout this widget.
                     let standing = air.player.iter().next().map(|at| at.translation.xz());
+                    // Every animal and what it knows, so the map can show
+                    // where a detection is coming from rather than only that
+                    // there is one.
+                    let herd: Vec<(Vec2, Senses)> = awareness
+                        .herd
+                        .iter()
+                        .map(|(at, sense)| (at.translation.xz(), *sense))
+                        .collect();
                     let share = wind_map(
                         ui,
                         &mut panel.wind_map,
@@ -709,6 +739,7 @@ fn panel_ui(
                         &air.params,
                         &air.wind,
                         standing,
+                        &herd,
                     );
 
                     if let Some(here) = standing {
@@ -808,6 +839,111 @@ fn panel_ui(
 
                     if ui.button("reset section").clicked() {
                         *air.params = WindParams::default();
+                    }
+                });
+
+            // DESIGN.md asks for detections to be observable, and the reason
+            // is that an animal reacting to something 175 m away and out of
+            // sight is indistinguishable from a bug. This is that: the
+            // hunter's emissions as numbers, the herd's awareness as a tally,
+            // and each animal drawn on the wind map above, coloured by what it
+            // currently knows.
+            egui::CollapsingHeader::new("Perception  (live)")
+                .default_open(true)
+                .show(ui, |ui| {
+                    let signals = *awareness.signals;
+                    let tally = Awareness::tally(awareness.herd.iter().map(|(_, sense)| sense));
+
+                    ui.label("what the hunter is giving away right now");
+                    ui.label(format!(
+                        "moving {:.1} m/s  ·  scent {:.0} m  ·  noise {}",
+                        signals.speed,
+                        signals.scent_range,
+                        if signals.noise_radius > 0.0 {
+                            format!("{:.0} m", signals.noise_radius)
+                        } else {
+                            "silent".to_string()
+                        },
+                    ));
+                    ui.colored_label(
+                        if tally.aware() > 0 {
+                            egui::Color32::from_rgb(240, 150, 110)
+                        } else {
+                            egui::Color32::from_rgb(140, 200, 140)
+                        },
+                        format!(
+                            "{} of {} animals have you  —  {} smell, {} hear, {} see",
+                            tally.aware(),
+                            tally.total,
+                            tally.smelling,
+                            tally.hearing,
+                            tally.seeing,
+                        ),
+                    );
+                    ui.label(
+                        "on the map above: grey unaware, amber hears, orange smells, red sees",
+                    );
+
+                    ui.add_space(4.0);
+                    let senses = &mut *awareness.params;
+                    ui.label("scent");
+                    slide(
+                        ui,
+                        &mut senses.plume_half_angle,
+                        5.0..=90.0,
+                        "plume half-angle",
+                        "°",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "footsteps: the 30-50 m band is specified, and so is silence below the \
+                     slow gait and in a full gale",
+                    );
+                    slide(
+                        ui,
+                        &mut senses.footstep_radius_quiet,
+                        5.0..=120.0,
+                        "quietest ground",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut senses.footstep_radius_loud,
+                        5.0..=200.0,
+                        "noisiest ground",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut senses.silent_speed,
+                        0.0..=8.0,
+                        "silent at or below",
+                        " m/s",
+                    );
+                    slide(ui, &mut senses.loud_speed, 1.0..=20.0, "loudest at", " m/s");
+
+                    ui.add_space(4.0);
+                    ui.label("sight lines are blocked by terrain only; foliage is not cover yet");
+                    slide(
+                        ui,
+                        &mut senses.sight_step,
+                        1.0..=20.0,
+                        "sight sample every",
+                        " m",
+                    );
+                    slide(ui, &mut senses.memory_seconds, 0.0..=120.0, "memory", " s");
+
+                    ui.add_space(4.0);
+                    ui.label("this species' senses — one species today, per-species data later");
+                    let eyes = &mut creatures.params.senses;
+                    slide(ui, &mut eyes.sight_range, 5.0..=600.0, "sight range", " m");
+                    slide(ui, &mut eyes.sight_cone, 10.0..=360.0, "field of view", "°");
+                    slide(ui, &mut eyes.scent_sensitivity, 0.0..=4.0, "nose", "×");
+                    slide(ui, &mut eyes.hearing_sensitivity, 0.0..=4.0, "ears", "×");
+
+                    if ui.button("reset section").clicked() {
+                        *awareness.params = PerceptionParams::default();
                     }
                 });
 
@@ -993,6 +1129,7 @@ fn wind_map(
     params: &WindParams,
     wind: &Wind,
     standing: Option<Vec2>,
+    herd: &[(Vec2, Senses)],
 ) -> [f32; 3] {
     /// Samples per side: 4096 of them at 48 m apart on a 3 km island — coarse
     /// enough to miss a single ridge, fine enough to show where the zones are.
@@ -1090,6 +1227,34 @@ fn wind_map(
         flow * 2.0,
         egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 205, 255)),
     );
+
+    // The animals, before the player marker, so a creature standing on the
+    // hunter does not hide them.
+    //
+    // Colour is what the animal *knows*, strongest sense winning, because that
+    // is the question being asked of this map: not where the herd is, but
+    // which of them the player has given themselves away to, and from which
+    // direction. Sight is drawn last and reddest since it is the one the
+    // player can do something about by moving.
+    for (at, sense) in herd {
+        let dot = to_screen(*at);
+        let colour = if sense.sees {
+            egui::Color32::from_rgb(255, 90, 80)
+        } else if sense.smells {
+            egui::Color32::from_rgb(255, 160, 60)
+        } else if sense.hears {
+            egui::Color32::from_rgb(240, 220, 90)
+        } else {
+            egui::Color32::from_gray(150)
+        };
+
+        painter.circle_filled(dot, 2.5, colour);
+        if sense.detects() {
+            // A ring, so an alerted animal is findable on a 208 px map without
+            // hunting for a two-pixel colour change.
+            painter.circle_stroke(dot, 5.0, egui::Stroke::new(1.0, colour));
+        }
+    }
 
     if let Some(here) = standing {
         let at = to_screen(here);

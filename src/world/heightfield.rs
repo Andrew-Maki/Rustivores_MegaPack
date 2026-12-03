@@ -974,6 +974,35 @@ impl Heightfield {
 }
 
 impl Surface {
+    /// How much noise the player makes crossing this ground, 0 silent to 1
+    /// loudest.
+    ///
+    /// DESIGN.md: "surface matters as well as speed, which is why the
+    /// heightfield already classifies ground into eight surface types" — this
+    /// is that promise being kept. The figures are invented and meant to be
+    /// tuned; what matters is the ordering, which is the part a player will
+    /// feel. Forest undergrowth is the worst ground to hurry across and dry
+    /// sand is the best, so a beach approach is quiet and a shortcut through
+    /// the trees is not.
+    pub fn noisiness(self) -> f32 {
+        match self {
+            // Wading. Splashing is nearly as bad as brush, and it is the
+            // reason crossing a lake is not a free flank.
+            Surface::Seabed => 0.85,
+            Surface::Sand => 0.25,
+            Surface::Grass => 0.55,
+            // Ferns and fallen branches: the loudest ground there is, and the
+            // ground the player most wants to cut through.
+            Surface::Forest => 1.0,
+            Surface::Rock => 0.70,
+            Surface::Alpine => 0.45,
+            // Loose scree off the cone.
+            Surface::Basalt => 0.80,
+            // Standing in it is fatal in ~1.5 s, so this figure never matters.
+            Surface::Lava => 1.0,
+        }
+    }
+
     /// Placeholder albedo until CC0 PBR texture sets are splat-mapped in.
     /// Vertex colour alone already reads as terrain, and it keeps M1 free of
     /// any asset dependency.

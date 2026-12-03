@@ -608,11 +608,11 @@ differ only in what populates the map and what ends the session.
 
 ### Trophy hunt
 
-The classic. **One target animal of a species chosen at the start**, plus
-**10–20 non-target creatures** sharing the island as context, hazard and
+The classic. A species chosen at the start — **or "any animal"** — plus
+**10–20 other creatures** sharing the island as context, hazard and
 distraction.
 
-Winning means **tranquilising the target**, not killing it:
+Winning means **tranquilising a target**, not killing it:
 
 | Target | Tranquiliser hits needed |
 | --- | --- |
@@ -625,8 +625,41 @@ something is happening, and now you need a second shot on a creature that is
 leaving or coming for you. A single-dart kill-equivalent would make size
 irrelevant.
 
-On capturing the trophy the player **chooses**: finish the hunt there, or
-carry on to the extraction point.
+#### Choosing the quarry, and taking more than one
+
+Andrew, 2026-12-03: the player "should also have the choice of 'any animal' for
+their targeted species and may hunt multiples if they want."
+
+- **"Any animal" is a selectable quarry.** Whatever the island generated is
+  fair game, and the first capture of anything counts.
+- **A capture does not end the hunt unless the player says so.** They may keep
+  going and take as many as they can.
+
+On each capture the player **chooses**: finish the hunt there, carry on to the
+extraction point, or carry on hunting.
+
+Three things fall out of this, and they are why it is a good change rather
+than merely a permissive one:
+
+1. **It is the difficulty dial the mode was missing.** A named species is a
+   stalking problem with a fixed answer; "any animal" is an open hunt that a
+   new player can complete and an experienced one can turn into a
+   self-imposed challenge by going after the hardest thing on the island.
+   Nothing had to be built to get that — the roster already varies by seed.
+2. **It makes the progression rule pull its weight.** Trophies are counted
+   rather than scored, and the armoury widens with the lifetime count, so a
+   player who presses on for a fourth capture is converting risk directly into
+   progression. The decision to walk out or stay has a number behind it.
+3. **It sharpens the "nothing respawns" rule into a real cost.** Every capture
+   permanently removes an animal from an island that does not refill, and a
+   tranquilised animal never wakes. A greedy hunt strips the map it is
+   happening on — which is the player's choice to make, and visible while they
+   make it.
+
+It also simplifies the reassignment case: with "any animal" selected there is
+no single quarry to lose, so neither reassignment message applies and a
+predator killing something is a lost opportunity rather than a changed
+objective. Those messages are for a named-species hunt.
 
 **The trophy hunter carries no lethal weapon. Evasion is the answer.**
 "Tranquilise it or die trying" is literal: an Allosaurus that has decided to
@@ -894,6 +927,11 @@ becomes a survival run**: get to extraction.
 
 Which answers the open question of how a silent reassignment avoids reading as
 a bug. It is a HUD line, and it is readability rather than decoration.
+
+Neither message applies to an **"any animal"** hunt: there is no single quarry
+to lose, so a predator taking something is a lost opportunity rather than a
+changed objective, and the hunt only becomes a survival run if the island runs
+out of animals entirely.
 
 This is the best thing in the whole design, because it is a *failure state
 that is not the player's fault and is still interesting*. A hunt can be taken

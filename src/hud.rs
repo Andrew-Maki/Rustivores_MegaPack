@@ -9,6 +9,7 @@ use bevy::diagnostic::{DiagnosticsStore, FrameTimeDiagnosticsPlugin};
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 
+use crate::perception::HunterSignals;
 use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::terrain::surface_name;
@@ -55,6 +56,7 @@ fn update_hud(
     vitals: Res<PlayerVitals>,
     wind: Res<Wind>,
     wind_params: Res<WindParams>,
+    signals: Res<HunterSignals>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
@@ -89,7 +91,12 @@ fn update_hud(
         // alone would be a fact learned once and then ignored. The scent range
         // is the same number in the units that matter: metres of island across
         // which standing here announces you.
-        let speed = wind_params.speed_at(&field, p.x, p.z);
+        // Read from the shared signal rather than recomputed here. A readout
+        // that disagrees with the simulation is worse than no readout, and the
+        // only way to guarantee it cannot is to display the same number the
+        // animals are using. It can lag by a frame depending on system order,
+        // which does not matter for a readout and would for a detection.
+        let speed = signals.wind_speed;
         // "deg" rather than a degree sign: Bevy's default font has no glyph for
         // `°` and draws a replacement box, which a screenshot caught. egui's
         // font does have it, so the dev panel spells it properly.
@@ -100,6 +107,21 @@ fn update_hud(
             wind.from_bearing,
             wind_params.zone(speed).name(),
             wind_params.scent_range(speed),
+        ));
+
+        // The other half of the player's exposure, and the half that answers
+        // to what they are doing rather than to where they are: how far the
+        // noise of moving carries. `SILENT` rather than `0 m` because zero is
+        // a meaningfully different state — nothing to hear at all, not a small
+        // radius — and the player needs to recognise it at a glance.
+        out.push_str(&format!(
+            "noise {:>8}   {:>4.1} m/s moving\n",
+            if signals.noise_radius > 0.0 {
+                format!("{:.0} m", signals.noise_radius)
+            } else {
+                "SILENT".to_string()
+            },
+            signals.speed,
         ));
     }
 

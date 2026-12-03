@@ -131,7 +131,14 @@ cargo run -- --shot --view-creature --bare   # side-on portrait of one Allosauru
 cargo run -- --creatures 25    # the worst-case population, for benchmarking
 cargo run -- --wind 225        # pin the wind, which is otherwise rolled per run
 cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
+cargo run -- --perception-test  # prove the three senses still work, then exit
 ```
+
+`--perception-test` is the `--lava-test` of perception: it stands the hunter
+upwind, downwind, in front of and behind one animal and reports PASS or FAIL
+per placement with the geometry that produced it. A screenshot of an animal and
+a hunter says nothing about whether the animal *knows*, which is exactly how
+the inverted scent bug survived its first screenshot.
 
 `--wind <degrees>` exists because the wind bearing is the one value in the game
 deliberately *not* derived from the island seed, so `--seed 2` alone is not a
@@ -238,12 +245,15 @@ src/
   devpanel.rs          F1 tuning panel: a slider for every tunable
   devtools.rs          screenshots, benchmark, self-driving verification flags
   settings.rs          quality presets, adapter auto-detection, RON persistence
-  hud.rs               fps / adapter / position / surface readout
+  hud.rs               fps / adapter / position / surface / wind / noise readout
+  perception.rs        the three senses: what the hunter emits, what each animal
+                       knows, scent plumes, terrain line of sight
   player/mod.rs        first-person controller, heightfield collision, noclip,
                        UiFocus (what the UI has taken), PlayerVitals, lava burns
   creatures/
-    mod.rs             CreatureParams, the skeleton as data, herd maintenance,
-                       placement, the walk placeholder, joint animation
+    mod.rs             CreatureParams and SpeciesSenses, the skeleton as data,
+                       herd maintenance, placement, the walk placeholder,
+                       joint animation
     body.rs            procedural body parts: tapered tubes, torso, neck, skull
                        and jaw, tail segments, limbs, feet
   world/
@@ -350,6 +360,36 @@ what matters for picking the work up:
   player's noise is settled; the curve is not (section 6, question 4), and
   guessing one would have pre-empted the question. Nothing reads the wind yet
   except the HUD and the panel — no animal perceives anything.
+
+### Perception, and the bug that proves why it has a self-test
+
+Built 2026-12-03. `src/perception.rs`, detection only — nothing reacts to a
+detection yet.
+
+- **`HunterSignals` is computed once a frame and read by everything.** The HUD
+  displays the same numbers the animals use, which is the only way a readout
+  cannot drift from the simulation.
+- **`Senses` keeps the three senses apart** rather than collapsing them into
+  one "alerted" flag, because the rules distinguish them: a wounded animal
+  fights only while it can **see or smell** you, and hearing alone is what
+  makes something investigate. `Senses::can_place_hunter` is that rule.
+- **`--perception-test` is the verification**, and it is not optional. It
+  stands the hunter in four positions around one animal — downwind, upwind,
+  in front, behind — and judges each against a stated expectation. Run it over
+  a few seeds.
+
+**Read this before touching the scent rule.** The first implementation had the
+vector backwards: it tested the direction from *animal to hunter* against the
+wind, so animals smelled everything upwind of them and the central mechanic of
+the islands was inverted. Nothing looked wrong — the animals detected things,
+just the wrong half of the map. **A unit test asserting the correct geometry
+passed against it**, because the test did the arithmetic itself instead of
+calling the code. `--perception-test` caught it on the first run.
+
+The fix was structural, not just a sign flip: the rule is now
+`perception::scent_reaches`, one pure function that both the simulation and the
+test call. **If you find yourself re-deriving a geometric rule inside a test,
+that test cannot catch the bug you are worried about.**
 
 ### Settings and quality presets
 
@@ -504,18 +544,18 @@ order:
    sheltered / 21% shore / 21% exposed of land area. See "Wind, and what it
    deliberately is not yet" in section 3. **Sound masking is excluded
    deliberately** — the curve is still open question 4.
-4. **Perception**, to the rules now written down: scent reaching ~25 m at
-   1 m/s and ~175 m at 20 m/s sampled **at the player**, sight cones with
-   occlusion, and movement noise of 30-50 m in still air that **falls to
-   nothing at full gale** and is nothing at all when moving slowly. The wind
-   field and `WindParams::scent_range` are already there, so the scent half is
-   "who is downwind of the player, within that range, scaled by species
-   sensitivity" rather than new machinery. The HUD wind indicator is **done**.
-   Carries with it the **first pass at the species numbers** (item 3), since
-   sight needs a cone angle and a range before it can do anything. Make
-   detections visible in the dev panel too, or an animal reacting to something
-   175 m away and out of sight looks like a bug — the wind map is the obvious
-   place to draw them, since it already has the island and the player on it.
+4. ~~**Perception**~~ — **done, 2026-12-03.** `src/perception.rs`: all three
+   senses, detection only. `HunterSignals` computes what the player gives away
+   once a frame (scent range from the wind where they stand, footstep radius
+   from speed × surface × masking); a `Senses` component per creature records
+   smells / hears / sees, where the hunter was last known and how long since.
+   Scent needs the animal downwind inside a 40° plume; sight needs it inside
+   the animal's cone with terrain not blocking; hearing is a radius. First pass
+   at the species numbers is in `SpeciesSenses`, all on panel sliders. The
+   HUD shows noise as well as scent, and the wind map draws every animal
+   coloured by what it knows. **Verify with `--perception-test`** — see
+   section 3.
+   **Nothing reacts yet.** That is deliberate and it is step 5.
 5. **Behaviour** — utility scoring over perception state, to the rules in
    items 21-25: herbivores drift away from scent and flee on sight with a
    per-animal flee distance, scatter at 100 m from a carnivore and 500 m on an
@@ -764,7 +804,17 @@ because these are what the next few commits implement:
     not the cadence.
 26. **Trophy reassignment is announced, in these words:** `Main Quarry died ..
     selecting new`, or `No trophies available .. survival mode now` if it was
-    the last of its species. Closes question 7.
+    the last of its species. Closes question 7. Neither applies to an "any
+    animal" hunt — see item 28.
+28. **"Any animal" is a selectable quarry, and the player may take as many as
+    they like.** A capture no longer ends the hunt unless they choose it to;
+    they may finish, walk to extraction, or carry on hunting. This is the
+    difficulty dial the mode was missing and it cost nothing to get — a named
+    species is a stalking problem with a fixed answer, "any animal" is an open
+    hunt. It also makes the trophy *count* progression pull its weight (press
+    on for a fourth capture and you are converting risk into armoury), and it
+    turns "nothing respawns" into a visible cost, since a greedy hunt
+    permanently strips the island it is happening on.
 27. **Siege lets the player be a human or a dinosaur.** Closes question 1 —
     Cityscape's playable dinosaurs are in scope. Affordable because perception
     is observer-agnostic; the real costs are a third-person camera, a melee

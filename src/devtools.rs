@@ -30,12 +30,14 @@ use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::creatures::{Creature, CreatureParams};
+use crate::perception::{PerceptionParams, Senses};
 use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::WorldRebuild;
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::GrassParams;
 use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
+use crate::world::wind::{Wind, heading_vector};
 
 const SHOT_DIR: &str = "userdata/screenshots";
 /// Delay before the automatic capture. Long enough for terrain to mesh, assets
@@ -87,6 +89,104 @@ struct RegenTest {
 struct LavaTest {
     placed: bool,
 }
+
+/// Drives `--perception-test`: stand the player in four positions around one
+/// animal and report what it senses in each.
+///
+/// Perception is the worst kind of mechanic to verify by eye. A screenshot
+/// shows an animal and a hunter and tells you nothing about whether the animal
+/// knows; and the first run of it looked perfectly correct while detecting
+/// nothing at all, because `--view-creature` deliberately stands side-on —
+/// outside the sight cone — and the hunter was standing still, which is
+/// silent. Four placements with a stated expectation each is the only honest
+/// check, and it is the same answer `--lava-test` is to lethal lava.
+#[derive(Resource)]
+struct PerceptionTest {
+    /// Which of the four placements is being held.
+    phase: usize,
+    /// When the current placement began.
+    started: f32,
+    /// Whether every placement so far produced what it should.
+    all_passed: bool,
+    /// The animal under test, fixed on the first frame so that every placement
+    /// is judged against the same one.
+    target: Option<Entity>,
+}
+
+/// One placement, and what the animal ought to make of it.
+struct PerceptionCase {
+    what: &'static str,
+    /// Where to put the hunter, relative to the animal.
+    placement: PerceptionPlacement,
+    /// Metres from the animal.
+    distance: f32,
+    /// `None` where the placement says nothing about that sense.
+    ///
+    /// The scent placements deliberately leave sight unstated and the sight
+    /// placements leave scent unstated, because each pair controls one axis and
+    /// leaves the other to wherever the animal happens to be facing or standing.
+    /// The first version asserted all four and failed a correct run: standing
+    /// upwind at 18 m, the animal could also *see* the hunter, which the
+    /// placement never claimed anything about.
+    expect_smell: Option<bool>,
+    expect_see: Option<bool>,
+}
+
+enum PerceptionPlacement {
+    /// Upwind of the animal, so the animal is downwind of the hunter and
+    /// should smell them. Named for where the *animal* ends up, which is the
+    /// direction that matters.
+    AnimalDownwind,
+    /// The reverse: the animal is upwind and should smell nothing.
+    AnimalUpwind,
+    /// Dead ahead of the animal's facing.
+    InFront,
+    /// Directly behind it.
+    Behind,
+}
+
+/// The four placements.
+///
+/// Each isolates one rule, and each is a rule that would fail silently. The
+/// scent pair catches a flipped wind direction — which would invert the whole
+/// stalking mechanic while looking entirely normal — and the sight pair catches
+/// a cone measured from the wrong axis, the mistake that had six Allosaurus
+/// walking sideways in the previous pass.
+const PERCEPTION_CASES: [PerceptionCase; 4] = [
+    PerceptionCase {
+        what: "animal downwind of the hunter, 18 m",
+        placement: PerceptionPlacement::AnimalDownwind,
+        distance: 18.0,
+        expect_smell: Some(true),
+        expect_see: None,
+    },
+    PerceptionCase {
+        what: "animal upwind of the hunter, 18 m",
+        placement: PerceptionPlacement::AnimalUpwind,
+        distance: 18.0,
+        expect_smell: Some(false),
+        expect_see: None,
+    },
+    PerceptionCase {
+        what: "hunter dead ahead of the animal, 30 m",
+        placement: PerceptionPlacement::InFront,
+        distance: 30.0,
+        expect_smell: None,
+        expect_see: Some(true),
+    },
+    PerceptionCase {
+        what: "hunter directly behind the animal, 30 m",
+        placement: PerceptionPlacement::Behind,
+        distance: 30.0,
+        expect_smell: None,
+        expect_see: Some(false),
+    },
+];
+
+/// How long each placement is held before it is judged. Long enough for the
+/// hunter to be teleported, the senses to run, and any residual movement speed
+/// from the teleport itself to decay.
+const PERCEPTION_PHASE_SECONDS: f32 = 1.2;
 
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
@@ -445,6 +545,17 @@ impl Plugin for DevToolsPlugin {
             app.insert_resource(LavaTest { placed: false })
                 .add_systems(Update, lava_test);
         }
+        if has("--perception-test") {
+            app.insert_resource(PerceptionTest {
+                phase: 0,
+                started: 0.0,
+                all_passed: true,
+                target: None,
+            })
+            // After perception, so the senses judged are this frame's rather
+            // than the ones from before the hunter was placed.
+            .add_systems(Update, perception_test.after(crate::perception::Sensing));
+        }
         if has("--benchmark") {
             app.insert_resource(Benchmark {
                 phase: 0,
@@ -666,6 +777,138 @@ fn benchmark_path(
             )
         }
     }
+}
+
+/// Hold the hunter in four positions around one animal and report what it
+/// senses in each.
+///
+/// The hunter is re-placed every frame rather than once per phase, so the
+/// geometry stays exact while the animal wanders and turns. That makes the
+/// hunter read as permanently sprinting, which is why **hearing is not judged
+/// here** — a teleporting player is not a gait. The footstep rules are covered
+/// by unit tests in `perception`, where speed can be stated rather than
+/// simulated; what cannot be unit-tested without an island is the part this
+/// checks: whether the wind, the sight cone and the terrain agree with the
+/// world the player is standing in.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "judging a detection means holding everything that produced it: \
+              the wind, the terrain, the animal's own dimensions and facing, \
+              the hunter, and the sense thresholds"
+)]
+fn perception_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    player_params: Res<PlayerParams>,
+    creature_params: Res<CreatureParams>,
+    perception: Res<PerceptionParams>,
+    wind: Res<Wind>,
+    mut state: ResMut<PerceptionTest>,
+    mut exit: MessageWriter<AppExit>,
+    creatures: Query<(Entity, &Transform, &Creature, &Senses)>,
+    // `Without<Creature>` is load-bearing: both queries touch `Transform`, and
+    // Bevy rejects a system holding one mutably and one immutably unless it
+    // can prove they cannot overlap. It panics at startup rather than at the
+    // moment of conflict, which at least makes it quick to find.
+    player: Single<(&mut Player, &mut Transform), Without<Creature>>,
+) {
+    let now = time.elapsed_secs();
+
+    // Give the world a moment to build and the herd to be placed.
+    if now < 1.0 {
+        return;
+    }
+
+    let target = match state.target {
+        Some(target) => target,
+        None => {
+            let Some(first) = creatures.iter().next().map(|(entity, ..)| entity) else {
+                warn!("--perception-test: no creatures on this island");
+                exit.write(AppExit::Success);
+                return;
+            };
+            state.target = Some(first);
+            state.started = now;
+            first
+        }
+    };
+
+    let Ok((_, animal, creature, senses)) = creatures.get(target) else {
+        warn!("--perception-test: the animal under test is gone");
+        exit.write(AppExit::Success);
+        return;
+    };
+
+    let Some(case) = PERCEPTION_CASES.get(state.phase) else {
+        info!(
+            "--perception-test: {}",
+            if state.all_passed {
+                "all four placements behaved as specified."
+            } else {
+                "FAILED — see the placements above."
+            }
+        );
+        exit.write(AppExit::Success);
+        return;
+    };
+
+    // Where the hunter has to stand for this placement, in world XZ.
+    let flow = wind.flow();
+    let facing = heading_vector(creature.heading);
+    let here = animal.translation.xz();
+    let offset = match case.placement {
+        // For the animal to be downwind of the hunter, the hunter stands
+        // *against* the flow from the animal — upwind of it.
+        PerceptionPlacement::AnimalDownwind => -flow,
+        PerceptionPlacement::AnimalUpwind => flow,
+        PerceptionPlacement::InFront => facing,
+        PerceptionPlacement::Behind => -facing,
+    };
+    let stand = here + offset * case.distance;
+
+    let (mut player_state, mut transform) = player.into_inner();
+    player_state.noclip = false;
+    player_state.vertical_velocity = 0.0;
+    transform.translation = Vec3::new(
+        stand.x,
+        field.height_at(stand.x, stand.y) + player_params.stand_eye_height,
+        stand.y,
+    );
+
+    if now - state.started < PERCEPTION_PHASE_SECONDS {
+        return;
+    }
+
+    // Judge it. Reported with the geometry that produced it, because a failure
+    // here is nearly always the terrain or the animal's heading rather than
+    // the rule under test.
+    let eye_above_root = creature_params.eye_height() - creature_params.leg_length;
+    let clear = crate::perception::line_of_sight_clear(
+        &field,
+        animal.translation + Vec3::Y * eye_above_root,
+        transform.translation,
+        perception.sight_step,
+    );
+    let met = |actual: bool, expected: Option<bool>| expected.is_none_or(|want| actual == want);
+    let passed = met(senses.smells, case.expect_smell) && met(senses.sees, case.expect_see);
+    state.all_passed &= passed;
+
+    let stated = |actual: bool, expected: Option<bool>| match expected {
+        Some(want) => format!("{actual} (want {want})"),
+        None => format!("{actual} (not asserted)"),
+    };
+    info!(
+        "--perception-test: {} [{}] — smells {}, sees {}, hears {}; line of sight {}",
+        case.what,
+        if passed { "PASS" } else { "FAIL" },
+        stated(senses.smells, case.expect_smell),
+        stated(senses.sees, case.expect_see),
+        senses.hears,
+        if clear { "clear" } else { "blocked" },
+    );
+
+    state.phase += 1;
+    state.started = now;
 }
 
 /// Put the player in the crater after a second, then report their health every

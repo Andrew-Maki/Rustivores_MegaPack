@@ -7,6 +7,7 @@ mod creatures;
 mod devpanel;
 mod devtools;
 mod hud;
+mod perception;
 mod player;
 mod settings;
 mod util;
@@ -80,6 +81,7 @@ fn main() {
             world::WorldPlugin,
             player::PlayerPlugin,
             creatures::CreaturesPlugin,
+            perception::PerceptionPlugin,
             hud::HudPlugin,
             devtools::DevToolsPlugin,
             devpanel::DevPanelPlugin,

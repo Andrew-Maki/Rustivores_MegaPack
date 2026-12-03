@@ -39,7 +39,20 @@ use super::heightfield::Heightfield;
 /// an hour to `Vec2::from_angle` giving `(cos, sin)` while `Quat::from_rotation_y`
 /// points +Z at `(sin, cos)`, and animals walked sideways for it.
 pub fn compass_heading(bearing_degrees: f32) -> Vec2 {
-    let (sin, cos) = bearing_degrees.to_radians().sin_cos();
+    heading_vector(bearing_degrees.to_radians())
+}
+
+/// The same compass in radians, which is how a creature stores its heading.
+///
+/// **The one definition of which way a bearing points.** `creatures::wander`
+/// restated it and that was one copy too many: it is the mapping that has
+/// already cost this project an hour, when `Vec2::from_angle`'s `(cos, sin)`
+/// met `Quat::from_rotation_y`'s `(sin, cos)` and six Allosaurus walked
+/// sideways. Anything that turns an angle into a direction in world XZ comes
+/// here.
+#[inline]
+pub fn heading_vector(bearing_radians: f32) -> Vec2 {
+    let (sin, cos) = bearing_radians.sin_cos();
     Vec2::new(sin, cos)
 }
 
@@ -256,6 +269,21 @@ impl WindParams {
         let span = (self.mountain_speed - self.inland_speed).max(0.001);
         let t = ((speed - self.inland_speed) / span).clamp(0.0, 1.0);
         self.scent_range_still + (self.scent_range_gale - self.scent_range_still) * t
+    }
+
+    /// How completely the wind covers the player's own noise, 0 to 1.
+    ///
+    /// **1 means silent.** Andrew, 2026-12-03: "human noise free during a
+    /// gale" — not a reduced radius, nothing at all. So this reaches 1 at
+    /// `mountain_speed` and the footstep radius it scales goes to zero with it.
+    ///
+    /// Linear rather than curved, deliberately: it is the inverse of the same
+    /// 0-to-1 ramp [`WindParams::scent_range`] runs along, so the two senses
+    /// cross over exactly halfway and the trade-off is one the player can feel
+    /// out rather than one they have to learn by surprise.
+    pub fn noise_masking(&self, speed: f32) -> f32 {
+        let span = (self.mountain_speed - self.inland_speed).max(0.001);
+        ((speed - self.inland_speed) / span).clamp(0.0, 1.0)
     }
 
     /// Which of the three zones a speed falls in, for readouts. The boundaries

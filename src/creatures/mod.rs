@@ -26,10 +26,12 @@ use serde::{Deserialize, Serialize};
 
 use std::f32::consts::TAU;
 
+use crate::perception::{Senses, SpeciesSenses};
 use crate::util::{hash3, unit};
 use crate::world::WorldEntity;
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
+use crate::world::wind::heading_vector;
 
 /// Shape, gait and population of the island's creatures.
 ///
@@ -68,6 +70,11 @@ pub struct CreatureParams {
     /// How much the head rises and falls over a stride, in radians.
     pub head_bob: f32,
     pub enabled: bool,
+    /// What this species can see, smell and hear. Nested rather than flattened
+    /// because it is the unit that becomes per-species data when there is more
+    /// than one species — the same shape `VolcanoParams` has inside
+    /// `TerrainParams`.
+    pub senses: SpeciesSenses,
 }
 
 impl Default for CreatureParams {
@@ -89,7 +96,21 @@ impl Default for CreatureParams {
             tail_sway: 0.20,
             head_bob: 0.09,
             enabled: true,
+            senses: SpeciesSenses::default(),
         }
+    }
+}
+
+impl CreatureParams {
+    /// Height of the animal's eye above the ground it stands on.
+    ///
+    /// Hip height plus the neck, which is where the posed skeleton puts the
+    /// head to within a few centimetres — and there is a test that says so,
+    /// because this is the third time a creature dimension has been stated in
+    /// two places and the first two both ended in a bug. Perception runs every
+    /// frame, so it cannot afford to walk the pose to find out.
+    pub fn eye_height(&self) -> f32 {
+        self.leg_length + self.neck_length
     }
 }
 
@@ -535,6 +556,9 @@ fn spawn_one(
                         gait: 0.0,
                         heading,
                     },
+                    // Starts knowing nothing. Only the root carries it, so
+                    // `Query<&Senses>` is a query over animals, not parts.
+                    Senses::default(),
                     Mesh3d(mesh),
                     MeshMaterial3d(hide.clone()),
                     Transform {
@@ -632,12 +656,14 @@ fn wander(
     let dt = time.delta_secs();
 
     for (mut transform, mut creature) in &mut creatures {
-        // Compass convention: heading 0 faces +Z, which is where the model's
-        // nose points, and it must match Quat::from_rotation_y below.
-        // Vec2::from_angle does not - it gives (cos, sin), which puts the
-        // animal's facing 90 degrees off its direction of travel, so it walked
-        // sideways with its legs swinging along an axis it was not using.
-        let forward = Vec2::new(creature.heading.sin(), creature.heading.cos());
+        // The project's compass, from the one place that defines it: heading 0
+        // faces +Z, which is where the model's nose points, and it matches the
+        // Quat::from_rotation_y below. This used to restate `(sin, cos)` here,
+        // which is one copy too many of the convention that already cost an
+        // hour — `Vec2::from_angle` gives `(cos, sin)`, which put the animal's
+        // facing 90 degrees off its direction of travel and had six of them
+        // walking sideways with their legs swinging along an unused axis.
+        let forward = heading_vector(creature.heading);
         let position = transform.translation.xz();
         // Look a body-length ahead, so it turns before it arrives.
         let probe = position + forward * (params.body_length + 2.0);
@@ -881,6 +907,48 @@ mod tests {
             "it should stand taller than the player's eye line, found {above_ground:.2} m",
         );
     }
+    /// `eye_height` is a shortcut — hip height plus the neck — because
+    /// perception runs every frame and cannot walk the pose to find the head.
+    /// A shortcut that drifts from the thing it stands in for is the exact
+    /// shape of the forelimb bug: two places stating one dimension, disagreeing
+    /// silently. Here the animal would simply see over hills it is standing
+    /// behind, or be blinded by ground it is standing on.
+    #[test]
+    fn the_eye_height_shortcut_agrees_with_the_posed_skeleton() {
+        for params in [
+            CreatureParams::default(),
+            CreatureParams {
+                leg_length: 3.4,
+                neck_length: 2.8,
+                head_length: 1.6,
+                ..CreatureParams::default()
+            },
+            CreatureParams {
+                leg_length: 0.8,
+                neck_length: 0.5,
+                ..CreatureParams::default()
+            },
+        ] {
+            let pose = rest_pose(&params);
+            let (_, nose) = find(&pose, Part::Head);
+            let posed = params.leg_length + nose.y;
+            let shortcut = params.eye_height();
+
+            assert!(
+                (posed - shortcut).abs() < params.neck_length * 0.5,
+                "eye height {shortcut:.2} m should be within half a neck of the posed head at \
+                 {posed:.2} m (legs {:.2}, neck {:.2})",
+                params.leg_length,
+                params.neck_length,
+            );
+            assert!(
+                shortcut > params.leg_length,
+                "the eye must be above the hip, got {shortcut:.2} m over {:.2} m",
+                params.leg_length,
+            );
+        }
+    }
+
     /// A limb attached inside the torso's surface is swallowed by it and simply
     /// does not appear — which is how the Allosaurus shipped without forelimbs
     /// for an hour. The mesh and the skeleton now agree about where the flank
