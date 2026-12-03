@@ -638,32 +638,39 @@ Not via a WAV in memory, either: Bevy's `wav` and `vorbis` decoders are off by
 default, and enabling one to decode audio the game generated itself would be
 absurd. `Synth` is a custom `Decodable`, which is how Bevy's own `Pitch` works.
 
-#### Wind takes sound away. It does not add it.
+#### The wind has no sound. It only takes sound away.
 
-The first version of this had the wind rising from silence to a roar with the
-wind field and sweeping its pitch up as it went. Andrew, 2026-12-03: *"I'd hate
-to have it whistling past my ears the entire game. It could make it
-unplayable... maybe rustling of the leaves but muted. If an animal was downwind
-of you and it was windy, I'd rather hear their muted footsteps rather than a
-wind whistling in my ear."*
+Settled over two passes, 2026-12-03. The first build had the wind rising from
+silence to a roar and sweeping its pitch up as it went — Andrew: *"I'd hate to
+have it whistling past my ears the entire game. It could make it
+unplayable."* The second kept a quiet bed and a muted rustle. Then, plainly:
 
-He is right, and the deeper point is that a loud wind had the mechanic
-backwards. **Wind's job is to remove sound.** It masks the player's footsteps
-so the animals cannot hear them — so it must mask the animals' sounds so the
-player cannot either. A wind that competes for the player's attention *adds*
-sound, which is the opposite of what the rule says. So:
+> *"I don't think I want to hear any wind noise. The wind would affect how the
+> hunter hears the animals in the brush walking and vice versa, but wind noise
+> .. not so much."*
 
-- **The wind is a quiet bed that barely moves.** A fifth of the mix at its
-  loudest, three quarters of that present even in still air, and no pitch
-  sweep — a rising pitch *is* the whistle.
+**So there is no wind sound at all.** No loop, no bed, no rustle. The wind's
+entire contribution to the audio is an attenuation on everything else, and both
+of the earlier attempts were making the same mistake: adding sound in order to
+express a rule about removing it.
+
 - **A gale muffles everything else**, by the very same figure that decides
   whether the animals can hear the player. One quantity read in two
   directions, so the player cannot be misled about how loud the world is
-  relative to how loud they are.
+  relative to how loud they are. It is the rule working in both directions, as
+  Andrew put it: the wind changes how the hunter hears animals in the brush,
+  *and vice versa*.
 - **Hearing less is the cost of high ground.** The ridge already broadcast
   scent 175 m and covered the player's noise; now it also takes their hearing.
-  That is a real third cost on the fast, exposed route, and it falls out of the
-  existing rule rather than being bolted on.
+  A real third cost on the fast, exposed route, falling out of the existing
+  rule rather than being bolted on.
+- **What is left on an exposed ridge is near-silence**, which is a stronger
+  piece of atmosphere than wind noise would have been, and costs nothing to
+  produce.
+
+The surf stays, because it is not wind noise: it is a located sound made by a
+real thing, it is the cue that tells the player how near the coast is, and it
+is muffled by a gale like everything else.
 
 **But a roar carries where a rustle does not.** Calls keep most of their level
 in a gale, which is physically true of low frequencies and mechanically
@@ -676,8 +683,9 @@ exemption.
 
 - **Animal footfalls**, spatial, fired on each half-stride from the animal's
   gait phase, voiced by the ground it is standing on, and audible only close
-  to. Andrew asked for these directly, and they are the sound the quiet wind
-  bed exists to make room for: hearing a ten-tonne animal walking means it is
+  to. Andrew asked for these directly — "I'd rather hear their muted footsteps
+  rather than a wind whistling in my ear" — and they are what the silence
+  exists to make room for: hearing a ten-tonne animal walking means it is
   already near.
 - **Predator calls**, spatial, carrying further than the animal's own senses.
 - **Their own footfalls**, voiced by the ground and silent at a crouch — the

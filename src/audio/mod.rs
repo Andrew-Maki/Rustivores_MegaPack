@@ -55,30 +55,28 @@ pub struct AudioParams {
     pub music_volume: f32,
     pub music_muted: bool,
 
-    /// Loudest the wind bed ever gets, in a full gale.
-    ///
-    /// **Deliberately quiet.** Andrew, 2026-12-03: "I'd hate to have it
-    /// whistling past my ears the entire game. It could make it unplayable...
-    /// maybe rustling of the leaves but muted." So this is a bed, not a
-    /// feature — see `wind_masks_sound` for what the wind actually *does*.
-    pub wind_volume: f32,
-    /// Share of `wind_volume` that is there in still air.
-    ///
-    /// Non-zero so the island is never silent, and high so that the gap
-    /// between calm and gale is small: the wind is a presence throughout
-    /// rather than something that arrives and takes over.
-    pub wind_floor: f32,
     /// Loudest the surf gets, standing at the waterline.
     pub surf_volume: f32,
     /// How far inland the surf is still audible, in metres.
     pub surf_distance: f32,
     /// How completely a gale muffles the world's sounds, 0 to 1.
     ///
-    /// **This is what wind does to the player's hearing**, and it is the
-    /// mirror of what it already does to the animals': the wind masks the
-    /// player's footsteps so animals cannot hear them, so it must mask the
-    /// animals' sounds so the player cannot either. Hearing *less* is the cost
-    /// of high ground — not hearing wind.
+    /// **This is the whole of what wind does to audio, and the wind makes no
+    /// sound of its own at all.** Andrew, 2026-12-03: "I don't think I want to
+    /// hear any wind noise. The wind would affect how the hunter hears the
+    /// animals in the brush walking and vice versa, but wind noise... not so
+    /// much."
+    ///
+    /// So there is no wind loop, no bed, no rustle — the wind is purely an
+    /// attenuation on everything else. It is the mirror of what it already
+    /// does to the animals: the wind masks the player's footsteps so animals
+    /// cannot hear them, so it masks the animals' sounds so the player cannot
+    /// either. Hearing *less* is the cost of high ground.
+    ///
+    /// Two versions of this were wrong before arriving here. The first had the
+    /// wind rise to a roar and sweep its pitch up, which is how whistling is
+    /// synthesised. The second kept a quiet bed. Both were adding sound in
+    /// order to express a rule about removing it.
     pub wind_masks_sound: f32,
     /// How much of that masking a predator's call shrugs off, 0 to 1.
     ///
@@ -119,12 +117,6 @@ impl Default for AudioParams {
             sfx_muted: false,
             music_volume: 0.6,
             music_muted: false,
-            // A fifth of the mix at its loudest, and three quarters of that is
-            // present even in still air — so the difference between a valley
-            // and a summit is a slight thickening of a quiet bed, not a roar
-            // arriving.
-            wind_volume: 0.20,
-            wind_floor: 0.75,
             surf_volume: 0.45,
             surf_distance: 220.0,
             // A gale takes most of the world's sound away, but not all: total
@@ -172,12 +164,6 @@ impl AudioParams {
         1.0 - muffled
     }
 
-    /// The wind bed's own level, which barely moves.
-    pub fn wind_bed(&self, masking: f32) -> f32 {
-        let floor = self.wind_floor.clamp(0.0, 1.0);
-        self.wind_volume.clamp(0.0, 1.0) * (floor + (1.0 - floor) * masking.clamp(0.0, 1.0))
-    }
-
     /// The music bus level, with both mutes applied.
     pub fn music(&self) -> f32 {
         if self.master_muted || self.music_muted {
@@ -191,7 +177,6 @@ impl AudioParams {
 /// The generated sounds, built once at startup.
 #[derive(Resource)]
 pub struct Sounds {
-    wind: Handle<Synth>,
     surf: Handle<Synth>,
     /// Four timbres by four variations, so consecutive paces differ.
     steps: Vec<Handle<Synth>>,
@@ -213,16 +198,14 @@ impl Sounds {
     }
 }
 
-type SurfOnly = (With<SurfVoice>, Without<WindVoice>);
-
-/// Marks the looping ambience so its volume can be driven every frame.
+/// Marks the surf loop so its volume can be driven every frame.
 ///
 /// `PlaybackSettings` is documented as *not* applying to already-playing
-/// audio, so a loop's level has to be set through its sink. These two markers
-/// are how the sinks are found again.
-#[derive(Component)]
-struct WindVoice;
-
+/// audio, so a loop's level has to be set through its sink, and this marker is
+/// how the sink is found again.
+///
+/// The surf is **the only looping ambience there is.** There was a wind loop
+/// too; it is gone — see the note on `wind_masks_sound`.
 #[derive(Component)]
 struct SurfVoice;
 
@@ -308,9 +291,8 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         }
     }
 
-    // Four seconds of wind and ten of surf: long enough that the loop is not
-    // obvious, short enough to be a couple of hundred kilobytes.
-    let wind = synth::wind_loop(4.0);
+    // Ten seconds of surf: long enough that the loop is not obvious, short
+    // enough to be a couple of hundred kilobytes.
     let surf = synth::surf_loop(10.0);
     let call = synth::creature_call(68.0, 1.7);
 
@@ -318,34 +300,27 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
     // a screenshot, and a buffer that came out the wrong length is the failure
     // most likely to be silent in both senses.
     info!(
-        "Audio: generated in {:.1?} — {:.1} s of wind, {:.1} s of surf, a {:.1} s call, \
-         {} footfalls",
+        "Audio: generated in {:.1?} — {:.1} s of surf, a {:.1} s call, {} footfalls. \
+         No wind: the wind only muffles.",
         started.elapsed(),
-        wind.seconds(),
         surf.seconds(),
         call.seconds(),
         steps.len(),
     );
 
     commands.insert_resource(Sounds {
-        wind: sounds.add(wind),
         surf: sounds.add(surf),
         steps,
         call: sounds.add(call),
     });
 }
 
-/// Start the two loops, muted, and leave them running for the session.
+/// Start the surf loop, silent, and leave it running for the session.
 ///
 /// Started once rather than spawned and despawned with the volume, because a
-/// restarted loop clicks and restarts its swell. They play silently when there
-/// is nothing to hear.
+/// restarted loop clicks and restarts its wave cycle. It plays silently when
+/// the player is inland.
 fn start_ambience(mut commands: Commands, sounds: Res<Sounds>) {
-    commands.spawn((
-        AudioPlayer(sounds.wind.clone()),
-        PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
-        WindVoice,
-    ));
     commands.spawn((
         AudioPlayer(sounds.surf.clone()),
         PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
@@ -368,40 +343,23 @@ fn follow_listener(mut commands: Commands, player: Option<Single<Entity, Earless
     }
 }
 
-/// Drive the ambience levels from the world the player is standing in.
+/// Drive the surf's level from how near the water the player is.
 ///
-/// The wind rises with the wind field and the surf with proximity to water,
-/// which means the two most important facts about where the player is standing
-/// — how far their scent carries, and whether they are on the exposed coast —
-/// are both audible before they are read.
+/// **There is no wind voice to drive.** The wind's entire contribution to the
+/// audio is taking other sounds away, which happens wherever those sounds are
+/// played — see `AudioParams::wind_masks_sound`.
 fn mix_ambience(
     audio: Res<AudioParams>,
     signals: Res<HunterSignals>,
     wind_params: Res<WindParams>,
     field: Res<Heightfield>,
-    wind_voice: Option<Single<&mut AudioSink, With<WindVoice>>>,
-    surf_voice: Option<Single<&mut AudioSink, SurfOnly>>,
+    surf_voice: Option<Single<&mut AudioSink, With<SurfVoice>>>,
 ) {
     let bus = audio.sfx();
 
     // The same figure the animals' hearing is computed from: 0 in still air,
     // 1 in a full gale.
     let masking = wind_params.noise_masking(signals.wind_speed);
-
-    if let Some(voice) = wind_voice {
-        let mut voice = voice.into_inner();
-        // A quiet bed that barely moves. The first version ramped this from
-        // silence to full and swept the playback rate up with it, which is
-        // exactly how you synthesise whistling — Andrew: "I'd hate to have it
-        // whistling past my ears the entire game. It could make it
-        // unplayable." He is right, and the deeper point is that a loud wind
-        // is the *opposite* of the mechanic: wind is supposed to take sound
-        // away, and a wind that competes for the player's attention adds
-        // sound instead.
-        voice.set_volume(Volume::Linear(bus * audio.wind_bed(masking)));
-        // Rate left alone. A rising pitch is the whistle.
-        voice.set_speed(1.0);
-    }
 
     if let Some(voice) = surf_voice {
         let mut voice = voice.into_inner();
@@ -687,53 +645,50 @@ mod tests {
         assert_eq!(negative.sfx(), 0.0);
     }
 
-    /// **Wind takes sound away; it does not add it.** Andrew, 2026-12-03:
-    /// "I'd hate to have it whistling past my ears the entire game. It could
-    /// make it unplayable... if an animal was downwind of you and it was
-    /// windy, I'd rather hear their muted footsteps rather than a wind
-    /// whistling in my ear."
+    /// **Wind only ever takes sound away.** Andrew, 2026-12-03, in two
+    /// passes: first "I'd hate to have it whistling past my ears the entire
+    /// game — it could make it unplayable", then plainly, "I don't think I
+    /// want to hear any wind noise. The wind would affect how the hunter
+    /// hears the animals in the brush walking and vice versa, but wind noise
+    /// .. not so much."
     ///
-    /// So the gale case has to be *quieter overall* than the still case, and
-    /// the wind bed has to stay a bed. The first version ramped the wind from
-    /// silence to full and swept its pitch up with it, which is a recipe for
-    /// whistling and is also backwards: wind is supposed to remove sound, and
-    /// a loud wind adds it.
+    /// So every sound in the world is monotonically quieter as the wind rises,
+    /// and the wind contributes nothing. There were two wrong versions before
+    /// this: one that swept the wind up to a roar, and one that kept a quiet
+    /// bed. Both added sound in order to express a rule about removing it.
     #[test]
-    fn a_gale_makes_the_world_quieter_not_louder() {
+    fn wind_only_ever_takes_sound_away() {
         let audio = AudioParams::default();
 
-        let still_bed = audio.wind_bed(0.0);
-        let gale_bed = audio.wind_bed(1.0);
-        assert!(
-            still_bed > 0.0,
-            "the island should never be perfectly silent",
-        );
-        assert!(
-            gale_bed <= audio.wind_volume + 1e-6,
-            "the bed must stay a bed, got {gale_bed}",
-        );
-        assert!(
-            gale_bed / still_bed < 1.5,
-            "a gale should thicken the bed, not take over: {still_bed} to {gale_bed}",
-        );
+        // Still air muffles nothing at all.
+        assert!((audio.heard_through_wind(0.0, 0.0) - 1.0).abs() < 1e-6);
 
-        // A footfall in a gale is much quieter than the same footfall in still
-        // air — that is the muffling doing its job.
-        let still_step = audio.heard_through_wind(0.0, 0.0);
-        let gale_step = audio.heard_through_wind(1.0, 0.0);
-        assert!((still_step - 1.0).abs() < 1e-6, "still air muffles nothing");
-        assert!(
-            gale_step < 0.35,
-            "a gale should muffle a footfall hard, left {gale_step}",
-        );
+        // Every step up in wind is a step down in how much is heard, for both
+        // a rustle and a roar. Monotonic, with no bump anywhere — a bump would
+        // be the wind adding something back.
+        let mut quietest_rustle = f32::MAX;
+        let mut quietest_roar = f32::MAX;
+        for step in 0..=20 {
+            let masking = step as f32 / 20.0;
+            let rustle = audio.heard_through_wind(masking, 0.0);
+            let roar = audio.heard_through_wind(masking, audio.call_carries);
 
-        // And the whole mix is quieter in a gale than in calm: bed plus a
-        // muffled footstep against bed plus a full one.
-        let calm_total = still_bed + audio.footstep_volume * still_step;
-        let gale_total = gale_bed + audio.footstep_volume * gale_step;
+            assert!(
+                rustle <= quietest_rustle + 1e-6,
+                "a rustle got louder at masking {masking}: {quietest_rustle} then {rustle}",
+            );
+            assert!(
+                roar <= quietest_roar + 1e-6,
+                "a roar got louder at masking {masking}: {quietest_roar} then {roar}",
+            );
+            assert!(rustle <= 1.0 && roar <= 1.0, "nothing may exceed its level");
+            quietest_rustle = rustle;
+            quietest_roar = roar;
+        }
+
         assert!(
-            gale_total < calm_total,
-            "a gale must be quieter overall: {calm_total} calm vs {gale_total} gale",
+            quietest_rustle < 0.35,
+            "a gale should muffle a footfall hard, left {quietest_rustle}",
         );
     }
 

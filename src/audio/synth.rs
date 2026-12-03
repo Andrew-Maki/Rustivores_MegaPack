@@ -31,7 +31,7 @@ use crate::util::{hash3, unit};
 ///
 /// 22.05 kHz, which is half CD rate: it halves the memory of every loop and
 /// the highest thing synthesised is a noise band well under 11 kHz, so there
-/// is nothing above the Nyquist limit to lose. The sounds are wind, surf,
+/// is nothing above the Nyquist limit to lose. The sounds are surf,
 /// footfalls and a growl — none of them has anything to say at 20 kHz.
 pub const SAMPLE_RATE: u32 = 22_050;
 
@@ -117,9 +117,9 @@ fn noise(index: usize, salt: u32) -> f32 {
 /// A one-pole low-pass, which is the whole of the filtering here.
 ///
 /// `cutoff` is a blend factor rather than a frequency: 1 passes everything, 0
-/// passes nothing. Crude, and exactly right for shaping noise into wind — the
-/// difference between a hiss and a roar is almost entirely how much high end
-/// is left in it.
+/// passes nothing. Crude, and exactly right for shaping noise into surf and
+/// footfalls: the difference between a hiss and a thud is almost entirely how
+/// much high end is left in it.
 fn low_pass(samples: &mut [f32], cutoff: f32) {
     let mut held = 0.0;
     for sample in samples.iter_mut() {
@@ -165,38 +165,11 @@ fn make_seamless(samples: &mut [f32], fade: usize) {
     }
 }
 
-/// Wind: a seamless loop of low-passed noise with a slow swell.
+/// Surf: deep, slow, with a clear wave period.
 ///
-/// One buffer for every wind speed. Loudness and *pitch* are driven live from
-/// the sink instead — a faster playback rate is a brighter, more urgent wind,
-/// which is a far better use of one buffer than generating a dozen.
-pub fn wind_loop(seconds: f32) -> Synth {
-    let length = (seconds * SAMPLE_RATE as f32) as usize;
-    let mut samples: Vec<f32> = (0..length).map(|index| noise(index, 0x5717_0001)).collect();
-
-    // Heavily low-passed: wind is a broad rumble with a hiss on top, not the
-    // hiss on its own.
-    low_pass(&mut samples, 0.035);
-
-    // A slow swell, so it breathes instead of sitting there. Two gusts of
-    // different periods, which is enough to stop the pattern being obvious
-    // over a few seconds.
-    for (index, sample) in samples.iter_mut().enumerate() {
-        let t = index as f32 / SAMPLE_RATE as f32;
-        let swell = 0.65 + 0.35 * (t * 0.7).sin() * (t * 0.23 + 1.1).cos();
-        *sample *= swell;
-    }
-
-    normalise(&mut samples, 0.9);
-    make_seamless(&mut samples, SAMPLE_RATE as usize / 4);
-    Synth::new(samples)
-}
-
-/// Surf: slower and deeper than wind, with a clear wave period.
-///
-/// Its own loop rather than a filtered wind, because the thing that makes surf
-/// recognisable is the rhythm, not the timbre — and the rhythm has to survive
-/// being played at the same rate whatever the wind is doing.
+/// The only looping ambience in the game. What makes surf recognisable is the
+/// rhythm rather than the timbre, which is why it is generated rather than
+/// filtered out of something else.
 pub fn surf_loop(seconds: f32) -> Synth {
     let length = (seconds * SAMPLE_RATE as f32) as usize;
     let mut samples: Vec<f32> = (0..length).map(|index| noise(index, 0x5017_0002)).collect();
@@ -351,7 +324,6 @@ mod tests {
     #[test]
     fn nothing_clips() {
         let sounds = [
-            ("wind", wind_loop(2.0)),
             ("surf", surf_loop(5.0)),
             ("soft step", footstep(Footfall::Soft, 0)),
             ("brush step", footstep(Footfall::Brush, 1)),
@@ -371,28 +343,27 @@ mod tests {
         }
     }
 
-    /// A loop has to be seamless, because the click at the seam is what makes
-    /// a synthesised loop recognisable — audible even when the noise either
-    /// side of it is not.
+    /// The surf loop has to be seamless, because the click at the seam is what
+    /// makes a synthesised loop recognisable — audible even when the noise
+    /// either side of it is not. It is the only loop in the game now that the
+    /// wind has no sound of its own.
     #[test]
-    fn loops_do_not_click_at_the_seam() {
-        for (name, sound) in [("wind", wind_loop(2.0)), ("surf", surf_loop(5.0))] {
-            let samples: Vec<f32> = sound.decoder().collect();
-            let seam = (samples[samples.len() - 1] - samples[0]).abs();
+    fn the_surf_loop_does_not_click_at_the_seam() {
+        let samples: Vec<f32> = surf_loop(5.0).decoder().collect();
+        let seam = (samples[samples.len() - 1] - samples[0]).abs();
 
-            // The step across the seam should be no worse than the steps
-            // within the buffer. Measured against the buffer's own largest
-            // sample-to-sample step rather than an absolute figure, because
-            // what a click is depends on how busy the signal already is.
-            let roughest = samples
-                .windows(2)
-                .map(|pair| (pair[1] - pair[0]).abs())
-                .fold(0.0f32, f32::max);
-            assert!(
-                seam <= roughest.max(0.01),
-                "{name} jumps {seam} across the seam, against {roughest} within it",
-            );
-        }
+        // The step across the seam should be no worse than the steps within
+        // the buffer. Measured against the buffer's own largest
+        // sample-to-sample step rather than an absolute figure, because what
+        // counts as a click depends on how busy the signal already is.
+        let roughest = samples
+            .windows(2)
+            .map(|pair| (pair[1] - pair[0]).abs())
+            .fold(0.0f32, f32::max);
+        assert!(
+            seam <= roughest.max(0.01),
+            "the surf jumps {seam} across the seam, against {roughest} within it",
+        );
     }
 
     /// Consecutive footsteps must differ, or walking sounds mechanical inside

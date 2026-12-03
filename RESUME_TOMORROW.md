@@ -293,9 +293,9 @@ src/
   settings.rs          quality presets, adapter auto-detection, RON persistence
   hud.rs               fps / adapter / position / surface / wind / noise readout
   audio/
-    mod.rs             the mix; a quiet wind bed that muffles everything else,
+    mod.rs             the mix; wind muffles everything and makes no sound,
                        the player's footfalls, the animals' feet and voices
-    synth.rs           sounds generated in code: noise, filters, envelopes
+    synth.rs           sounds generated in code: surf, footfalls, a growl
   perception.rs        the three senses: what the hunter emits, what each animal
                        knows, scent plumes, terrain line of sight
   player/mod.rs        first-person controller, heightfield collision, noclip,
@@ -485,18 +485,27 @@ Built 2026-12-03, closing M2. `src/audio/mod.rs` is the plugin and the mix,
 `src/audio/synth.rs` the generators. Rationale in DESIGN.md, "Audio, as
 built"; what matters for picking it up:
 
-- **Wind takes sound away; it does not add it.** This is the thing to
-  understand before touching the mix. The first version had the wind ramp from
-  silence to a roar with the wind field and sweep its pitch up — Andrew: "I'd
-  hate to have it whistling past my ears the entire game. It could make it
-  unplayable." He was right, and the deeper error was that a loud wind has the
-  mechanic backwards: wind exists to *remove* sound. It now sits as a quiet
-  bed that barely moves, and what a gale does is muffle everything else, by
-  **the same `WindParams::noise_masking` figure the animals' hearing uses**.
-  One quantity read in two directions.
-  **A roar is the exception** — `call_carries` lets a call keep most of its
+- **There is no wind sound, and that is deliberate — do not add one.** This is
+  the thing to understand before touching the mix, and it took two wrong
+  versions to arrive at. The first had the wind ramp from silence to a roar
+  and sweep its pitch up ("I'd hate to have it whistling past my ears the
+  entire game. It could make it unplayable"); the second kept a quiet bed and
+  a muted rustle. Then Andrew, plainly: *"I don't think I want to hear any
+  wind noise. The wind would affect how the hunter hears the animals in the
+  brush walking and vice versa, but wind noise .. not so much."*
+
+  Both earlier versions made the same mistake — adding sound to express a rule
+  about removing it. **The wind's entire contribution to the audio is
+  `wind_masks_sound`**, an attenuation on everything else, using **the same
+  `WindParams::noise_masking` figure the animals' hearing uses**. One quantity
+  read in two directions. What is left on an exposed ridge is near-silence,
+  which is better atmosphere than wind noise and costs nothing.
+
+  **A roar is the one exception** — `call_carries` lets a call keep most of its
   level in a gale, because the call is the warning that makes evasion possible
   with no weapon, and losing it on high ground is the worst possible failure.
+  **The surf stays** because it is not wind noise: a located sound from a real
+  source, the cue for how near the coast is, and muffled like everything else.
 - **Everything is synthesised at startup.** No files, so `assets/CREDITS.md`
   still says "None yet" under Audio. Not via a WAV in memory either — Bevy's
   `wav` and `vorbis` decoders are off by default, so `Synth` is a custom
@@ -520,12 +529,11 @@ mute silences its bus, that a gale is **quieter overall** than calm, and that a
 roar still cuts through one. They cannot assert that it sounds like wind.
 
 **Put speakers on and walk from the sheltered interior up to a ridge.** What
-should happen is that the world goes *quieter* and the wind bed thickens
-slightly — not that wind arrives. If it whistles, `wind_volume` and
-`wind_floor` are the sliders, and the fact that the pitch no longer sweeps is
-why it should not. If a synthesised growl sounds wrong rather than merely
-cheap, the fix is CC0 recordings behind the same code, which DESIGN.md already
-sanctions.
+should happen is that the world goes **quieter and quieter** — footfalls,
+surf and animals all fading — with no wind arriving to replace them. If you
+hear any wind at all, something has been added back that should not have been.
+If a synthesised growl sounds wrong rather than merely cheap, the fix is CC0
+recordings behind the same code, which DESIGN.md already sanctions.
 
 ### Settings and quality presets
 

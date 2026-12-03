@@ -1155,11 +1155,21 @@ fn panel_ui(
 
                     ui.add_space(4.0);
                     ui.label(
-                        "wind takes sound away rather than adding it: the bed stays quiet \n                         and barely moves, and what a gale does is muffle everything else \n                         — the mirror of it masking the player's noise to the animals",
+                        "the wind makes no sound of its own. All it does is muffle \
+                         everything else, which is the mirror of it masking the player's \
+                         own noise to the animals — and the reason hearing less is the \
+                         cost of high ground.",
                     );
-                    slide(ui, &mut mix.wind_masks_sound, 0.0..=1.0, "a gale muffles", "");
-                    slide(ui, &mut mix.wind_volume, 0.0..=1.0, "wind bed at most", "");
-                    slide(ui, &mut mix.wind_floor, 0.0..=1.0, "and at least this much", "");
+                    slide(
+                        ui,
+                        &mut mix.wind_masks_sound,
+                        0.0..=1.0,
+                        "a gale muffles",
+                        "",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label("the sea, which is a place cue and is muffled like anything else");
                     slide(ui, &mut mix.surf_volume, 0.0..=1.0, "surf at the shore", "");
                     slide(
                         ui,
@@ -1175,10 +1185,33 @@ fn panel_ui(
 
                     ui.add_space(4.0);
                     ui.label(
-                        "predators call so that an unseen one is not an unavoidable one — \
-                         in a trophy hunt there is no weapon, and evasion needs a warning",
+                        "the animals. Their footfalls are the close cue the silence makes \
+                         room for; a call is the distant warning that has to survive a \
+                         gale, because an unseen predator must not be an unavoidable one \
+                         when there is no weapon to hand.",
+                    );
+                    slide(
+                        ui,
+                        &mut mix.creature_step_volume,
+                        0.0..=1.0,
+                        "their feet",
+                        "",
+                    );
+                    slide(
+                        ui,
+                        &mut mix.creature_step_distance,
+                        5.0..=200.0,
+                        "feet carry",
+                        " m",
                     );
                     slide(ui, &mut mix.call_volume, 0.0..=1.0, "calls", "");
+                    slide(
+                        ui,
+                        &mut mix.call_carries,
+                        0.0..=1.0,
+                        "a roar cuts through",
+                        "",
+                    );
                     slide(
                         ui,
                         &mut mix.call_interval,
