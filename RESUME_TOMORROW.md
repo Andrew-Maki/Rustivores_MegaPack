@@ -3,11 +3,17 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-02**. Milestone **M1 complete**, plus the **dev tuning
-panel**, a **3 km island**, **randomised volcanoes or lakes** and **lethal
-lava**.
-Committed locally, **nothing pushed** — and by decision, nothing will be until
-the gameplay of all three settings is finalised.
+Last session: **2026-12-02**. **M1 complete** and **M2 started**: the island,
+the dev tuning panel, randomised volcanoes or lakes, lethal lava — and the
+first creature, a procedural Allosaurus that walks it.
+
+Everything is committed and **pushed**; the repo is public. `main` and
+`origin/main` are level at `a4b0ac6`.
+
+**Pick up here:** two things are waiting, in this order — a yes/no on
+formatting the whole repo (section 6, open question 1), then **wind**, which is
+the next real piece of work and what every sense depends on (section 5,
+step 2).
 
 ---
 
@@ -35,7 +41,7 @@ Local commits on `main`:
 | `6a5a8be` | Unlimited ammo, gunshot attention, wounded animals, silent darts |
 | `ab1de56` | Gunfire scatters prey, wounded animals tire after a minute |
 | `564d6da` | Trophy hunters have no lethal weapon; evasion is the answer |
-| _latest_ | M2: a procedural Allosaurus that walks the island |
+| `a4b0ac6` | M2: a procedural Allosaurus that walks the island |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -54,7 +60,12 @@ cargo run
 Expect a window, a green 3 km island with palms and conifers, 60–70 fps, and
 an NVIDIA RTX A2000 adapter line in the HUD. The island builds in ~220 ms:
 576 chunks and around 20,000 foliage entities. Rebuilds of our own code take
-~15 s; Bevy itself is cached. `cargo test` runs three generation tests.
+~15 s; Bevy itself is cached. `cargo test` runs **14** tests — 7 on island
+generation, 5 on the creature's anatomy, and 2 on its limb proportions.
+
+Six Allosaurus walk the island, placed away from the drop zone, so you will
+have to go and find one. `--view-creature --bare` is the fast way to look at
+one deliberately.
 
 Controls: `WASD` move, `Shift` sprint, `Ctrl` crouch, `Space` jump,
 `F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc` release mouse.
@@ -386,6 +397,12 @@ order:
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
 
+**Where to actually start tomorrow:** step 1 is done and committed, so the
+next piece of work is **wind** (steps 2 and 3, which are really one task — the
+field and the numbers that read off it). Before writing code, settle the
+formatting question in section 6, open question 0, because the answer decides
+whether every file in the next commit gets reformatted along the way.
+
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
 augmented afterwards. The visual debt in section 4 stays recorded rather than
@@ -404,9 +421,14 @@ headroom is the whole reason the floor is 30 rather than 60.
 
 All four questions that were open yesterday are now settled, 2026-12-02:
 
-1. **Publication.** Nothing is pushed until the gameplay of the Ice Age, the
-   Cityscape and the tropical island settings is finalised. Recorded in
-   DESIGN.md's locked decisions. Keep committing locally.
+1. **Publication.** ~~Nothing is pushed until all three settings play.~~
+   **Superseded 2026-12-02 at Andrew's instruction:** the repo is public now,
+   at `https://github.com/Andrew-Maki/Rustivores_MegaPack`, and is pushed as
+   work lands. Both the original decision and the change are recorded in
+   DESIGN.md's locked decisions. The licensing rule it existed to protect is
+   unaffected and still absolute: CC0 or public domain only, credited in
+   `assets/CREDITS.md`, and nothing from the retail games, ever. Ask before
+   pushing.
 2. **Species rosters.** Taken from the source games, per the lists at
    [TV Tropes](https://tvtropes.org/pmwiki/pmwiki.php/Characters/Carnivores)
    and [Wikipedia](https://en.wikipedia.org/wiki/Carnivores:_Cityscape), and
@@ -540,6 +562,18 @@ Settled 2026-12-02, later the same day:
     nothing. Rationale in DESIGN.md, "Creatures are procedural first".
 
 Still genuinely open:
+
+0. **Whether to format the whole repo.** Raised 2026-12-02, deferred to
+   tomorrow by Andrew. `cargo fmt --check` currently fails across most files,
+   including ones no recent change touched — the code has been hand-formatted
+   throughout and `cargo clippy --all-targets` at zero warnings has been the
+   de facto gate. The options are: run `cargo fmt` once as a single mechanical
+   commit and add `cargo fmt --check` to the routine, or keep formatting by
+   hand and stop mentioning it. The reformat is a large diff that touches
+   almost every file while changing no behaviour, which is why it was kept out
+   of `a4b0ac6` rather than folded into it. Note that rustfmt also disagrees
+   with the repo's import ordering (it wants `{hash_grid, hash3}`,
+   version-sorted), so this is a style decision and not purely whitespace.
 
 1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
    five city dinosaurs against human agents. The roster is recorded for it, but
