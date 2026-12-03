@@ -30,7 +30,8 @@ Local commits on `main`:
 | `5712777` | Specify perception, the hunt loop, navigation and creature assets |
 | `47dc514` | Scent range scales with wind speed |
 | `f675823` | Wind speed from terrain, fixed direction, wind masks sound |
-| _latest_ | Hunt types, populations and end conditions |
+| `3247503` | Hunt types, populations and end conditions |
+| _latest_ | Weapon rules per hunt type, herds, and trophy reassignment |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -438,11 +439,32 @@ Settled 2026-12-02, later the same day:
    Common to all: spawn at the drop zone, which is also the extraction point;
    **nothing respawns**; a tranquilised animal **never wakes up** during the
    session; **no time limit**; death ends the hunt.
-10. **No navmesh for the islands.** Creatures walk the heightfield directly by
+10. **Weapons follow the hunt type.** A trophy hunt is a tranquiliser hunt;
+    everything else is lethal. The tranquiliser takes **4 s to take effect**
+    and **4 s to reload**, and needs **1 dart below polar-bear/yeti size, 2
+    above** - capped at 2, because it is a capture rule rather than a damage
+    model. So a large capture is >=8 s of committed exposure beside an alarmed
+    animal, which is the trophy hunt's whole difficulty. Lethal weapons hold
+    **20 projectiles, recharging 20 in 3 s**, and hits-to-down scale with size:
+    1 below polar bear, 2 to elephant, linear 2->10 from elephant to the
+    largest creature. **Interpolated on body length, not mass** - mass scales
+    as the cube, which put every huntable animal on 2 hits and wasted 3-10 on
+    the one unhuntable sauropod. On length: Allosaurus/Stegosaurus/Triceratops
+    3, T. rex 4, Spinosaurus 5, Brachiosaurus 10.
+11. **The island does not protect your trophy.** Herbivores can spawn in herds
+    of their own kind, so the target may be one of several identical animals.
+    Dangerous species are typically solitary but there can be several about,
+    and **creatures fight each other** - a predator can kill the animal you
+    came for. If it does, **a new target of the same species is assigned**; if
+    the species is wiped out, **the hunt becomes a survival run** to
+    extraction. After a capture the player may walk out, at their own peril,
+    which answers why anyone would: they would not have to, and choosing to is
+    the risk.
+12. **No navmesh for the islands.** Creatures walk the heightfield directly by
     scored local steering; a navmesh waits for compounds and Detroit, which
     have geometry a heightfield cannot describe. Keep pathfinding behind a
     small interface. Rationale in DESIGN.md, "Why no navmesh yet".
-11. **Creatures are procedural first.** Built from `plants.rs`'s
+13. **Creatures are procedural first.** Built from `plants.rs`'s
     `MeshBuilder` and animated by rotating jointed parts, not downloaded and
     rigged. The CC0 policy and the upgrade path are unchanged; the point is
     that M2 is about behaviour, and an asset pipeline in front of it buys
@@ -461,23 +483,25 @@ Still genuinely open:
    and that also settles whether integrated graphics can have shadows — see
    DESIGN.md on `Quality::for_adapter`.
 
-3. **The species numbers.** The rules are settled and the scent range is
-   given (~25 m at 1 m/s to ~175 m at 20 m/s); the rest are not. Sight range
-   and cone angle, per-species scent sensitivity, flee distance ranges, stalk
-   distances, walk and run speeds, mass, trophy value. These are per-species
+3. **The species numbers.** The rules are settled, the scent range is given
+   (~25 m at 1 m/s to ~175 m at 20 m/s), and **body length is now load-bearing**
+   because hits-to-down is derived from it - so lengths are data, not flavour.
+   Still open: sight range and cone angle, per-species scent sensitivity, flee
+   distance ranges, stalk distances, walk and run speeds, trophy value. These are per-species
    and want a data file plus panel sliders rather than a guess in code, and
    the first pass can be invented and then tuned by eye now that there is a
    dev panel to tune them in.
-4. **Tranquiliser onset.** Mostly settled: 1 dart for small species, 2 for
-   large or dangerous, and an animal that goes down stays down for the
-   session. What is left is how fast a dart takes effect, and what the animal
-   does in between - a predator that keeps coming for three seconds after the
-   second dart is a very different fight from one that drops on impact.
-5. **Why walk to extraction after a trophy capture?** The player may finish on
-   the spot instead, so as written the walk back is pure risk for no stated
-   reward. Either that is the point (bank it or press your luck for a better
-   score) or carrying on needs to pay - more trophies, a scoring bonus. Worth
-   deciding before M3 wires up scoring.
+4. **Is ammunition scarce or not?** DESIGN.md's Hunt-mode pillar said it was;
+   20 projectiles recharging in 3 seconds says it is not. The weapon numbers
+   are Andrew's so they stand and the scarcity line is struck, but "stealth
+   and shot placement, not kill count" was the point of the mode and
+   effectively infinite ammunition pushes against it. Does the recharge come
+   from a finite reserve carried into the hunt, or is it genuinely unlimited?
+5. **What does an animal do during the dart's 4 seconds?** It does not drop
+   immediately, so the behaviour in between is the mechanic: a predator that
+   keeps closing for four seconds after the second dart is a very different
+   encounter from one that staggers. Needs a specified reaction, not just a
+   timer.
 6. **How hard the wind masks sound.** That it does is settled; the curve is
    not. The question that matters is whether a 20 m/s ridge should silence the
    player completely or merely halve the radius — complete silence makes high
@@ -488,11 +512,13 @@ Still genuinely open:
    distance from the coast is not, and those thresholds decide how much of any
    given island plays as which zone. Worth setting by eye on a generated
    island with the wind field shown in the dev panel, rather than by guessing.
-8. **What counts as "small" for the one-dart rule.** The split is by species
-   size, so it wants a threshold on the mass or body dimensions already in the
-   species data rather than a hand-maintained list of which animals are small.
-9. **Does the trophy hunt's target spawn among its own kind?** 10-20 non-target
-   creatures share the island, but whether the target is one Triceratops among
-   a herd of them - so identifying the right animal is part of the hunt - or
-   the only one of its species is undecided, and it changes the stalk a lot.
+8. **Which species actually fight which?** "Creatures fight each other" is
+   settled and it drives trophy reassignment, but whether predators also
+   fight each other, and whether a herd defends one of its own, is not. The
+   ceratopsians already "charge when wounded rather than fleeing", so a herd
+   that answers back is in keeping.
+9. **How does the player learn the trophy has been reassigned?** A target
+   dying off-screen and silently becoming a different animal would read as a
+   bug. Probably wants a HUD line, which is a readability issue rather than
+   decoration - see the visuals decision.
 

@@ -60,9 +60,16 @@ stay explicitly separate and share their underlying systems.
 
 **Hunt mode** — islands. Slow and quiet. Wind direction carries your scent,
 footstep noise propagates by surface type, animals perceive you through
-sight/scent/sound and react by fleeing, posturing, or charging. Ammunition is
-scarce. Large predators kill you in one or two hits. Success is measured by
-stealth and shot placement, not kill count.
+sight/scent/sound and react by fleeing, posturing, or charging. Large
+predators kill you in one or two hits. Success is measured by stealth and shot
+placement, not kill count.
+
+> **Open conflict:** this section used to read "ammunition is scarce", which
+> the settled weapon rules contradict — 20 projectiles recharging in 3 seconds
+> is cadence-limited, not scarce. The weapon numbers are what Andrew
+> specified, so they stand and the scarcity claim is struck here, but it was a
+> stated pillar of the mode and the two want reconciling rather than one
+> quietly winning. See the open questions in RESUME_TOMORROW.md.
 
 **Siege mode** — Detroit. Same perception and locomotion systems, different
 rules on top: tighter sightlines, verticality, more ammunition, objective
@@ -424,6 +431,63 @@ win condition is **no dangerous creatures left**. Extraction is not the out —
 the city has to be cleared. This is the action ruleset, and it shows in the
 numbers: four times the predators of an island hunt.
 
+### Weapons follow the hunt type
+
+**A trophy hunt is a tranquiliser hunt. Everything else is lethal.** The
+weapon is not a loadout preference, it is what the hunt type is *for*, and
+the two play nothing alike.
+
+**The tranquiliser** takes **4 seconds to take effect** and **4 seconds to
+reload**. Darts needed:
+
+| Target | Darts |
+| --- | --- |
+| Smaller than a polar bear or a yeti | 1 |
+| Anything larger | 2 |
+
+The dart count stops at two deliberately — it is a capture rule, not a damage
+model, and the lethal scale below does not apply to it. What makes it hard is
+the clock, not the count: a single dart does not drop the animal for four
+seconds, during which it knows something has happened and is leaving or
+coming. Two darts means a reload in the middle of that, so a large-animal
+capture is at minimum **eight seconds of committed exposure** next to an
+alarmed animal. That is the trophy hunt's entire difficulty, and it is why
+patience before the shot pays: the shot itself cannot be rushed.
+
+**Lethal weapons** hold **20 projectiles** and recharge a full 20 in **3
+seconds**. Hits to put a creature down scale with its size:
+
+| Size | Hits |
+| --- | --- |
+| Smaller than a polar bear | 1 |
+| Up to elephant size | 2 |
+| Elephant to the largest creature | linear, 2 → 10 |
+| The largest creature | 10 |
+
+**Interpolated on body length, not mass** — and that choice matters more than
+it sounds. Mass scales as roughly the cube of length, so interpolating on mass
+puts *every huntable animal* at 2 hits and reserves everything from 3 to 10
+for the one unhuntable sauropod, i.e. the scale would have done nothing at all
+where it is actually felt. On length it spreads properly:
+
+| Species | Length | Hits |
+| --- | --- | --- |
+| Velociraptor, Smilodon, Yeti | ≤2.5 m | 1 |
+| Ceratosaurus, Ankylosaurus, mammoth | 5–7 m | 2 |
+| Allosaurus, Stegosaurus, Triceratops | ~9 m | 3 |
+| Tyrannosaurus rex | ~12 m | 4 |
+| Spinosaurus | ~14 m | 5 |
+| Brachiosaurus | ~25 m | 10 |
+
+Lengths come from the species data, so this is one function of a number each
+species already carries rather than a hand-maintained table of hit points.
+
+The asymmetry between the two weapons is the point. The tranquiliser is one
+careful shot every four seconds with no margin; the lethal weapons are twenty
+rounds and a three-second pause. A trophy hunt is quiet and exposed, a
+survival hunt is loud and busy, and both fall out of the weapon rather than
+out of a rule telling the player how to behave.
+
 ### Rules common to all three
 
 - **Spawn at the drop point.** `find_drop_zone` already picks one, and the
@@ -452,6 +516,40 @@ target is genuinely hidden among others — finding the right animal is part of
 the hunt. 2–5 dangerous ones is few enough that each encounter is an event and
 that clearing them is a real option, which is what makes the "eliminate the
 last one" ending work.
+
+### How creatures are distributed, and what the island does to itself
+
+- **Herbivores can spawn as a herd** of their own kind. So the trophy target
+  may be one animal among several identical ones, and picking the right
+  individual out of a group is part of the stalk.
+- **Dangerous species are typically solitary**, though there may be several of
+  them spread across the landscape. They are encounters, not packs.
+- **Creatures fight each other.** The island is not staged for the player's
+  benefit, and a predator will take a herbivore — including the one the player
+  came for.
+
+**The target is not protected.** If something else kills your trophy, a **new
+target of the same species is assigned** from whatever is still alive. If the
+species has been wiped out, there is no trophy left to take and **the hunt
+becomes a survival run**: get to extraction.
+
+This is the best thing in the whole design, because it is a *failure state
+that is not the player's fault and is still interesting*. A hunt can be taken
+away by the world while the player is doing everything right — and the
+response is not a loss screen but a change of objective mid-session. It also
+makes the predators matter when the player is not hunting them: a Tyrannosaur
+crossing the island is a threat to the hunt as well as to the hunter, so
+racing it to the target is a real pressure.
+
+It costs almost nothing to implement, too. Creature-on-creature perception is
+the same perception system with a different observer, and "pick a new target
+from the survivors" is a few lines. The emergence comes from the systems
+already being built, which is the whole argument for building them properly.
+
+**After a capture the player may walk out**, and does so at their own peril —
+nothing is protecting them on the way back and the trophy is already won. The
+earlier question of why anyone would bother is answered: they would not have
+to, and choosing to is the risk.
 
 ---
 
