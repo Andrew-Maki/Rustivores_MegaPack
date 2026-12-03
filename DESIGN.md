@@ -378,29 +378,80 @@ sequence of decisions rather than one approach roll.
 
 ## A hunt, start to finish
 
-The session loop, settled:
+There are two island hunt types and one city one. They share every system and
+differ only in what populates the map and what ends the session.
 
-1. **Choose a target species at the start**, from the roster available for that
-   world. The hunt is for that animal; the rest of the island is context,
-   hazard, or opportunity.
-2. **Spawn at the drop point.** `find_drop_zone` already picks one.
-3. **Find and take the target** — tranquilise it, or shoot it, depending on
-   loadout and objective. "Tranquilise it or die trying": failure is a real
-   outcome, and dangerous species on the island are not obliged to wait.
-4. **Survive from the drop point to the extraction point.** Staying alive is
-   the through-line, not a side condition.
-5. **The hunt ends** on reaching extraction, or when there are no creatures
-   left on the map, or on death.
+### Trophy hunt
 
-The extraction point is where the drop zone is, so arriving and leaving are
-the same place — which makes the return trip a route the player already knows,
-through terrain that has since noticed them.
+The classic. **One target animal of a species chosen at the start**, plus
+**10–20 non-target creatures** sharing the island as context, hazard and
+distraction.
 
-Two consequences worth stating. "No creatures left" as an end condition means
-clearing a map is a legitimate way to finish, so population counts are a
-pacing control rather than scenery. And because extraction is a *place*, the
-back half of a hunt is a journey under threat rather than a menu press — which
-is where the perception rules above earn their cost.
+Winning means **tranquilising the target**, not killing it:
+
+| Target | Tranquiliser hits needed |
+| --- | --- |
+| Small species | 1 |
+| Large or dangerous species | 2 |
+
+Two hits on the big animals is the whole difficulty curve in one number. The
+first dart commits you — it does not drop the animal, it tells the animal
+something is happening, and now you need a second shot on a creature that is
+leaving or coming for you. A single-dart kill-equivalent would make size
+irrelevant.
+
+On capturing the trophy the player **chooses**: finish the hunt there, or
+carry on to the extraction point.
+
+### Hunt and survive
+
+No trophy. The island is populated with **2–5 dangerous creatures** and
+**10–20 benign** ones, and the session is about getting off it.
+
+It ends either by **reaching extraction while dangerous creatures are still
+alive**, or by **eliminating the last dangerous creature** — at which point
+the hunt is over wherever the player happens to be standing, because there is
+nothing left to survive.
+
+That gives the player two honest routes with different risk: run for the drop
+zone with predators still hunting, or clear the island and walk out
+unthreatened. Neither is the "correct" one.
+
+### Siege — Detroit
+
+Same structure, city counts: **10 dangerous and 10 benign creatures**, and the
+win condition is **no dangerous creatures left**. Extraction is not the out —
+the city has to be cleared. This is the action ruleset, and it shows in the
+numbers: four times the predators of an island hunt.
+
+### Rules common to all three
+
+- **Spawn at the drop point.** `find_drop_zone` already picks one, and the
+  extraction point is the same place, so the way out is a route the player
+  already knows through terrain that has since noticed them.
+- **Nothing respawns.** Every creature on the map is finite, which is what
+  makes "eliminate the last one" reachable and makes ammunition decisions
+  permanent.
+- **A tranquilised animal stays down for the rest of the session.** It does
+  not wake up. A dart is as final as a bullet, which is what makes
+  tranquilising a legitimate alternative rather than a handicap.
+- **No time limit.** Patience is the skill the perception rules reward, and a
+  clock would undercut the one thing that makes slow movement valuable.
+- **Death ends the hunt.**
+
+### What the counts are actually for
+
+A map holds at most about **25 creatures** — five dangerous and twenty benign
+at the extreme. That is a budget, not a guess, and it is small enough to be
+affordable: the floor spec leaves at least 43% of the Intel UHD's frame budget
+spare, and only a fraction of those 25 are ever near the player at once.
+
+The counts also set the pacing. 10–20 benign creatures means the island is
+alive rather than a shooting range with one animal in it, and it means the
+target is genuinely hidden among others — finding the right animal is part of
+the hunt. 2–5 dangerous ones is few enough that each encounter is an event and
+that clearing them is a real option, which is what makes the "eliminate the
+last one" ending work.
 
 ---
 
@@ -615,12 +666,14 @@ floor spec with budget to spare.
   perception to the rules in "Perception and behaviour", utility AI, flight
   and pursuit, and local steering over the heightfield.
 - **M3 — The hunt.** Weapons, ballistics, wounding, tracking, corner minimap,
-  extraction, scoring.
+  the tranquiliser, extraction, scoring.
 - **M4 — Vertical slice.** A compound with the raptor-incursion mechanic,
-  3–4 species, two weapons, the full loop in "A hunt, start to finish".
+  3–4 species, two weapons, and both island hunt types in "A hunt, start to
+  finish" — trophy, and hunt-and-survive.
 - **M5 — Hub.** Lodge, mission and loadout selection, trophy progression,
   save profiles, settings including the audio toggles.
-- **M6 — Objectives.** Tranquilise-and-tag, cull, photograph, recovery.
+- **M6 — Objectives.** The variants beyond the two core hunt types: cull,
+  photograph, recovery.
 - **M7 — Second island & glacier.** Ice Age rules, weather, cold.
 - **M8 — Detroit.** City generator and Siege mode.
 

@@ -29,7 +29,8 @@ Local commits on `main`:
 | `0f11073` | 30 fps floor spec, lakes on volcano-free islands |
 | `5712777` | Specify perception, the hunt loop, navigation and creature assets |
 | `47dc514` | Scent range scales with wind speed |
-| _latest_ | Wind speed from terrain, fixed direction, wind masks sound |
+| `f675823` | Wind speed from terrain, fixed direction, wind masks sound |
+| _latest_ | Hunt types, populations and end conditions |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -321,6 +322,9 @@ rules, the session loop, the navigation approach and the creature-asset
 approach are all specified in DESIGN.md. So M2 is now unblocked, in this
 order:
 
+0. **Context for all of it:** a map holds at most ~25 creatures (5 dangerous +
+   20 benign), none respawning. That is the number to design spawning and the
+   perf budget around.
 1. **A procedural Allosaurus**, built with `plants.rs`'s `MeshBuilder`: body,
    neck, head, tail and limbs as parented parts, animated by rotating joints
    from code. No CC0 download, no rig, no glTF loader — see "Creatures are
@@ -419,11 +423,21 @@ Settled 2026-12-02, later the same day:
    player has to play against: ridges carry scent 175 m but cover your noise,
    the sheltered interior kills scent at 25 m but hides nothing you hear. Both
    fall out of the heightfield, so the zones are never authored.
-9. **The session loop.** Target species chosen at the start; spawn at the drop
-   point; tranquilise or shoot it "or die trying"; survive to the extraction
-   point. The hunt ends at extraction, or when no creatures are left on the
-   map, or on death. Extraction is the drop zone, so the return is a known
-   route through terrain that has noticed you.
+9. **The session loop and the populations.** Two island hunt types plus the
+   city one, specified in DESIGN.md under "A hunt, start to finish":
+   - **Trophy hunt** - one target of a chosen species plus 10-20 non-target
+     creatures. Win by tranquilising: **1 dart for small species, 2 for large
+     or dangerous ones**. On capture the player chooses to finish there or
+     carry on to extraction.
+   - **Hunt and survive** - 2-5 dangerous creatures and 10-20 benign. Ends by
+     reaching extraction with predators still alive, or by killing the last
+     dangerous creature, wherever the player is standing.
+   - **Siege (Detroit)** - 10 dangerous, 10 benign, win by clearing all the
+     dangerous ones. Extraction is not an out.
+
+   Common to all: spawn at the drop zone, which is also the extraction point;
+   **nothing respawns**; a tranquilised animal **never wakes up** during the
+   session; **no time limit**; death ends the hunt.
 10. **No navmesh for the islands.** Creatures walk the heightfield directly by
     scored local steering; a navmesh waits for compounds and Detroit, which
     have geometry a heightfield cannot describe. Keep pathfinding behind a
@@ -439,11 +453,14 @@ Still genuinely open:
 1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
    five city dinosaurs against human agents. The roster is recorded for it, but
    whether the mode is in scope is undecided.
-2. **What a creature costs.** The 30 fps floor leaves at least 43% of the
-   budget spare on the iGPU at the low preset, and roughly 23% at medium with
-   shadows on. Nobody knows yet how many animated animals fit in that, which
-   is also what decides whether integrated graphics can have shadows — see
+2. **What a creature costs.** Now a bounded question rather than an open one:
+   the populations are settled, so the worst case is about **25 creatures on a
+   map** (5 dangerous + 20 benign), only a fraction of them near the player.
+   The 30 fps floor leaves at least 43% of the iGPU's budget spare at the low
+   preset and ~23% at medium. Measure the first procedural creature, multiply,
+   and that also settles whether integrated graphics can have shadows — see
    DESIGN.md on `Quality::for_adapter`.
+
 3. **The species numbers.** The rules are settled and the scent range is
    given (~25 m at 1 m/s to ~175 m at 20 m/s); the rest are not. Sight range
    and cone angle, per-species scent sensitivity, flee distance ranges, stalk
@@ -451,16 +468,31 @@ Still genuinely open:
    and want a data file plus panel sliders rather than a guess in code, and
    the first pass can be invented and then tuned by eye now that there is a
    dev panel to tune them in.
-4. **Tranquilisers.** The objective is to tranquilise, so dose, onset time and
-   how long an animal stays down are mechanics, not flavour. Undefined.
-5. **How hard the wind masks sound.** That it does is settled; the curve is
+4. **Tranquiliser onset.** Mostly settled: 1 dart for small species, 2 for
+   large or dangerous, and an animal that goes down stays down for the
+   session. What is left is how fast a dart takes effect, and what the animal
+   does in between - a predator that keeps coming for three seconds after the
+   second dart is a very different fight from one that drops on impact.
+5. **Why walk to extraction after a trophy capture?** The player may finish on
+   the spot instead, so as written the walk back is pure risk for no stated
+   reward. Either that is the point (bank it or press your luck for a better
+   score) or carrying on needs to pay - more trophies, a scoring bonus. Worth
+   deciding before M3 wires up scoring.
+6. **How hard the wind masks sound.** That it does is settled; the curve is
    not. The question that matters is whether a 20 m/s ridge should silence the
    player completely or merely halve the radius — complete silence makes high
    ground a free-movement zone and may be too strong, given scent is the thing
    meant to punish it.
-6. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
+7. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
    given; what counts as "a mountain" or "the shore" in metres of altitude and
    distance from the coast is not, and those thresholds decide how much of any
    given island plays as which zone. Worth setting by eye on a generated
    island with the wind field shown in the dev panel, rather than by guessing.
+8. **What counts as "small" for the one-dart rule.** The split is by species
+   size, so it wants a threshold on the mass or body dimensions already in the
+   species data rather than a hand-maintained list of which animals are small.
+9. **Does the trophy hunt's target spawn among its own kind?** 10-20 non-target
+   creatures share the island, but whether the target is one Triceratops among
+   a herd of them - so identifying the right animal is part of the hunt - or
+   the only one of its species is undecided, and it changes the stalk a lot.
 
