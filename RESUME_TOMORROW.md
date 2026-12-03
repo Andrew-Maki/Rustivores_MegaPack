@@ -62,6 +62,8 @@ Local commits on `main`:
 | `f8a9f8b` | Trophies count without being worth points; the sea rolls once |
 | `3f29e5c` | Perception: the three senses, and the self-test that found them inverted |
 | `cf5e612` | "Any animal" pays nothing; the benchmark names its monitor |
+| `e20a55f` | An animal radar, off by default, showing what the animals know |
+| `151e2a0` | Four gait tiers for noise, via a squared speed term |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
