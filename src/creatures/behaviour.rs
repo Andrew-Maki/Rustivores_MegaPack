@@ -35,6 +35,7 @@ use serde::{Deserialize, Serialize};
 use super::steering::{Goal, SteeringParams, steer, turn_towards};
 use super::{Creature, CreatureParams};
 use crate::perception::{HunterSignals, Senses};
+use crate::player::{PlayerParams, PlayerVitals};
 use crate::util::{hash3, unit};
 use crate::world::heightfield::Heightfield;
 use crate::world::volcano::LavaHazard;
@@ -84,6 +85,16 @@ pub enum Act {
     Withdraw,
     /// Too far from home. Going back.
     Return,
+    /// Rearing up and calling, about to commit. The warning.
+    ///
+    /// DESIGN.md's roster says *Ceratosaurus* "attacks without warning", which
+    /// only means anything if the others do — so this is that warning, and
+    /// Ceratosaurus will be the species that skips it. It is also what makes a
+    /// fatal bite fair rather than merely hard: with no lethal weapon and no
+    /// footrace to win, the player needs a window, and this is it.
+    Threaten,
+    /// Committed, closing at charge speed. Faster than a sprinting player.
+    Charge,
 }
 
 impl Act {
@@ -95,19 +106,31 @@ impl Act {
             Act::Flee => "fleeing",
             Act::Withdraw => "withdrawing",
             Act::Return => "returning",
+            Act::Threaten => "threatening",
+            Act::Charge => "charging",
         }
     }
 
-    /// Whether the animal is moving with purpose, which is what the gait
-    /// multiplier reads.
-    pub fn urgency(self) -> f32 {
+    /// How fast the animal moves in this state, in m/s.
+    ///
+    /// Returns a speed rather than a multiplier on `walk_speed`, which the
+    /// earlier version did. A charge has to beat the player's 8 m/s sprint —
+    /// Andrew, 2026-12-03, choosing "no, terrain is the answer" — and
+    /// expressing that as a multiple of a 1.3 m/s wandering pace would have
+    /// meant a factor of seven, which is a number nobody can reason about and
+    /// which silently changes meaning every time the wander speed is tuned.
+    pub fn speed(self, params: &CreatureParams) -> f32 {
         match self {
-            Act::Idle => 1.0,
-            Act::Withdraw => 1.2,
-            Act::Investigate => 1.3,
-            Act::Return => 1.5,
-            Act::Stalk => 1.8,
-            Act::Flee => 3.0,
+            // Standing its ground. The whole point of the warning is that it
+            // is not closing while it gives it.
+            Act::Threaten => 0.0,
+            Act::Idle => params.walk_speed,
+            Act::Withdraw => params.walk_speed * 1.2,
+            Act::Investigate => params.walk_speed * 1.3,
+            Act::Return => params.walk_speed * 1.5,
+            Act::Stalk => params.walk_speed * 1.8,
+            Act::Flee => params.charge_speed * 0.85,
+            Act::Charge => params.charge_speed,
         }
     }
 }
@@ -131,6 +154,17 @@ pub struct Behaviour {
     /// Seconds left of the current flight. A flee that ended the instant the
     /// hunter was out of sight would make breaking contact trivial.
     pub committed_for: f32,
+    /// Seconds left of the warning before it commits to a charge.
+    pub threatening_for: f32,
+    /// Whether the warning has been given, so a charge may follow.
+    ///
+    /// Cleared when the animal loses the hunter, which means breaking contact
+    /// does not merely interrupt a charge — it costs the animal its whole
+    /// commitment, and it has to warn again before the next one. That is what
+    /// makes getting behind something a real answer rather than a delay.
+    pub warned: bool,
+    /// Seconds until it can strike again.
+    pub strike_in: f32,
 }
 
 impl Behaviour {
@@ -145,6 +179,9 @@ impl Behaviour {
             flee_distance: params.flee_distance_min
                 + unit(hash3(0xF1EE_0001, index, 0x5CA7)) * spread.max(0.0),
             committed_for: 0.0,
+            threatening_for: 0.0,
+            warned: false,
+            strike_in: 0.0,
         }
     }
 }
@@ -163,9 +200,11 @@ pub struct BehaviourParams {
     pub scatter_radius: f32,
     /// Seconds an animal stays committed to running once it has broken.
     pub flee_seconds: f32,
-    /// How close a predator tries to get before it would attack. Nothing
-    /// attacks yet; this is where it stops closing.
-    pub stalk_distance: f32,
+    /// How close a predator closes before it rears up and warns.
+    ///
+    /// Comfortably outside its reach, so the warning arrives while the player
+    /// still has somewhere to go. Too close and the telegraph is a formality.
+    pub threaten_distance: f32,
     pub enabled: bool,
 }
 
@@ -180,7 +219,9 @@ impl Default for BehaviourParams {
             flee_distance_max: 180.0,
             scatter_radius: 100.0,
             flee_seconds: 6.0,
-            stalk_distance: 8.0,
+            // Four times the Allosaurus's 3.2 m reach, so the warning comes
+            // from far enough out to be worth something.
+            threaten_distance: 13.0,
             enabled: true,
         }
     }
@@ -229,8 +270,17 @@ pub fn decide_and_move(
     for (mut transform, mut creature, mut behaviour, senses) in &mut creatures {
         let here = transform.translation.xz();
 
-        if behaviour.committed_for > 0.0 {
-            behaviour.committed_for -= dt;
+        behaviour.committed_for = (behaviour.committed_for - dt).max(0.0);
+        behaviour.threatening_for = (behaviour.threatening_for - dt).max(0.0);
+        behaviour.strike_in = (behaviour.strike_in - dt).max(0.0);
+
+        // Losing the hunter costs the animal its commitment, not just its
+        // current move: it has to warn again before the next charge. That is
+        // what makes getting behind something a real answer rather than a
+        // delay.
+        if !senses.can_place_hunter() {
+            behaviour.warned = false;
+            behaviour.threatening_for = 0.0;
         }
 
         let (act, goal) = choose(
@@ -242,6 +292,16 @@ pub fn decide_and_move(
             &signals,
             &predators,
         );
+
+        // Starting a warning sets its clock, and finishing one is what earns
+        // the right to charge.
+        if act == Act::Threaten && behaviour.act != Act::Threaten && !behaviour.warned {
+            behaviour.threatening_for = creature_params.threaten_seconds;
+        }
+        if behaviour.act == Act::Threaten && behaviour.threatening_for <= 0.0 {
+            behaviour.warned = true;
+        }
+
         behaviour.act = act;
         if act == Act::Flee && behaviour.committed_for <= 0.0 {
             behaviour.committed_for = params.flee_seconds;
@@ -252,10 +312,12 @@ pub fn decide_and_move(
         creature.heading = turn_towards(creature.heading, wanted, steering.turn_rate, dt);
 
         // Walk. Gait eases in so a creature that has just decided to run does
-        // not snap from standing to flat out.
-        let urgency = act.urgency();
-        creature.gait = (creature.gait + dt * 2.0).min(1.0);
-        let step = creature_params.walk_speed * urgency * creature.gait * dt;
+        // not snap from standing to flat out — and eases out while it holds
+        // still to warn, so the legs stop rather than sliding on the spot.
+        let speed = act.speed(&creature_params);
+        let wanted_gait = if speed > 0.0 { 1.0 } else { 0.0 };
+        creature.gait += (wanted_gait - creature.gait).clamp(-dt * 3.0, dt * 2.0);
+        let step = speed * creature.gait * dt;
         let next = here + super::super::world::wind::heading_vector(creature.heading) * step;
 
         transform.translation.x = next.x;
@@ -264,11 +326,68 @@ pub fn decide_and_move(
         transform.rotation = Quat::from_rotation_y(creature.heading);
 
         // Phase advances with distance so the feet do not slide, whatever the
-        // urgency multiplier is doing to the speed.
+        // state is doing to the speed. The stride length is a property of the
+        // animal, not of how fast it happens to be going.
         if creature_params.walk_speed > 0.0 {
             let stride = creature_params.walk_speed / creature_params.stride_rate.max(0.01);
             creature.phase += step / stride.max(0.01);
         }
+    }
+}
+
+/// Land bites on the player.
+///
+/// Separate from [`decide_and_move`] because it writes to `PlayerVitals`,
+/// which that system has no business touching — and because an attack is an
+/// event rather than a state: the `Charge` act is what the animal is *doing*,
+/// and this is the moment it connects.
+pub fn strike_the_hunter(
+    time: Res<Time>,
+    params: Res<CreatureParams>,
+    player_params: Res<PlayerParams>,
+    signals: Res<HunterSignals>,
+    mut vitals: ResMut<PlayerVitals>,
+    mut attackers: Query<(&Transform, &mut Behaviour, &Senses)>,
+) {
+    if !signals.present || vitals.health <= 0.0 {
+        return;
+    }
+    let bite = params.bite_damage();
+
+    for (transform, mut behaviour, senses) in &mut attackers {
+        if behaviour.act != Act::Charge || behaviour.strike_in > 0.0 || !senses.can_place_hunter() {
+            continue;
+        }
+        // Flat 3D distance: an animal cannot bite the player standing on a
+        // ledge four metres above its head.
+        if transform.translation.distance(signals.eye) > params.strike_reach {
+            continue;
+        }
+
+        behaviour.strike_in = params.strike_cooldown;
+        vitals.health -= bite;
+        vitals.last_bite_for = 0.0;
+
+        if vitals.health > 0.0 {
+            warn!(
+                "Bitten for {bite:.0} — {:.0} health left of {:.0}, and nothing heals",
+                vitals.health, player_params.max_health,
+            );
+        } else {
+            // DESIGN.md: "death ends the hunt". There is no lodge to return to
+            // until M5, so for now it reads as a death and a respawn, and the
+            // message says which it is meant to be.
+            warn!("Killed by an Allosaurus. The hunt is over.");
+        }
+
+        // One bite per frame, however many animals are in reach: being
+        // surrounded should be lethal through the cooldowns, not through two
+        // animals connecting on the same tick.
+        break;
+    }
+
+    if vitals.last_bite_for < f32::MAX {
+        vitals.last_bite_for += time.delta_secs();
     }
 }
 
@@ -330,11 +449,33 @@ fn choose(
                     consider(2.0, Act::Investigate, Goal::Approach(last.xz()));
                 }
 
-                // Close enough. Stop walking into them — there is no attack
-                // yet, and an animal standing on the player would read as
-                // broken rather than as dangerous.
-                if here.distance(hunter) < params.stalk_distance && senses.can_place_hunter() {
-                    consider(7.0, Act::Stalk, home);
+                // --- Committing to an attack ---
+                //
+                // Three states in sequence, and the order of these scores is
+                // the whole sequence: close, warn, charge. Each outranks the
+                // stalk it grew out of, and a charge already begun outranks a
+                // fresh warning so that an animal cannot stutter between them.
+                //
+                // All of it requires `can_place_hunter` — see or smell, not
+                // hear. An animal should not commit to a charge at something
+                // it only heard, which is also exactly the wounded-animal rule
+                // DESIGN.md states, arrived at from the other direction.
+                if senses.can_place_hunter() {
+                    let range = here.distance(hunter);
+
+                    // Mid-warning. Holds position: the point of a telegraph is
+                    // that it is not also an approach.
+                    if behaviour.threatening_for > 0.0 {
+                        consider(8.0, Act::Threaten, home);
+                    } else if range <= params.threaten_distance {
+                        // In range and not yet warned, so warn.
+                        consider(7.0, Act::Threaten, home);
+                    }
+
+                    // Warning given and still able to place them: come.
+                    if behaviour.threatening_for <= 0.0 && behaviour.warned {
+                        consider(9.0, Act::Charge, Goal::Approach(hunter));
+                    }
                 }
             }
         }
@@ -393,6 +534,8 @@ pub struct Activity {
     pub fleeing: usize,
     pub withdrawing: usize,
     pub returning: usize,
+    pub threatening: usize,
+    pub charging: usize,
 }
 
 impl Activity {
@@ -406,6 +549,8 @@ impl Activity {
                 Act::Flee => tally.fleeing += 1,
                 Act::Withdraw => tally.withdrawing += 1,
                 Act::Return => tally.returning += 1,
+                Act::Threaten => tally.threatening += 1,
+                Act::Charge => tally.charging += 1,
             }
         }
         tally
@@ -420,6 +565,8 @@ impl Activity {
             ("fleeing", self.fleeing),
             ("withdrawing", self.withdrawing),
             ("returning", self.returning),
+            ("threatening", self.threatening),
+            ("charging", self.charging),
         ];
         let active: Vec<String> = counts
             .iter()
@@ -632,6 +779,118 @@ mod tests {
         assert!(
             longest - shortest > (params.flee_distance_max - params.flee_distance_min) * 0.5,
             "25 animals should span the range, got {shortest:.0}-{longest:.0} m",
+        );
+    }
+
+    /// **The attack sequence: close, warn, charge.** Each step has to follow
+    /// the last, and the warning has to actually hold position — a telegraph
+    /// that is also an approach is not a telegraph. This is the window the
+    /// player gets instead of a weapon, so it is the thing most worth pinning.
+    #[test]
+    fn a_predator_warns_before_it_charges() {
+        let params = BehaviourParams::default();
+        let here = Vec2::ZERO;
+        let mut behaviour = individual(&params, here);
+
+        // Seen at distance: closing, no warning yet.
+        let far = Vec2::new(params.threaten_distance + 40.0, 0.0);
+        let (act, _) = choose(
+            &params,
+            Temperament::Dangerous,
+            here,
+            &behaviour,
+            &senses(false, false, true, far),
+            &hunter_at(far),
+            &[],
+        );
+        assert_eq!(act, Act::Stalk, "out of range it stalks");
+
+        // Inside the warning range: it rears up instead of closing.
+        let near = Vec2::new(params.threaten_distance - 2.0, 0.0);
+        let seen_near = senses(false, false, true, near);
+        let (act, goal) = choose(
+            &params,
+            Temperament::Dangerous,
+            here,
+            &behaviour,
+            &seen_near,
+            &hunter_at(near),
+            &[],
+        );
+        assert_eq!(act, Act::Threaten);
+        assert_ne!(
+            goal,
+            Goal::Approach(near),
+            "a warning must not also be an approach",
+        );
+        assert_eq!(
+            Act::Threaten.speed(&CreatureParams::default()),
+            0.0,
+            "and it has to actually stand still",
+        );
+
+        // Warning given: now it comes.
+        behaviour.warned = true;
+        behaviour.threatening_for = 0.0;
+        let (act, goal) = choose(
+            &params,
+            Temperament::Dangerous,
+            here,
+            &behaviour,
+            &seen_near,
+            &hunter_at(near),
+            &[],
+        );
+        assert_eq!(act, Act::Charge);
+        assert_eq!(goal, Goal::Approach(near));
+
+        // Mid-warning it keeps warning rather than flickering into a charge.
+        behaviour.warned = false;
+        behaviour.threatening_for = 0.4;
+        let (act, _) = choose(
+            &params,
+            Temperament::Dangerous,
+            here,
+            &behaviour,
+            &seen_near,
+            &hunter_at(near),
+            &[],
+        );
+        assert_eq!(act, Act::Threaten);
+    }
+
+    /// Nothing commits to an attack on a sound. An animal that charges
+    /// something it only heard would make the quiet approach pointless and
+    /// would contradict the wounded-animal rule, which is see-or-smell.
+    #[test]
+    fn a_sound_alone_never_starts_an_attack() {
+        let params = BehaviourParams::default();
+        let here = Vec2::ZERO;
+        let mut behaviour = individual(&params, here);
+        behaviour.warned = true;
+
+        let near = Vec2::new(params.threaten_distance - 2.0, 0.0);
+        let heard_only = Senses {
+            smells: false,
+            hears: true,
+            sees: false,
+            last_known: Some(Vec3::new(near.x, 0.0, near.y)),
+            since_detection: Some(0.0),
+        };
+
+        let (act, _) = choose(
+            &params,
+            Temperament::Dangerous,
+            here,
+            &behaviour,
+            &heard_only,
+            &hunter_at(near),
+            &[],
+        );
+        assert_eq!(
+            act,
+            Act::Investigate,
+            "a rustle at two metres is still only a rustle",
         );
     }
 

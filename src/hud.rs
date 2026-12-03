@@ -134,11 +134,17 @@ fn update_hud(
     // Only shown once something has hurt you, so the readout stays quiet in
     // normal play but is unmissable while you are standing in lava.
     if vitals.health < params.max_health {
+        // Nothing heals, so a health line that has appeared is a health line
+        // that is staying — and the player needs to know what is one more bite
+        // away. The warning on the end is the only feedback that a bite landed
+        // at all, since there is no animation for it yet.
         out.push_str(&format!(
             "health {:>3.0}%{}\n",
             vitals.health / params.max_health * 100.0,
             if vitals.burning_for > 0.0 {
                 "   *** BURNING ***"
+            } else if vitals.last_bite_for < 2.0 {
+                "   *** MAULED ***"
             } else {
                 ""
             },

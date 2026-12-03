@@ -1011,6 +1011,53 @@ fn panel_ui(
                     slide(ui, &mut senses.memory_seconds, 0.0..=120.0, "memory", " s");
 
                     ui.add_space(4.0);
+                    ui.label(
+                        "attacking: it closes, rears up and calls, then commits. The warning \
+                         is the window the player gets instead of a weapon, and a charge is \
+                         faster than their sprint on purpose — terrain is the answer, not a \
+                         footrace.",
+                    );
+                    let bite = creatures.params.bite_damage();
+                    let health = movement.params.max_health;
+                    ui.label(format!(
+                        "{:.1} m long, so one bite takes {:.0} of {:.0} health — {}",
+                        creatures.params.total_length(),
+                        bite,
+                        health,
+                        if bite >= health {
+                            "fatal outright".to_string()
+                        } else {
+                            format!(
+                                "{} bites to kill, and nothing heals",
+                                (health / bite).ceil()
+                            )
+                        },
+                    ));
+                    let attack = &mut *creatures.params;
+                    slide(ui, &mut attack.charge_speed, 1.0..=20.0, "charge", " m/s");
+                    slide(
+                        ui,
+                        &mut attack.strike_reach,
+                        0.5..=12.0,
+                        "bites within",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut attack.threaten_seconds,
+                        0.0..=4.0,
+                        "warns for",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut attack.strike_cooldown,
+                        0.2..=10.0,
+                        "bites every",
+                        " s",
+                    );
+
+                    ui.add_space(4.0);
                     ui.label("this species' senses — one species today, per-species data later");
                     let eyes = &mut creatures.params.senses;
                     slide(ui, &mut eyes.sight_range, 5.0..=600.0, "sight range", " m");
@@ -1063,7 +1110,13 @@ fn panel_ui(
                         "territory",
                         " m",
                     );
-                    slide(ui, &mut acts.stalk_distance, 1.0..=60.0, "closes to", " m");
+                    slide(
+                        ui,
+                        &mut acts.threaten_distance,
+                        1.0..=60.0,
+                        "warns within",
+                        " m",
+                    );
 
                     ui.add_space(4.0);
                     ui.label("prey: flight distance is rolled per animal, not per species");

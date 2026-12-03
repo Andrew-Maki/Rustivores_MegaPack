@@ -76,6 +76,25 @@ pub struct CreatureParams {
     /// than one species — the same shape `VolcanoParams` has inside
     /// `TerrainParams`.
     pub senses: SpeciesSenses,
+    /// Flat-out speed, in m/s, for a charge or a panicked run.
+    ///
+    /// **Faster than the player's 8 m/s sprint.** Andrew, 2026-12-03, choosing
+    /// deliberately that a footrace cannot be won: "terrain is the answer".
+    /// That is also what DESIGN.md already says about the trophy hunt — lava
+    /// and steep ground that creature steering avoids are the real barriers —
+    /// and this number is what makes that true rather than aspirational. An
+    /// Allosaurus at 9.5 catches a sprinter in the open, every time.
+    pub charge_speed: f32,
+    /// How close it has to be to bite, in metres.
+    pub strike_reach: f32,
+    /// How long it rears up and calls before committing, in seconds.
+    ///
+    /// The window the player has to get behind something. Zero would make a
+    /// fatal bite unreadable, which is unfair rather than hard when the trophy
+    /// hunter carries no weapon.
+    pub threaten_seconds: f32,
+    /// Seconds between one animal's strikes.
+    pub strike_cooldown: f32,
     /// Whether this species hunts or is hunted.
     ///
     /// The Allosaurus is a predator, so `Dangerous` is the only setting the
@@ -106,6 +125,14 @@ impl Default for CreatureParams {
             tail_sway: 0.20,
             head_bob: 0.09,
             enabled: true,
+            // Comfortably over the player's 8 m/s sprint, and under the
+            // ~11 m/s a Tyrannosaur will get: the entry-level carnivore should
+            // catch you in the open but not instantly.
+            charge_speed: 9.5,
+            // Head length plus a bit: it bites with its mouth, not its chest.
+            strike_reach: 3.2,
+            threaten_seconds: 0.8,
+            strike_cooldown: 2.2,
             senses: SpeciesSenses::default(),
             temperament: behaviour::Temperament::Dangerous,
         }
@@ -136,7 +163,47 @@ pub struct HerdShape {
     leg_length: f32,
 }
 
+/// Damage a bite does at the shortest body length that bites at all, and at
+/// the length where a bite is simply fatal.
+///
+/// Andrew, 2026-12-03: "big ones kill, small ones maim." Scaled on **body
+/// length**, which is the same thing hits-to-down is derived from and for the
+/// same reason DESIGN.md gives — mass scales as the cube and would put every
+/// huntable animal in one bracket.
+///
+/// Squared rather than linear, because linear cannot do what the rule asks: to
+/// reach 100 at twelve metres while leaving a two-metre raptor at thirty, a
+/// straight line has to pass through negative damage. The curve makes the top
+/// end steep, which is where the drama is.
+const BITE_AT_SHORTEST: f32 = 30.0;
+const BITE_AT_FATAL: f32 = 100.0;
+/// Body length, in metres, at which a single bite kills an unhurt player
+/// outright. A Tyrannosaur and a Spinosaurus are both past it; an Allosaurus
+/// is not, quite.
+const FATAL_BITE_LENGTH: f32 = 11.0;
+
 impl CreatureParams {
+    /// Total nose-to-tail length, which is what the damage and hit scales both
+    /// read.
+    pub fn total_length(&self) -> f32 {
+        self.body_length + self.neck_length + self.head_length + self.tail_length
+    }
+
+    /// What one bite from this animal takes off the player.
+    ///
+    /// The resulting table, which is the thing to check rather than the
+    /// constants: a 2 m Velociraptor does ~32, so three bites; the 9.6 m
+    /// Allosaurus does ~83, so you survive one and the second kills; a 12 m
+    /// Tyrannosaur and a 15 m Spinosaurus are both over 100 and kill outright.
+    ///
+    /// **Nothing heals**, which is what makes the Allosaurus case the
+    /// interesting one: surviving a mauling is not a reprieve, it is the rest
+    /// of the hunt spent one bite from death.
+    pub fn bite_damage(&self) -> f32 {
+        let reach = (self.total_length() / FATAL_BITE_LENGTH).max(0.0);
+        BITE_AT_SHORTEST + (BITE_AT_FATAL - BITE_AT_SHORTEST) * reach * reach
+    }
+
     /// What the live herd would have to be rebuilt for.
     pub fn herd_shape(&self) -> HerdShape {
         HerdShape {
@@ -276,7 +343,12 @@ impl Plugin for CreaturesPlugin {
             // `perception::Sensing`.
             .add_systems(
                 Update,
-                (maintain_herd, behaviour::decide_and_move, animate)
+                (
+                    maintain_herd,
+                    behaviour::decide_and_move,
+                    behaviour::strike_the_hunter,
+                    animate,
+                )
                     .chain()
                     .in_set(Deciding)
                     .after(crate::perception::Sensing),
@@ -926,6 +998,86 @@ mod tests {
             "it should stand taller than the player's eye line, found {above_ground:.2} m",
         );
     }
+    /// **"Big ones kill, small ones maim"** — Andrew, 2026-12-03. The scale is
+    /// only right if it actually produces that, and the interesting case is
+    /// the middle one: an Allosaurus bite you survive and then spend the rest
+    /// of the hunt one bite from death, because nothing heals.
+    #[test]
+    fn the_bite_scale_kills_the_big_ones_and_maims_the_small() {
+        let health = crate::player::PlayerParams::default().max_health;
+        let bite = |length: f32| {
+            // Length is distributed across the parts; only the total matters
+            // to the scale, so pile it onto the tail.
+            CreatureParams {
+                tail_length: length - 3.2 - 1.5 - 1.05,
+                ..CreatureParams::default()
+            }
+            .bite_damage()
+        };
+
+        // A 2 m Velociraptor: three or four bites.
+        let raptor = bite(2.0);
+        assert!(
+            raptor > health * 0.2 && raptor < health * 0.45,
+            "a raptor should take several bites, got {raptor} against {health}",
+        );
+
+        // The 9.6 m Allosaurus: survive one, die to the second.
+        let allosaurus = CreatureParams::default().bite_damage();
+        assert!(
+            allosaurus < health,
+            "one Allosaurus bite should be survivable, got {allosaurus}",
+        );
+        assert!(
+            allosaurus * 2.0 > health,
+            "but the second must kill: {allosaurus} twice against {health}",
+        );
+
+        // A 12 m Tyrannosaur and a 15 m Spinosaurus: outright.
+        for (name, length) in [("Tyrannosaurus", 12.0), ("Spinosaurus", 15.0)] {
+            let fatal = bite(length);
+            assert!(
+                fatal >= health,
+                "{name} at {length} m should kill outright, got {fatal}",
+            );
+        }
+
+        // Monotonic, or a bigger animal would somehow bite softer.
+        let mut hardest = 0.0f32;
+        for length in [2.0, 4.0, 6.0, 9.6, 12.0, 15.0, 25.0] {
+            let damage = bite(length);
+            assert!(
+                damage > hardest,
+                "{length} m bit softer than something smaller"
+            );
+            hardest = damage;
+        }
+    }
+
+    /// **A charge has to beat a sprint.** Andrew chose "no, terrain is the
+    /// answer" over winning a footrace, and this is the one number that makes
+    /// that true. If it ever slips below the player's sprint, every encounter
+    /// collapses into running in a straight line and the whole evasion design
+    /// stops mattering — silently, because nothing would look wrong.
+    #[test]
+    fn a_charge_outruns_a_sprinting_player() {
+        let animal = CreatureParams::default();
+        let player = crate::player::PlayerParams::default();
+
+        assert!(
+            animal.charge_speed > player.sprint_speed,
+            "a charge at {} must beat a sprint at {}",
+            animal.charge_speed,
+            player.sprint_speed,
+        );
+        // And a wander must not: an animal that patrols at sprint speed is
+        // not an animal, it is a hazard.
+        assert!(
+            animal.walk_speed < player.walk_speed,
+            "a wandering animal should be slower than a walking player",
+        );
+    }
+
     /// `eye_height` is a shortcut — hip height plus the neck — because
     /// perception runs every frame and cannot walk the pose to find the head.
     /// A shortcut that drifts from the thing it stands in for is the exact

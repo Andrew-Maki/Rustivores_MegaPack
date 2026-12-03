@@ -250,6 +250,32 @@ const BEHAVIOUR_CASES: [BehaviourCase; 4] = [
 /// moved, which is what makes the reported distance worth printing.
 const BEHAVIOUR_PHASE_SECONDS: f32 = 2.0;
 
+/// Drives `--attack-test`: stand in front of a predator and do not move.
+///
+/// The sequence an attack is supposed to run — stalk, warn, charge, bite,
+/// repeat until dead — happens over several seconds and cannot be seen in a
+/// screenshot or inferred from a single frame. This stands the hunter where
+/// the animal can see them, holds them there, and logs each state change and
+/// each bite with the health left, which is the only way to check that the
+/// warning actually precedes the charge and that the damage scale kills when
+/// it should.
+///
+/// It is also the one check that the player can die at all.
+#[derive(Resource)]
+struct AttackTest {
+    /// What the animal was doing last frame, so only changes are logged.
+    was: Option<Act>,
+    /// Health last frame, for spotting a bite.
+    health: f32,
+    /// Whether the hunter has been put in place yet.
+    placed: bool,
+    started: f32,
+}
+
+/// How long to stand there before giving up. Generous: the animal has to
+/// notice, close, warn and bite twice.
+const ATTACK_TEST_SECONDS: f32 = 25.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -616,6 +642,15 @@ impl Plugin for DevToolsPlugin {
             })
             // After the decision has been made this frame, not before it.
             .add_systems(Update, behaviour_test.after(crate::creatures::Deciding));
+        }
+        if has("--attack-test") {
+            app.insert_resource(AttackTest {
+                was: None,
+                health: 0.0,
+                placed: false,
+                started: 0.0,
+            })
+            .add_systems(Update, attack_test.after(crate::creatures::Deciding));
         }
         if has("--perception-test") {
             app.insert_resource(PerceptionTest {
@@ -1118,6 +1153,108 @@ fn behaviour_test(
 
     state.phase += 1;
     state.started = now;
+}
+
+/// Stand in front of a predator and report the attack as it unfolds.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an attack is only checkable against everything that produced \
+              it: the animal, what it is doing, what it can sense, the \
+              hunter's health and the terrain they are both standing on"
+)]
+fn attack_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    player_params: Res<PlayerParams>,
+    params: Res<CreatureParams>,
+    vitals: Res<PlayerVitals>,
+    mut state: ResMut<AttackTest>,
+    mut exit: MessageWriter<AppExit>,
+    creatures: Query<(&Transform, &Creature, &Behaviour, &Senses)>,
+    player: Single<(&mut Player, &mut Transform), Without<Creature>>,
+) {
+    let now = time.elapsed_secs();
+    if now < 1.0 {
+        return;
+    }
+
+    let Some((animal, creature, behaviour, senses)) = creatures.iter().next() else {
+        warn!("--attack-test: no creatures on this island");
+        exit.write(AppExit::Success);
+        return;
+    };
+
+    let (mut player_state, mut transform) = player.into_inner();
+
+    player_state.noclip = false;
+    player_state.vertical_velocity = 0.0;
+
+    // Placed **once**, dead ahead of the animal and outside the range at which
+    // it warns, then left alone.
+    //
+    // The first version re-placed the hunter every frame at a fixed distance
+    // *ahead of the animal*, so the animal charged for twenty-five seconds and
+    // never closed a metre — it was chasing a target pinned to its own nose.
+    // The test reported "charging" and no bite, which looks exactly like a
+    // broken strike rule and is not. Standing still is the whole point of this
+    // check: it measures the animal, not an evasion.
+    if !state.placed {
+        state.placed = true;
+        state.started = now;
+        state.health = vitals.health;
+
+        let ahead = params.strike_reach + 10.0;
+        let stand = animal.translation.xz() + heading_vector(creature.heading) * ahead;
+        transform.translation = Vec3::new(
+            stand.x,
+            field.height_at(stand.x, stand.y) + player_params.stand_eye_height,
+            stand.y,
+        );
+
+        info!(
+            "--attack-test: standing {ahead:.0} m in front of a {:.1} m animal whose bite \
+             does {:.0}, against {:.0} health. Not moving.",
+            params.total_length(),
+            params.bite_damage(),
+            player_params.max_health,
+        );
+    }
+
+    if state.was != Some(behaviour.act) {
+        state.was = Some(behaviour.act);
+        info!(
+            "--attack-test: {:>12}  at {:.1} m  (smell {} see {})",
+            behaviour.act.name(),
+            animal.translation.distance(transform.translation),
+            senses.smells,
+            senses.sees,
+        );
+    }
+
+    if vitals.health < state.health {
+        let bite = state.health - vitals.health;
+        state.health = vitals.health;
+        if vitals.health > 0.0 {
+            info!(
+                "--attack-test: BITTEN for {bite:.0}, {:.0} health left",
+                vitals.health
+            );
+        } else {
+            info!("--attack-test: KILLED. The sequence works.");
+            exit.write(AppExit::Success);
+            return;
+        }
+    }
+
+    if now - state.started > ATTACK_TEST_SECONDS {
+        warn!(
+            "--attack-test: gave up after {ATTACK_TEST_SECONDS:.0} s — the animal was \
+             {} and the hunter still had {:.0} health. It should have closed and bitten.",
+            behaviour.act.name(),
+            vitals.health,
+        );
+        exit.write(AppExit::Success);
+    }
 }
 
 /// Put the player in the crater after a second, then report their health every

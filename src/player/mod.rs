@@ -74,6 +74,13 @@ pub struct PlayerVitals {
     pub health: f32,
     /// Seconds of continuous contact with something harmful, for the HUD.
     pub burning_for: f32,
+    /// Seconds since the last bite landed, for the HUD. `f32::MAX` until
+    /// something has bitten.
+    ///
+    /// **Health does not regenerate**, by Andrew's rule of 2026-12-03 — the
+    /// same logic as the island not refilling. So this is not a heal timer; it
+    /// is how the HUD knows to say something just happened.
+    pub last_bite_for: f32,
 }
 
 impl Default for PlayerVitals {
@@ -81,6 +88,7 @@ impl Default for PlayerVitals {
         Self {
             health: 100.0,
             burning_for: 0.0,
+            last_bite_for: f32::MAX,
         }
     }
 }

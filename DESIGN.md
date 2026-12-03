@@ -507,6 +507,60 @@ it, because in a trophy hunt there is no weapon to correct the mistake with. A
 toothed jaw is also almost free procedurally: the skull and jaw are already
 separate parts with their own joint.
 
+### What an attack is
+
+Settled by Andrew 2026-12-03, and built the same day for the player-facing
+half.
+
+**The sequence is close, warn, charge, bite.** A predator that can see or smell
+the hunter closes to about 13 m, then **rears up and calls and holds for a
+beat** before committing. The roster already said *Ceratosaurus* "attacks
+without warning", which only means anything if the others warn — so this is
+that warning, and Ceratosaurus is the species that will skip it.
+
+The telegraph is not politeness. With no lethal weapon in a trophy hunt and no
+footrace to win, the window it opens is the only thing standing between "hard"
+and "unfair". **Losing the hunter clears the commitment**, so breaking contact
+does not merely interrupt a charge — the animal has to warn again before the
+next one, which is what makes getting behind something a real answer rather
+than a delay.
+
+**Nothing commits to an attack on a sound.** Closing, warning and charging all
+require sight or scent, never hearing alone — the same see-or-smell test the
+wounded-animal rule uses, arrived at independently and agreeing.
+
+#### Big ones kill, small ones maim
+
+Bite damage scales on **body length**, the same figure hits-to-down is derived
+from and for the same reason: mass goes as the cube and would put every
+huntable animal in one bracket. The curve is steep at the top, because a
+straight line cannot reach "fatal at twelve metres" while leaving a two-metre
+raptor survivable.
+
+| Animal | Length | One bite | Outcome |
+| --- | --- | --- | --- |
+| Velociraptor | ~2 m | ~32 | three or four bites |
+| Allosaurus | 9.6 m | ~83 | survive one; the second kills |
+| Tyrannosaurus | ~12 m | >100 | fatal outright |
+| Spinosaurus | ~15 m | >100 | fatal outright |
+
+**Health does not regenerate**, on the same logic as the island not refilling.
+So the Allosaurus case is the interesting one: surviving a mauling is not a
+reprieve, it is the rest of the hunt spent one bite from death.
+
+#### A charge cannot be outrun
+
+**A charging predator is faster than the player's 8 m/s sprint** — Andrew's
+call, choosing "terrain is the answer" over winning a footrace. An Allosaurus
+charges at 9.5 m/s and a Tyrannosaur will be faster still.
+
+This is what makes DESIGN.md's existing claim true rather than aspirational:
+"terrain is the weapon: lava and steep ground that creature steering already
+avoids are real barriers". Running is how the player reaches cover; it is not
+itself an escape. The escapes are breaking line of sight, putting lava or a
+slope the animal will not take between you, reaching water — and climbing a
+tree, below.
+
 ### A wounded animal is a dangerous animal — if it knows where you are
 
 **Any** wounded creature attacks, herbivores included. There is no such thing
@@ -1045,6 +1099,42 @@ last one" ending work.
   benefit, and a predator will take a herbivore — including the one the player
   came for.
 
+#### Feeding, and what a carcass is
+
+Andrew, 2026-12-03: "Herbivores do stop and eat on a regular basis. A carnivore
+may eat at a kill several times a day until the carcass is consumed, and then
+wanders off for its next meal."
+
+- **Herbivores graze.** They stop regularly, head down, for a spell, then move
+  on. Grazing is the default state of a benign animal rather than wandering.
+- **A kill leaves a carcass**, which persists.
+- **A predator returns to its carcass and feeds from it repeatedly**, over a
+  long period, until it is consumed — and only then goes looking for its next
+  meal.
+
+This is the most valuable thing in the simulation for the smallest amount of
+code, and the reason is that **a carcass is a place the player can learn**:
+
+1. **It makes a predator predictable without making it stupid.** Find a kill
+   and you know where the dangerous animal will be, repeatedly, for a long
+   time. That is the single best piece of information a trophy hunter could
+   have, and nobody authored it — it falls out of the feeding rule. It turns
+   tracking from an abstraction into a thing with a destination.
+2. **A feeding animal is a distracted animal**, which is the window a hunter
+   with no weapon needs. Approaching a predator at its kill should be the most
+   dangerous thing in the game and also the most *possible*.
+3. **A grazing herbivore is a stationary target**, which is exactly what a
+   trophy hunt wants — and because a grazing animal has its head down, the
+   sight cone that usually protects it is pointed at the ground. The stalk is
+   a race against it finishing its mouthful.
+4. **It gives the island a clock that is not a timer.** DESIGN.md rules out a
+   time limit, but a carcass being consumed over a session is a slow change
+   the player can read, which is the good half of a clock without the bad.
+
+The numbers — how long a feed lasts, how many feeds a carcass gives, how long
+a graze lasts — are tunables with no settled values. What matters is that a
+carcass outlasts several visits.
+
 #### Prey behaviour around predators
 
 Also Andrew, 2026-12-03, and it is the rule that makes an island feel inhabited
@@ -1069,6 +1159,38 @@ free and neither is obvious:
    permanently strip the island — nothing respawns. With it, the map recovers
    on its own timescale, so an early disturbance is a temporary cost rather
    than a permanent one, in exactly the way the wounded-animal timer is.
+
+#### Climbing a tree, and being shaken out of it
+
+Andrew, 2026-12-03: "A hunter can climb a tree to escape, but large dinos can
+shake the tree and make you fall out."
+
+So a tree is the third escape, alongside terrain and water, and it is the one
+that scales with the thing chasing you:
+
+- **Climbing works against anything that cannot reach or shake you** — a
+  Velociraptor, a Ceratosaurus, an Allosaurus.
+- **A large predator shakes the trunk and you fall out.** A Tyrannosaur or a
+  Spinosaurus turns a tree from a refuge into a trap, because you are now on
+  the ground, at its feet, having spent the time it took to climb.
+
+This is the best of the three escapes, for a reason none of the others manage:
+**it makes the roster legible through the escape routes.** Water is a flat 1-in-5
+gamble and lava is a flat wall, but a tree asks the player to know *what is
+chasing them* — and they can tell, because a carnivore always shows its teeth
+and the species differ in silhouette. The right answer to a raptor is the wrong
+answer to a Tyrannosaur, which is exactly the kind of knowledge a hunting game
+should reward.
+
+It also gives the foliage a mechanical job. Twenty thousand trees are currently
+scenery that blocks nothing — not even line of sight. Making some of them
+climbable turns the forest from decoration into terrain, and the hunter's
+choice of route starts to include which trees are near.
+
+**The shake should telegraph** like a bite does: the tree moves before the
+player falls, so a climb that was a mistake is a mistake they watch arriving
+rather than one that simply happens. And it should be slower than a bite —
+being shaken out is a losing position, not an instant death.
 
 #### Water as an escape route
 
