@@ -570,6 +570,10 @@ mod tests {
     /// exact metres, because the metres are sliders and the ordering is the
     /// mechanic: a change that made walking as loud as a fast walk would have
     /// quietly removed a tier while every number still looked plausible.
+    ///
+    /// All four are gaits the controller actually offers, since 2026-12-03:
+    /// `Ctrl` crouches, tapping `Shift` toggles the hurry and holding it runs.
+    /// A tier the player cannot select would be a rule they cannot use.
     #[test]
     fn the_four_gaits_are_four_distinguishable_tiers() {
         let (perception, wind, _) = params();
@@ -587,8 +591,7 @@ mod tests {
 
         let crouch = through_brush(player.crouch_speed);
         let walk = through_brush(player.walk_speed);
-        // Between a walk and a sprint, whether or not the controller binds it.
-        let fast_walk = through_brush((player.walk_speed + player.sprint_speed) * 0.5);
+        let fast_walk = through_brush(player.fast_walk_speed);
         let sprint = through_brush(player.sprint_speed);
 
         assert_eq!(crouch, 0.0, "crouch and crawl are silent, got {crouch} m");

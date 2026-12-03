@@ -104,9 +104,9 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**36** tests — 9 on island generation and its coast field, 8 on the creature's
-anatomy and proportions, 8 on wind, 7 on perception, and 4 on how the benchmark
-decides a run passed.
+**40** tests — 9 on island generation and its coast field, 8 on the creature's
+anatomy and proportions, 8 on wind, 8 on perception, 3 on the player's gaits,
+and 4 on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -119,7 +119,7 @@ Six Allosaurus walk the island, placed away from the drop zone, so you will
 have to go and find one. `--view-creature --bare` is the fast way to look at
 one deliberately.
 
-Controls: `WASD` move, `Shift` sprint, `Ctrl` crouch, `Space` jump,
+Controls: `WASD` move, `Shift` tap-to-hurry / hold-to-run, `Ctrl` crouch, `Space` jump,
 `F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc` release mouse.
 With the panel open, **right-drag to look** — see Input ownership below.
 
@@ -890,11 +890,32 @@ because these are what the next few commits implement:
     ground underfoot and the wind overhead, because the curve is three factors
     multiplied and is not a sum to do in your head.
 
-    **Open and small:** the controller has three gaits, so "fast walk" is a
-    band the curve passes through rather than a pace the player can pick.
-    Adding it is a speed in `PlayerParams` plus a binding, and the binding is
-    the only real question since `Shift` is already sprint — probably **tap
-    `Shift` to hurry, hold `Shift` to run**, but that is Andrew's to settle.
+    **Binding settled by Andrew and built:** **tap `Shift` to hurry, hold
+    `Shift` to run.** A toggle for the hurry and a hold for the run, because a
+    hurry is a travelling pace held for minutes while a sprint is seconds —
+    holding a key for the former aches, toggling the latter gets you killed by
+    a mode you forgot. The tap is decided *on release*, so the key does nothing
+    surprising while it is down and reaching for a run never leaves the hurry
+    toggled behind it. `Gait::resolve` is a pure function with tests, because a
+    threshold off by a frame turns every attempted run into a silent toggle
+    whose only symptom is the player being mysteriously loud.
+33. **The HUD calls, left to me 2026-12-03.** Two:
+    - **A named hunt shows the quarry and what can kill you, not the rest of
+      the roster.** The rule that decides it: the HUD carries what the player
+      has a decision to make about. On "any animal" choosing is the task, so
+      the roster is decision-grade; on a named hunt that choice is made, so the
+      benign list is a distraction with a number beside it. The quarry's
+      surviving count stays, because it is what makes the reassignment messages
+      intelligible. Side benefit: the two hunt types end up with different
+      HUDs, so the mode's character shows in its furniture.
+    - **Shipped UI is Bevy UI; egui stays a dev-only dependency.** egui looks
+      like a tool because it is one — dense and uniform, which is exactly
+      wrong for a game's furniture, and restyling it is more work than drawing
+      the widget. The radar is a texture and a dozen markers, which Bevy UI
+      does natively and whose texture generation already exists in the dev
+      panel's wind map. It also keeps a shipping boundary that is free today:
+      the moment the game's own HUD needs egui, egui and
+      `bevy-inspector-egui` are in the release build forever.
 
 Still genuinely open:
 

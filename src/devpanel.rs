@@ -900,11 +900,8 @@ fn panel_ui(
                     let tiers = [
                         ("crouch", movement.params.crouch_speed),
                         ("walk", movement.params.walk_speed),
-                        (
-                            "fast walk",
-                            (movement.params.walk_speed + movement.params.sprint_speed) * 0.5,
-                        ),
-                        ("sprint", movement.params.sprint_speed),
+                        ("hurry", movement.params.fast_walk_speed),
+                        ("run", movement.params.sprint_speed),
                     ]
                     .iter()
                     .map(|(name, speed)| {
@@ -1082,6 +1079,7 @@ fn panel_ui(
             egui::CollapsingHeader::new("Player  (live)").show(ui, |ui| {
                 let human = &mut *movement.params;
                 slide(ui, &mut human.walk_speed, 1.0..=20.0, "walk", " m/s");
+                slide(ui, &mut human.fast_walk_speed, 1.0..=25.0, "hurry", " m/s");
                 slide(ui, &mut human.sprint_speed, 1.0..=30.0, "sprint", " m/s");
                 slide(ui, &mut human.crouch_speed, 0.3..=10.0, "crouch", " m/s");
                 slide(ui, &mut human.jump_speed, 1.0..=16.0, "jump", " m/s");

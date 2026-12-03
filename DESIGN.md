@@ -1032,14 +1032,27 @@ player-facing version is a reskin of a widget that works.
 What it shows, then: every animal, dangerous ones marked, each coloured by what
 it currently knows about the player, with the wind's flow across it.
 
-**One architectural decision this forces, and it is not settled:** the radar
-would be the project's first player-facing *graphical* UI. The HUD today is
-Bevy UI text and the dev panel is egui, which is a development dependency with
-a development look. Shipping a radar means deciding what draws shipped UI. My
-recommendation is **Bevy UI with a generated texture**, keeping egui strictly
-dev-only — the radar is a small image and a handful of markers, which Bevy UI
-does without dragging a toolkit's styling into the game. Worth settling before
-the minimap is built, since they are the same widget.
+**The architectural decision this forces, settled 2026-12-03** (Andrew left
+the HUD calls to me): the radar is the project's first player-facing
+*graphical* UI, and **shipped UI is Bevy UI. egui stays strictly a development
+dependency.**
+
+The reasons, in order of how much they matter:
+
+1. **egui looks like a tool, because it is one.** It is excellent for the dev
+   panel precisely because it is dense, uniform and instant to build, and
+   every one of those properties is wrong for a game's own furniture.
+   Restyling it into something that does not look like a debug overlay is more
+   work than drawing the thing.
+2. **The radar is a small image and a dozen markers.** Bevy UI does that
+   natively — a generated texture for the terrain, nodes for the contacts —
+   and the texture generation already exists in the dev panel's wind map.
+3. **It keeps a shipping boundary that is currently free.** egui and
+   `bevy-inspector-egui` are dev dependencies today. The moment the game's own
+   HUD needs them they are shipping dependencies, with their fonts, their
+   input handling and their styling in the release build forever.
+
+That settles it for the minimap too, since they are the same widget.
 
 Lands with the **corner minimap in M3**. It is not on M2's path, and it is
 worth more once the animals actually react to being detected — a radar of
@@ -1076,11 +1089,33 @@ feedback that makes "nothing respawns" legible, it shows a predator eating the
 player's prospects, and it is how the player sees a survival run coming before
 it arrives.
 
-**Open:** whether a named-species hunt shows the same roster or only its
-quarry. Showing everything would be consistent; showing only the quarry makes
-the named hunt feel narrower and more committed, which is its character. My
-guess is the full roster with the quarry highlighted, but it is a smaller
-question and nothing depends on it yet.
+#### And on a named-species hunt
+
+Andrew left this to me as well, 2026-12-03. **The quarry, and what can kill
+you. Not the rest of the roster.**
+
+The rule that decides it: *the HUD carries what the player has a decision to
+make about, and nothing else.* On an "any animal" hunt choosing the quarry is
+the task, so the whole roster is decision-grade. On a named hunt that choice
+is already made, so the list of harmless species present is no longer
+information — it is a distraction with a number next to it.
+
+What survives the test:
+
+- **The quarry**, named, with how many of that species are still alive. That
+  last figure is load-bearing: it is what makes the reassignment messages
+  intelligible, and it is the player watching their margin shrink as a
+  predator works through the island.
+- **The dangerous species present**, because the trophy hunter carries no
+  lethal weapon and "what here can kill me" is decision-grade in every mode.
+- **Nothing else.** Not positions, and not the benign roster.
+
+It also gives the two hunt types different HUDs, which is worth having rather
+than a cost: the named hunt reads as narrow and committed, the open hunt as a
+survey. The mode's character shows up in the furniture.
+
+The radar assist overrides this exactly as it overrides the open hunt — a
+player who turns it on gets positions in both.
 
 This is the best thing in the whole design, because it is a *failure state
 that is not the player's fault and is still interesting*. A hunt can be taken

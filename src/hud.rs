@@ -114,13 +114,19 @@ fn update_hud(
         // noise of moving carries. `SILENT` rather than `0 m` because zero is
         // a meaningfully different state — nothing to hear at all, not a small
         // radius — and the player needs to recognise it at a glance.
+        // The gait is named because `hurry` is a *toggle*: the player tapped
+        // Shift at some point and may well have forgotten. A mode with no
+        // readout is a bug report waiting to happen — "it says I'm silent but
+        // everything runs away" — so the pace they are in is on screen beside
+        // what it costs them.
         out.push_str(&format!(
-            "noise {:>8}   {:>4.1} m/s moving\n",
+            "noise {:>8}   {:<7} {:>4.1} m/s\n",
             if signals.noise_radius > 0.0 {
                 format!("{:.0} m", signals.noise_radius)
             } else {
                 "SILENT".to_string()
             },
+            player.gait.name(),
             signals.speed,
         ));
     }
@@ -140,7 +146,8 @@ fn update_hud(
     }
 
     out.push_str(
-        "WASD move   Shift sprint   Ctrl crouch   Space jump   F1 dev panel   Esc release mouse",
+        "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   \
+         F1 dev panel   Esc release mouse",
     );
 
     hud.into_inner().0 = out;

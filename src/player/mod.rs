@@ -21,8 +21,19 @@ use crate::world::volcano::{LavaHazard, LavaParams};
 #[serde(default)]
 pub struct PlayerParams {
     pub walk_speed: f32,
+    /// The hurry: between a walk and a run, and the gait where footsteps start
+    /// genuinely carrying. **Tap `Shift` to toggle it, hold `Shift` to run** —
+    /// Andrew's binding, 2026-12-03. A toggle rather than a hold because it is
+    /// a pace you travel at for minutes, where a sprint is something you do
+    /// for seconds.
+    pub fast_walk_speed: f32,
     pub sprint_speed: f32,
     pub crouch_speed: f32,
+    /// How long `Shift` may be held and still count as a tap, in seconds.
+    ///
+    /// Short enough that deciding to run never accidentally toggles the hurry,
+    /// long enough that a deliberate tap is not a timing exercise.
+    pub hurry_tap_seconds: f32,
     pub jump_speed: f32,
     pub gravity: f32,
     pub stand_eye_height: f32,
@@ -36,8 +47,13 @@ impl Default for PlayerParams {
     fn default() -> Self {
         Self {
             walk_speed: 4.2,
+            // Halfway between the walk and the sprint, which is where the
+            // noise curve's third tier sits: ~21 m through forest against the
+            // walk's ~6 and the sprint's 50.
+            fast_walk_speed: 6.1,
             sprint_speed: 8.0,
             crouch_speed: 1.6,
+            hurry_tap_seconds: 0.25,
             jump_speed: 5.4,
             gravity: 19.0,
             stand_eye_height: 1.75,
@@ -84,6 +100,61 @@ pub struct UiFocus {
     pub pointer: bool,
 }
 
+/// Which pace the player is moving at, and therefore how far their footsteps
+/// carry.
+///
+/// Four tiers, from Andrew's rule of 2026-12-03: "crouch/crawl silent. walk,
+/// mostly quiet. fast walk footsteps and rustling, run/sprint oh they can hear
+/// you if the sound reaches them." Named rather than inferred from the speed
+/// because the HUD has to tell the player which one they are in — `Hurrying`
+/// is a mode they toggled and may have forgotten, and an invisible mode is a
+/// bug report waiting to happen.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Gait {
+    Crouching,
+    Walking,
+    Hurrying,
+    Running,
+}
+
+impl Gait {
+    pub fn name(self) -> &'static str {
+        match self {
+            Gait::Crouching => "crouch",
+            Gait::Walking => "walk",
+            Gait::Hurrying => "hurry",
+            Gait::Running => "run",
+        }
+    }
+
+    /// Resolve the pace from what is held down and what has been toggled.
+    ///
+    /// Pulled out of the controller so the tap-versus-hold rule can be tested
+    /// without synthesising keyboard input, which is the one part of this
+    /// likely to be subtly wrong — a threshold off by a frame turns every
+    /// attempt to run into a toggled hurry, and the only symptom is the player
+    /// being mysteriously loud.
+    pub fn resolve(
+        crouching: bool,
+        shift_held: bool,
+        shift_held_for: f32,
+        hurrying: bool,
+        tap_seconds: f32,
+    ) -> Self {
+        // Crouching wins outright: it is the silent gait, and a player who has
+        // crouched has asked to be quiet whatever else they are holding.
+        if crouching {
+            Gait::Crouching
+        } else if shift_held && shift_held_for >= tap_seconds {
+            Gait::Running
+        } else if hurrying {
+            Gait::Hurrying
+        } else {
+            Gait::Walking
+        }
+    }
+}
+
 #[derive(Component)]
 pub struct Player {
     pub yaw: f32,
@@ -91,6 +162,13 @@ pub struct Player {
     pub vertical_velocity: f32,
     pub grounded: bool,
     pub eye_height: f32,
+    /// The hurry toggle, set by tapping `Shift`.
+    pub hurrying: bool,
+    /// How long `Shift` has been held this press, for telling a tap from a
+    /// hold.
+    pub shift_held_for: f32,
+    /// The pace resolved this frame, for the HUD to read back.
+    pub gait: Gait,
     /// Development flight mode: no gravity, no ground collision. Toggled with
     /// `F8`. Invaluable for inspecting terrain generation from above.
     pub noclip: bool,
@@ -150,6 +228,9 @@ fn spawn_player(mut commands: Commands, drop_zone: Res<DropZone>, params: Res<Pl
             vertical_velocity: 0.0,
             grounded: true,
             eye_height: params.stand_eye_height,
+            hurrying: false,
+            shift_held_for: 0.0,
+            gait: Gait::Walking,
             noclip: false,
         },
         Name::new("Player"),
@@ -278,14 +359,43 @@ fn movement(
         return;
     }
 
+    // `Shift` is two inputs on one key: **tap to toggle the hurry, hold to
+    // run.** A tap is the whole press being shorter than `hurry_tap_seconds`,
+    // which is decided on release — so the key does nothing surprising while
+    // it is down, and the decision to run never accidentally leaves the hurry
+    // toggled behind it.
+    //
+    // A toggle for the hurry and a hold for the run because of how long each
+    // is used: a hurry is a travelling pace held for minutes, a sprint is
+    // seconds. Holding a key for the former is an ache; toggling the latter
+    // would get the player killed by a mode they forgot they were in.
+    if controlling && keys.just_pressed(KeyCode::ShiftLeft) {
+        player.shift_held_for = 0.0;
+    }
+    if held(KeyCode::ShiftLeft) {
+        player.shift_held_for += dt;
+    }
+    if controlling
+        && keys.just_released(KeyCode::ShiftLeft)
+        && player.shift_held_for < params.hurry_tap_seconds
+    {
+        player.hurrying = !player.hurrying;
+    }
+
     let crouching = held(KeyCode::ControlLeft);
-    let sprinting = held(KeyCode::ShiftLeft) && !crouching;
-    let speed = if crouching {
-        params.crouch_speed
-    } else if sprinting {
-        params.sprint_speed
-    } else {
-        params.walk_speed
+    player.gait = Gait::resolve(
+        crouching,
+        held(KeyCode::ShiftLeft),
+        player.shift_held_for,
+        player.hurrying,
+        params.hurry_tap_seconds,
+    );
+
+    let speed = match player.gait {
+        Gait::Crouching => params.crouch_speed,
+        Gait::Walking => params.walk_speed,
+        Gait::Hurrying => params.fast_walk_speed,
+        Gait::Running => params.sprint_speed,
     };
 
     // Horizontal movement is yaw-relative only: looking at the sky must not
@@ -414,4 +524,82 @@ fn reposition_to_drop_zone(
         "Player moved to drop zone {:.0}, {:.0}, {:.0}",
         drop_zone.0.x, drop_zone.0.y, drop_zone.0.z
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `Shift` carries two meanings and the threshold between them decides
+    /// which. Off by a frame and every attempt to run silently toggles the
+    /// hurry instead, whose only symptom is the player being mysteriously
+    /// loud — there is nothing on screen that says "you meant to run".
+    #[test]
+    fn shift_taps_to_hurry_and_holds_to_run() {
+        let tap = PlayerParams::default().hurry_tap_seconds;
+        let resolve = |crouching, held, for_seconds, hurrying| {
+            Gait::resolve(crouching, held, for_seconds, hurrying, tap)
+        };
+
+        // Nothing held, nothing toggled.
+        assert_eq!(resolve(false, false, 0.0, false), Gait::Walking);
+
+        // Shift down but not yet long enough to be a hold: still walking, so
+        // the key does nothing surprising while it is down.
+        assert_eq!(resolve(false, true, tap * 0.5, false), Gait::Walking);
+        // Past the threshold it is a run.
+        assert_eq!(resolve(false, true, tap, false), Gait::Running);
+        assert_eq!(resolve(false, true, tap * 4.0, false), Gait::Running);
+
+        // Hurry toggled on, Shift released: the travelling pace.
+        assert_eq!(resolve(false, false, 0.0, true), Gait::Hurrying);
+        // And holding Shift from a hurry still runs, returning to the hurry
+        // on release rather than to a walk.
+        assert_eq!(resolve(false, true, tap, true), Gait::Running);
+        assert_eq!(resolve(false, false, 0.0, true), Gait::Hurrying);
+    }
+
+    /// Crouching is the silent gait, so it has to beat everything else. A
+    /// player holding Shift out of habit while crouching to stalk must not be
+    /// sprinting, and a player with the hurry toggled on must not be audible
+    /// the moment they crouch to close the last twenty metres.
+    #[test]
+    fn crouching_beats_every_other_gait() {
+        let tap = PlayerParams::default().hurry_tap_seconds;
+
+        for (held, for_seconds, hurrying) in [
+            (false, 0.0, false),
+            (true, tap * 4.0, false),
+            (false, 0.0, true),
+            (true, tap * 4.0, true),
+        ] {
+            assert_eq!(
+                Gait::resolve(true, held, for_seconds, hurrying, tap),
+                Gait::Crouching,
+                "crouching with shift {held} for {for_seconds}s and hurry {hurrying}",
+            );
+        }
+    }
+
+    /// The four gaits have to be four speeds in the right order, or the noise
+    /// tiers they feed are four names for the same thing.
+    #[test]
+    fn the_four_gaits_are_four_increasing_speeds() {
+        let params = PlayerParams::default();
+        let speeds = [
+            params.crouch_speed,
+            params.walk_speed,
+            params.fast_walk_speed,
+            params.sprint_speed,
+        ];
+
+        for pair in speeds.windows(2) {
+            assert!(
+                pair[1] > pair[0],
+                "gait speeds must increase, found {} then {}",
+                pair[0],
+                pair[1],
+            );
+        }
+    }
 }
