@@ -498,10 +498,11 @@ order:
    constant, a speed field read off altitude and a new per-sample
    distance-to-coast grid in `heightfield.rs`, the exposure readout in the HUD,
    a wind map and sliders in the dev panel, `--wind <degrees>` to pin it, and
-   six tests. The three thresholds the design never specified are set to a
-   first pass that gives 42% sheltered / 46% shore / 12% exposed of land area.
-   See "Wind, and what it deliberately is not yet" in section 3. **Sound
-   masking is excluded deliberately** — the curve is still open question 4.
+   eight tests. Revised the same day to Andrew's two-gradient rule: the gale is
+   the highest 15% of the land, shoreline cliffs excluded, which gives 59%
+   sheltered / 21% shore / 21% exposed of land area. See "Wind, and what it
+   deliberately is not yet" in section 3. **Sound masking is excluded
+   deliberately** — the curve is still open question 4.
 4. **Perception**, to the rules now written down: scent reaching ~25 m at
    1 m/s and ~175 m at 20 m/s sampled **at the player**, sight cones with
    occlusion, and movement noise of 30-50 m in still air that shrinks as the
