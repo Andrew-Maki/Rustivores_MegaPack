@@ -177,8 +177,8 @@ fn panel_ui(
         .show(&ctx, |ui| {
             // Anything the island on screen was not built from needs a rebuild
             // before it means anything.
-            let stale = rebuild.built_from.as_ref()
-                != Some(&BuiltFrom::capture(&terrain, &foliage, &lava));
+            let stale =
+                rebuild.built_from.as_ref() != Some(&BuiltFrom::capture(&terrain, &foliage, &lava));
 
             // Set by any structural slider that has just been let go of, so
             // auto-rebuild fires once per drag rather than once per frame.
@@ -202,19 +202,20 @@ fn panel_ui(
 
             let stats = rebuild.stats;
             ui.label(format!(
-                "last build {:.2?}  ·  {} chunks  ·  {} trees  ·  {} ferns  ·  {} boulders  ·  volcano {}",
+                "last build {:.2?}  ·  {} chunks  ·  {} trees  ·  {} ferns  ·  {} boulders  ·  \
+                 landmark: {}",
                 rebuild.last_build,
                 stats.chunks,
                 stats.palms + stats.conifers,
                 stats.ferns,
                 stats.boulders,
                 if stats.has_volcano {
-            "volcano"
-        } else if stats.has_lake {
-            "lake"
-        } else {
-            "none"
-        },
+                    "volcano"
+                } else if stats.has_lake {
+                    "lake"
+                } else {
+                    "none"
+                },
             ));
             if stale {
                 ui.colored_label(
@@ -270,34 +271,93 @@ fn panel_ui(
                         }
                     });
 
-                    released |= slide(ui, &mut terrain.max_altitude, 40.0..=600.0, "peak altitude", " m");
-                    released |= slide(ui, &mut terrain.shore_offset, 0.0..=90.0, "shore offset", " m");
-                    released |= slide(ui, &mut terrain.ocean_depth, 5.0..=160.0, "ocean depth", " m");
-                    released |= slide(ui, &mut terrain.beach_height, 0.0..=30.0, "beach height", " m");
-                released |= slide(ui, &mut terrain.ground_variation, 0.0..=1.0, "ground variation", "");
-                released |= slide(ui, &mut terrain.crescent_chance, 0.0..=1.0, "crescent chance", "");
-                released |= slide(ui, &mut terrain.bay_radius, 0.05..=0.8, "bay radius", "");
-                released |= slide(ui, &mut terrain.bay_offset, 0.0..=0.9, "bay offset", "");
-                released |= slide(ui, &mut terrain.bay_depth, 0.0..=120.0, "bay depth", " m");
+                    released |= slide(
+                        ui,
+                        &mut terrain.max_altitude,
+                        40.0..=600.0,
+                        "peak altitude",
+                        " m",
+                    );
+                    released |= slide(
+                        ui,
+                        &mut terrain.shore_offset,
+                        0.0..=90.0,
+                        "shore offset",
+                        " m",
+                    );
+                    released |= slide(
+                        ui,
+                        &mut terrain.ocean_depth,
+                        5.0..=160.0,
+                        "ocean depth",
+                        " m",
+                    );
+                    released |= slide(
+                        ui,
+                        &mut terrain.beach_height,
+                        0.0..=30.0,
+                        "beach height",
+                        " m",
+                    );
+                    released |= slide(
+                        ui,
+                        &mut terrain.ground_variation,
+                        0.0..=1.0,
+                        "ground variation",
+                        "",
+                    );
+                    released |= slide(
+                        ui,
+                        &mut terrain.crescent_chance,
+                        0.0..=1.0,
+                        "crescent chance",
+                        "",
+                    );
+                    released |= slide(ui, &mut terrain.bay_radius, 0.05..=0.8, "bay radius", "");
+                    released |= slide(ui, &mut terrain.bay_offset, 0.0..=0.9, "bay offset", "");
+                    released |= slide(ui, &mut terrain.bay_depth, 0.0..=120.0, "bay depth", " m");
                     released |= slide(ui, &mut terrain.coast_inner, 0.05..=0.95, "coast inner", "");
                     released |= slide(ui, &mut terrain.coast_outer, 0.10..=1.30, "coast outer", "");
 
                     ui.add_space(4.0);
                     ui.label("landmass shape");
-                    released |= slide_log(ui, &mut terrain.base_frequency, 0.0002..=0.01, "base freq");
+                    released |=
+                        slide_log(ui, &mut terrain.base_frequency, 0.0002..=0.01, "base freq");
                     released |= slide(ui, &mut terrain.base_octaves, 1..=8, "base octaves", "");
 
                     ui.add_space(4.0);
                     ui.label("ridges");
-                    released |= slide_log(ui, &mut terrain.ridge_frequency, 0.0002..=0.01, "ridge freq");
+                    released |= slide_log(
+                        ui,
+                        &mut terrain.ridge_frequency,
+                        0.0002..=0.01,
+                        "ridge freq",
+                    );
                     released |= slide(ui, &mut terrain.ridge_octaves, 1..=8, "ridge octaves", "");
-                    released |= slide(ui, &mut terrain.ridge_strength, 0.0..=1.5, "ridge strength", "");
+                    released |= slide(
+                        ui,
+                        &mut terrain.ridge_strength,
+                        0.0..=1.5,
+                        "ridge strength",
+                        "",
+                    );
 
                     ui.add_space(4.0);
                     ui.label("human-scale roughness");
-                    released |= slide_log(ui, &mut terrain.detail_frequency, 0.002..=0.08, "detail freq");
+                    released |= slide_log(
+                        ui,
+                        &mut terrain.detail_frequency,
+                        0.002..=0.08,
+                        "detail freq",
+                    );
                     released |= slide(ui, &mut terrain.detail_octaves, 1..=6, "detail octaves", "");
-                    released |= slide(ui, &mut terrain.detail_amplitude, 0.0..=20.0, "detail amplitude", " m");
+                    released |= slide(
+                        ui,
+                        &mut terrain.detail_amplitude,
+                        0.0..=20.0,
+                        "detail amplitude",
+                        " m",
+                    );
                 });
 
             egui::CollapsingHeader::new("Volcano").show(ui, |ui| {
@@ -305,8 +365,20 @@ fn panel_ui(
                 released |= slide(ui, &mut volcano.chance, 0.0..=1.0, "chance per island", "");
                 released |= slide(ui, &mut volcano.radius, 60.0..=500.0, "base radius", " m");
                 released |= slide(ui, &mut volcano.height, 20.0..=260.0, "cone height", " m");
-                released |= slide(ui, &mut volcano.crater_fraction, 0.05..=0.60, "crater fraction", "");
-                released |= slide(ui, &mut volcano.crater_depth, 0.0..=120.0, "crater depth", " m");
+                released |= slide(
+                    ui,
+                    &mut volcano.crater_fraction,
+                    0.05..=0.60,
+                    "crater fraction",
+                    "",
+                );
+                released |= slide(
+                    ui,
+                    &mut volcano.crater_depth,
+                    0.0..=120.0,
+                    "crater depth",
+                    " m",
+                );
                 ui.label(if stats.has_volcano {
                     "this seed rolled a volcano"
                 } else {
@@ -338,18 +410,60 @@ fn panel_ui(
 
             egui::CollapsingHeader::new("Foliage").show(ui, |ui| {
                 ui.label("spacing is the candidate lattice: smaller is denser");
-                released |= slide(ui, &mut foliage.tree_spacing, 8.0..=60.0, "tree spacing", " m");
+                released |= slide(
+                    ui,
+                    &mut foliage.tree_spacing,
+                    8.0..=60.0,
+                    "tree spacing",
+                    " m",
+                );
                 released |= slide(ui, &mut foliage.tree_density, 0.0..=1.0, "tree density", "");
-                released |= slide(ui, &mut foliage.fern_spacing, 6.0..=40.0, "fern spacing", " m");
+                released |= slide(
+                    ui,
+                    &mut foliage.fern_spacing,
+                    6.0..=40.0,
+                    "fern spacing",
+                    " m",
+                );
                 released |= slide(ui, &mut foliage.fern_density, 0.0..=1.0, "fern density", "");
-                released |= slide(ui, &mut foliage.rock_spacing, 12.0..=120.0, "rock spacing", " m");
+                released |= slide(
+                    ui,
+                    &mut foliage.rock_spacing,
+                    12.0..=120.0,
+                    "rock spacing",
+                    " m",
+                );
                 released |= slide(ui, &mut foliage.rock_density, 0.0..=1.0, "rock density", "");
 
                 ui.add_space(4.0);
-                released |= slide(ui, &mut foliage.treeline_fraction, 0.0..=1.0, "treeline", "");
-                released |= slide(ui, &mut foliage.palm_max_altitude, 0.0..=220.0, "palms below", " m");
-                released |= slide(ui, &mut foliage.max_tree_steepness, 0.0..=1.0, "max steepness", "");
-                released |= slide(ui, &mut foliage.clearing_radius, 0.0..=60.0, "drop-zone clearing", " m");
+                released |= slide(
+                    ui,
+                    &mut foliage.treeline_fraction,
+                    0.0..=1.0,
+                    "treeline",
+                    "",
+                );
+                released |= slide(
+                    ui,
+                    &mut foliage.palm_max_altitude,
+                    0.0..=220.0,
+                    "palms below",
+                    " m",
+                );
+                released |= slide(
+                    ui,
+                    &mut foliage.max_tree_steepness,
+                    0.0..=1.0,
+                    "max steepness",
+                    "",
+                );
+                released |= slide(
+                    ui,
+                    &mut foliage.clearing_radius,
+                    0.0..=60.0,
+                    "drop-zone clearing",
+                    " m",
+                );
                 released |= slide(
                     ui,
                     &mut foliage.undergrowth_draw_distance,
@@ -383,14 +497,23 @@ fn panel_ui(
                 ui.checkbox(&mut grass.enabled, "grass");
                 slide(ui, &mut grass.spacing, 0.5..=6.0, "spacing", " m");
                 slide(ui, &mut grass.density, 0.0..=1.0, "density", "");
-                slide(ui, &mut grass.draw_distance, 5.0..=120.0, "draw distance", " m");
+                slide(
+                    ui,
+                    &mut grass.draw_distance,
+                    5.0..=120.0,
+                    "draw distance",
+                    " m",
+                );
                 slide(ui, &mut grass.height, 0.05..=1.2, "tuft height", " m");
                 slide(ui, &mut grass.max_steepness, 0.0..=1.0, "max steepness", "");
 
                 // The live count is the thing worth watching: it grows with the
                 // square of the draw distance and is the entire cost of the
                 // layer.
-                ui.label(format!("{} tufts live around the camera", patch.live_count()));
+                ui.label(format!(
+                    "{} tufts live around the camera",
+                    patch.live_count()
+                ));
 
                 if ui.button("reset section").clicked() {
                     *grass = GrassParams::default();
@@ -405,19 +528,85 @@ fn panel_ui(
                 slide(ui, &mut creatures.params.count, 0..=60, "count", "");
 
                 ui.label("body — lengths are gameplay: hits-to-down comes from total length");
-                slide(ui, &mut creatures.params.body_length, 0.5..=8.0, "torso", " m");
-                slide(ui, &mut creatures.params.body_radius, 0.1..=2.0, "torso radius", " m");
-                slide(ui, &mut creatures.params.neck_length, 0.2..=5.0, "neck", " m");
-                slide(ui, &mut creatures.params.head_length, 0.2..=3.0, "head", " m");
-                slide(ui, &mut creatures.params.tail_length, 0.5..=12.0, "tail", " m");
-                slide(ui, &mut creatures.params.leg_length, 0.3..=6.0, "hip height", " m");
+                slide(
+                    ui,
+                    &mut creatures.params.body_length,
+                    0.5..=8.0,
+                    "torso",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.body_radius,
+                    0.1..=2.0,
+                    "torso radius",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.neck_length,
+                    0.2..=5.0,
+                    "neck",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.head_length,
+                    0.2..=3.0,
+                    "head",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.tail_length,
+                    0.5..=12.0,
+                    "tail",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.leg_length,
+                    0.3..=6.0,
+                    "hip height",
+                    " m",
+                );
 
                 ui.label("gait");
-                slide(ui, &mut creatures.params.walk_speed, 0.0..=12.0, "walk speed", " m/s");
-                slide(ui, &mut creatures.params.stride_rate, 0.1..=4.0, "strides", "/s");
-                slide(ui, &mut creatures.params.stride_swing, 0.0..=1.2, "leg swing", " rad");
-                slide(ui, &mut creatures.params.tail_sway, 0.0..=1.0, "tail sway", " rad");
-                slide(ui, &mut creatures.params.head_bob, 0.0..=0.5, "head bob", " rad");
+                slide(
+                    ui,
+                    &mut creatures.params.walk_speed,
+                    0.0..=12.0,
+                    "walk speed",
+                    " m/s",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.stride_rate,
+                    0.1..=4.0,
+                    "strides",
+                    "/s",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.stride_swing,
+                    0.0..=1.2,
+                    "leg swing",
+                    " rad",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.tail_sway,
+                    0.0..=1.0,
+                    "tail sway",
+                    " rad",
+                );
+                slide(
+                    ui,
+                    &mut creatures.params.head_bob,
+                    0.0..=0.5,
+                    "head bob",
+                    " rad",
+                );
 
                 // Total length is what the lethal hit scale reads, so show it
                 // rather than making anyone add up five sliders.
@@ -440,12 +629,23 @@ fn panel_ui(
             egui::CollapsingHeader::new("Sky and light  (live)").show(ui, |ui| {
                 slide(ui, &mut sky.sun_elevation, 0.0..=90.0, "sun elevation", "°");
                 slide(ui, &mut sky.sun_bearing, 0.0..=360.0, "sun bearing", "°");
-                slide_log(ui, &mut sky.sun_illuminance, 100.0..=130_000.0, "sun illuminance");
+                slide_log(
+                    ui,
+                    &mut sky.sun_illuminance,
+                    100.0..=130_000.0,
+                    "sun illuminance",
+                );
                 slide_log(ui, &mut sky.ambient_brightness, 10.0..=30_000.0, "ambient");
 
                 ui.add_space(4.0);
                 ui.checkbox(&mut sky.shadows_enabled, "shadows");
-                slide(ui, &mut sky.shadow_distance, 100.0..=2000.0, "shadow distance", " m");
+                slide(
+                    ui,
+                    &mut sky.shadow_distance,
+                    100.0..=2000.0,
+                    "shadow distance",
+                    " m",
+                );
                 slide(ui, &mut sky.shadow_cascades, 1..=4, "shadow cascades", "");
 
                 ui.add_space(4.0);
@@ -468,8 +668,10 @@ fn panel_ui(
             });
 
             egui::CollapsingHeader::new("Terrain rendering  (live)").show(ui, |ui| {
-                ui.label("distance at which each terrain LOD takes over; closer is cheaper \
-                          but shows seams");
+                ui.label(
+                    "distance at which each terrain LOD takes over; closer is cheaper \
+                          but shows seams",
+                );
                 let [near, mid, far] = &mut render.lod_distances;
                 slide(ui, near, 60.0..=600.0, "LOD 1 from", " m");
                 slide(ui, mid, 100.0..=1200.0, "LOD 2 from", " m");
@@ -481,7 +683,9 @@ fn panel_ui(
             });
 
             egui::CollapsingHeader::new("Lava").show(ui, |ui| {
-                ui.label("glow, pulse, light and lethality are live; the flow's shape needs a rebuild");
+                ui.label(
+                    "glow, pulse, light and lethality are live; the flow's shape needs a rebuild",
+                );
                 ui.checkbox(&mut lava.lethal, "lava is lethal");
                 slide(ui, &mut lava.damage_per_second, 1.0..=300.0, "damage", "/s");
                 ui.label(format!(
@@ -498,7 +702,13 @@ fn panel_ui(
                 ui.add_space(4.0);
                 released |= slide(ui, &mut lava.flow_width, 1.0..=30.0, "flow width", " m");
                 released |= slide(ui, &mut lava.flow_steps, 10..=400, "flow steps", "");
-                released |= slide(ui, &mut lava.flow_step_length, 2.0..=20.0, "step length", " m");
+                released |= slide(
+                    ui,
+                    &mut lava.flow_step_length,
+                    2.0..=20.0,
+                    "step length",
+                    " m",
+                );
 
                 if ui.button("reset section").clicked() {
                     *lava = LavaParams::default();
@@ -512,9 +722,26 @@ fn panel_ui(
                 slide(ui, &mut movement.crouch_speed, 0.3..=10.0, "crouch", " m/s");
                 slide(ui, &mut movement.jump_speed, 1.0..=16.0, "jump", " m/s");
                 slide(ui, &mut movement.gravity, 1.0..=40.0, "gravity", " m/s²");
-                slide(ui, &mut movement.stand_eye_height, 0.5..=3.0, "eye height", " m");
-                slide(ui, &mut movement.crouch_eye_height, 0.3..=2.0, "crouch eye", " m");
-                slide_log(ui, &mut movement.look_sensitivity, 0.0002..=0.02, "look sensitivity");
+                slide(
+                    ui,
+                    &mut movement.stand_eye_height,
+                    0.5..=3.0,
+                    "eye height",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut movement.crouch_eye_height,
+                    0.3..=2.0,
+                    "crouch eye",
+                    " m",
+                );
+                slide_log(
+                    ui,
+                    &mut movement.look_sensitivity,
+                    0.0002..=0.02,
+                    "look sensitivity",
+                );
 
                 ui.add_space(4.0);
                 slide(ui, &mut movement.max_health, 10.0..=500.0, "max health", "");
