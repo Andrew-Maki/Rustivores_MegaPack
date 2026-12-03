@@ -24,13 +24,16 @@ use bevy_egui::{EguiContexts, EguiPlugin, EguiPrimaryContextPass, egui};
 use bevy_inspector_egui::quick::WorldInspectorPlugin;
 
 use crate::devtools;
-use crate::player::{self, PlayerParams, PlayerVitals, UiFocus};
+use crate::player::{self, Player, PlayerParams, PlayerVitals, UiFocus};
 use crate::settings::{Quality, SettingsIo};
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::{GrassParams, GrassPatch};
-use crate::world::heightfield::{LakeParams, TerrainParams, VolcanoParams, WORLD_SIZE};
+use crate::world::heightfield::{
+    Heightfield, LakeParams, SEA_LEVEL, TerrainParams, VolcanoParams, WORLD_MIN, WORLD_SIZE,
+};
 use crate::world::sky::SkyParams;
 use crate::world::terrain::{DropZone, TerrainRenderParams};
+use crate::world::wind::{Wind, WindParams, WindZone, compass_name};
 use bevy::ecs::system::SystemParam;
 
 use crate::creatures::{CreatureParams, Herd};
@@ -41,6 +44,26 @@ use crate::creatures::{CreatureParams, Herd};
 struct CreaturePanel<'w> {
     params: ResMut<'w, CreatureParams>,
     herd: Res<'w, Herd>,
+}
+
+/// The player's tunables and their current condition, bundled for the same
+/// reason.
+#[derive(SystemParam)]
+struct PlayerPanel<'w> {
+    params: ResMut<'w, PlayerParams>,
+    vitals: ResMut<'w, PlayerVitals>,
+}
+
+/// Everything the wind section reads: the numbers, this session's direction, the
+/// island the field is derived from, and where the player is standing in it.
+#[derive(SystemParam)]
+struct WindPanel<'w, 's> {
+    params: ResMut<'w, WindParams>,
+    wind: ResMut<'w, Wind>,
+    field: Res<'w, Heightfield>,
+    /// A `Query` rather than a `Single` so the panel still draws before the
+    /// player has spawned — the map is useful without the marker on it.
+    player: Query<'w, 's, &'static Transform, With<Player>>,
 }
 use crate::world::volcano::LavaParams;
 use crate::world::{BuiltFrom, WorldRebuild};
@@ -56,6 +79,26 @@ pub struct DevPanel {
     /// `bevy-inspector-egui`'s entity/resource/asset browser, for the things
     /// this panel deliberately does not expose.
     pub show_inspector: bool,
+    /// The wind map, kept between frames. See [`WindMapCache`].
+    wind_map: Option<WindMapCache>,
+}
+
+/// The wind map as an uploaded texture, with the zone shares measured while it
+/// was built, and the parameters it was built from.
+///
+/// Cached rather than redrawn because the first version painted one coloured
+/// rectangle per sample every frame, and 4096 of those cost **30 fps** with the
+/// section open — which would have made the panel's own frame-rate readout lie
+/// about the game whenever anyone looked at the wind. The field only changes
+/// when the island or the numbers do, so it is rebuilt then and not otherwise;
+/// the player marker and the flow arrow are drawn over it fresh each frame.
+struct WindMapCache {
+    texture: egui::TextureHandle,
+    /// Share of the island's land area in each zone, sheltered first.
+    share: [f32; 3],
+    /// The wind numbers and the terrain they were read against. Any change to
+    /// either means the picture is out of date.
+    from: (WindParams, TerrainParams),
 }
 
 pub struct DevPanelPlugin;
@@ -162,8 +205,8 @@ fn panel_ui(
     mut creatures: CreaturePanel,
     mut lava: ResMut<LavaParams>,
     mut sky: ResMut<SkyParams>,
-    mut movement: ResMut<PlayerParams>,
-    mut vitals: ResMut<PlayerVitals>,
+    mut movement: PlayerPanel,
+    mut air: WindPanel,
     mut render: ResMut<TerrainRenderParams>,
     mut io: ResMut<SettingsIo>,
     drop_zone: Res<DropZone>,
@@ -173,6 +216,11 @@ fn panel_ui(
     egui::Window::new("Dev panel  ·  F1")
         .default_pos([16.0, 96.0])
         .default_width(380.0)
+        // Tall enough to hold a section's worth of sliders *and* the readout
+        // underneath them. At egui's default height the wind map fell below the
+        // fold of its own section, which makes a widget whose whole job is to be
+        // looked at useless until someone drags the window taller.
+        .default_height(640.0)
         .vscroll(true)
         .show(&ctx, |ui| {
             // Anything the island on screen was not built from needs a rebuild
@@ -626,6 +674,120 @@ fn panel_ui(
                 }
             });
 
+            // Live, and unusually so: the wind field is a pure function of the
+            // heightfield and these numbers, evaluated on demand rather than
+            // baked into anything, so every slider here moves the map the same
+            // frame and no rebuild is involved.
+            //
+            // Open by default, unlike the other optional sections, and with the
+            // map first: it is the one section whose numbers are still a guess,
+            // and the map is how they get settled, so it goes in front of
+            // whoever opens the panel next rather than under 400 px of sliders.
+            egui::CollapsingHeader::new("Wind and exposure  (live)")
+                .default_open(true)
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let bearing = air.wind.from_bearing;
+                        ui.label(format!(
+                            "blowing from the {} ({:.0}°)",
+                            compass_name(bearing),
+                            bearing,
+                        ));
+                        if ui.button("reroll").clicked() {
+                            air.wind.from_bearing = crate::world::wind::roll_bearing();
+                        }
+                    });
+
+                    // `xz()` because the map is a plan view: x is world x and y
+                    // is world z throughout this widget.
+                    let standing = air.player.iter().next().map(|at| at.translation.xz());
+                    let share = wind_map(
+                        ui,
+                        &mut panel.wind_map,
+                        &air.field,
+                        &terrain,
+                        &air.params,
+                        &air.wind,
+                        standing,
+                    );
+
+                    if let Some(here) = standing {
+                        let speed = air.params.speed_at(&air.field, here.x, here.y);
+                        ui.label(format!(
+                            "standing in {} air: {:.1} m/s, scent {:.0} m  ·  {:.0} m from \
+                             water, {:.0} m up",
+                            air.params.zone(speed).name(),
+                            speed,
+                            air.params.scent_range(speed),
+                            air.field.coast_distance_at(here.x, here.y),
+                            air.field.height_at(here.x, here.y),
+                        ));
+                    }
+                    // The number the thresholds are really being set against:
+                    // how much of *this* island plays as each zone. Three
+                    // sliders cannot be judged without it, and it moves with
+                    // every seed.
+                    ui.label(format!(
+                        "land area:  {:.0}% sheltered  ·  {:.0}% shore  ·  {:.0}% exposed",
+                        share[0] * 100.0,
+                        share[1] * 100.0,
+                        share[2] * 100.0,
+                    ));
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "direction is rolled once per session and then fixed; speed is a \
+                         property of place, read off altitude and distance to water",
+                    );
+                    slide(ui, &mut air.wind.from_bearing, 0.0..=360.0, "bearing", "°");
+
+                    ui.add_space(4.0);
+                    ui.label("the three speeds, which are specified in DESIGN.md");
+                    let wind = &mut *air.params;
+                    slide(ui, &mut wind.inland_speed, 0.0..=10.0, "inland", " m/s");
+                    slide(ui, &mut wind.shore_speed, 0.0..=20.0, "shore", " m/s");
+                    slide(ui, &mut wind.mountain_speed, 0.0..=40.0, "mountain", " m/s");
+
+                    ui.add_space(4.0);
+                    ui.label("where those zones sit, which is not specified and wants your eye");
+                    slide(
+                        ui,
+                        &mut wind.shelter_distance,
+                        20.0..=1200.0,
+                        "sheltered past",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut wind.exposed_altitude,
+                        0.0..=400.0,
+                        "exposure from",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut wind.mountain_altitude,
+                        10.0..=600.0,
+                        "full gale at",
+                        " m",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label("how far the player's scent carries, at the lowest and highest speed");
+                    slide(
+                        ui,
+                        &mut wind.scent_range_still,
+                        5.0..=120.0,
+                        "still air",
+                        " m",
+                    );
+                    slide(ui, &mut wind.scent_range_gale, 20.0..=600.0, "gale", " m");
+
+                    if ui.button("reset section").clicked() {
+                        *air.params = WindParams::default();
+                    }
+                });
+
             egui::CollapsingHeader::new("Sky and light  (live)").show(ui, |ui| {
                 slide(ui, &mut sky.sun_elevation, 0.0..=90.0, "sun elevation", "°");
                 slide(ui, &mut sky.sun_bearing, 0.0..=360.0, "sun bearing", "°");
@@ -690,8 +852,8 @@ fn panel_ui(
                 slide(ui, &mut lava.damage_per_second, 1.0..=300.0, "damage", "/s");
                 ui.label(format!(
                     "{:.1} s to kill at {:.0} health",
-                    movement.max_health / lava.damage_per_second.max(0.001),
-                    movement.max_health,
+                    movement.params.max_health / lava.damage_per_second.max(0.001),
+                    movement.params.max_health,
                 ));
 
                 ui.add_space(4.0);
@@ -717,44 +879,46 @@ fn panel_ui(
             });
 
             egui::CollapsingHeader::new("Player  (live)").show(ui, |ui| {
-                slide(ui, &mut movement.walk_speed, 1.0..=20.0, "walk", " m/s");
-                slide(ui, &mut movement.sprint_speed, 1.0..=30.0, "sprint", " m/s");
-                slide(ui, &mut movement.crouch_speed, 0.3..=10.0, "crouch", " m/s");
-                slide(ui, &mut movement.jump_speed, 1.0..=16.0, "jump", " m/s");
-                slide(ui, &mut movement.gravity, 1.0..=40.0, "gravity", " m/s²");
+                let human = &mut *movement.params;
+                slide(ui, &mut human.walk_speed, 1.0..=20.0, "walk", " m/s");
+                slide(ui, &mut human.sprint_speed, 1.0..=30.0, "sprint", " m/s");
+                slide(ui, &mut human.crouch_speed, 0.3..=10.0, "crouch", " m/s");
+                slide(ui, &mut human.jump_speed, 1.0..=16.0, "jump", " m/s");
+                slide(ui, &mut human.gravity, 1.0..=40.0, "gravity", " m/s²");
                 slide(
                     ui,
-                    &mut movement.stand_eye_height,
+                    &mut human.stand_eye_height,
                     0.5..=3.0,
                     "eye height",
                     " m",
                 );
                 slide(
                     ui,
-                    &mut movement.crouch_eye_height,
+                    &mut human.crouch_eye_height,
                     0.3..=2.0,
                     "crouch eye",
                     " m",
                 );
                 slide_log(
                     ui,
-                    &mut movement.look_sensitivity,
+                    &mut human.look_sensitivity,
                     0.0002..=0.02,
                     "look sensitivity",
                 );
 
                 ui.add_space(4.0);
-                slide(ui, &mut movement.max_health, 10.0..=500.0, "max health", "");
+                slide(ui, &mut human.max_health, 10.0..=500.0, "max health", "");
+                let max_health = human.max_health;
                 ui.horizontal(|ui| {
-                    ui.label(format!("health now {:.0}", vitals.health));
+                    ui.label(format!("health now {:.0}", movement.vitals.health));
                     if ui.button("heal").clicked() {
-                        vitals.health = movement.max_health;
-                        vitals.burning_for = 0.0;
+                        movement.vitals.health = max_health;
+                        movement.vitals.burning_for = 0.0;
                     }
                 });
 
                 if ui.button("reset section").clicked() {
-                    *movement = PlayerParams::default();
+                    *movement.params = PlayerParams::default();
                 }
             });
 
@@ -787,6 +951,149 @@ fn panel_ui(
         });
 
     Ok(())
+}
+
+/// A plan view of the island's wind field, returning the share of its land area
+/// in each of the three zones, sheltered first.
+///
+/// This widget is the reason the wind thresholds are not three numbers guessed
+/// in source. How much of an island plays as sheltered, shore or exposed cannot
+/// be predicted from a shelter distance and two altitudes, and it changes with
+/// every seed — so it is drawn, and the sliders above move it while you watch.
+/// RESUME_TOMORROW.md asked for exactly this before the thresholds were set.
+#[allow(clippy::too_many_arguments)]
+fn wind_map(
+    ui: &mut egui::Ui,
+    cache: &mut Option<WindMapCache>,
+    field: &Heightfield,
+    terrain: &TerrainParams,
+    params: &WindParams,
+    wind: &Wind,
+    standing: Option<Vec2>,
+) -> [f32; 3] {
+    /// Samples per side: 4096 of them at 48 m apart on a 3 km island — coarse
+    /// enough to miss a single ridge, fine enough to show where the zones are.
+    const CELLS: usize = 64;
+    const SIZE: f32 = 208.0;
+
+    let key = (params.clone(), terrain.clone());
+    if cache.as_ref().is_none_or(|cached| cached.from != key) {
+        let mut pixels = Vec::with_capacity(CELLS * CELLS);
+        let mut counts = [0.0f32; 3];
+        let mut land = 0.0f32;
+
+        // An image's first row is its top one, and the top of the map is north,
+        // which is +Z — so the rows are walked backwards through world z. Same
+        // compass the HUD reads out.
+        for row in 0..CELLS {
+            for column in 0..CELLS {
+                let here = Vec2::new(
+                    WORLD_MIN + (column as f32 + 0.5) / CELLS as f32 * WORLD_SIZE,
+                    WORLD_MIN
+                        + (CELLS - 1 - row) as f32 * WORLD_SIZE / CELLS as f32
+                        + WORLD_SIZE * 0.5 / CELLS as f32,
+                );
+                let altitude = field.height_at(here.x, here.y);
+
+                pixels.push(if altitude <= SEA_LEVEL {
+                    egui::Color32::from_rgb(26, 36, 54)
+                } else {
+                    let speed =
+                        params.speed_from(altitude, field.coast_distance_at(here.x, here.y));
+                    land += 1.0;
+                    counts[match params.zone(speed) {
+                        WindZone::Sheltered => 0,
+                        WindZone::Shore => 1,
+                        WindZone::Exposed => 2,
+                    }] += 1.0;
+                    exposure_colour(params, speed)
+                });
+            }
+        }
+
+        *cache = Some(WindMapCache {
+            texture: ui.ctx().load_texture(
+                "wind map",
+                egui::ColorImage::new([CELLS, CELLS], pixels),
+                // Nearest, so the map stays honest about its own resolution
+                // rather than implying detail it does not have.
+                egui::TextureOptions::NEAREST,
+            ),
+            // An island with no land at all is a degenerate seed, not a crash.
+            share: if land > 0.0 {
+                counts.map(|count| count / land)
+            } else {
+                [0.0; 3]
+            },
+            from: key,
+        });
+    }
+    let cached = cache.as_ref().expect("just filled in above");
+
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(SIZE, SIZE), egui::Sense::hover());
+    let painter = ui.painter_at(rect);
+
+    let to_screen = |p: Vec2| {
+        egui::pos2(
+            rect.left() + (p.x - WORLD_MIN) / WORLD_SIZE * SIZE,
+            rect.bottom() - (p.y - WORLD_MIN) / WORLD_SIZE * SIZE,
+        )
+    };
+
+    painter.image(
+        cached.texture.id(),
+        rect,
+        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+        egui::Color32::WHITE,
+    );
+    painter.rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(1.0, egui::Color32::from_gray(80)),
+        egui::StrokeKind::Inside,
+    );
+
+    // The arrow is drawn through the player rather than in a corner, because
+    // the wind that matters is the one where they are standing, and because
+    // which way it crosses the island they are looking at is the whole question
+    // a player asks of a wind indicator.
+    let origin = standing.map(to_screen).unwrap_or(rect.center());
+    let flow = egui::vec2(wind.flow().x, -wind.flow().y) * 30.0;
+    painter.arrow(
+        origin - flow,
+        flow * 2.0,
+        egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 205, 255)),
+    );
+
+    if let Some(here) = standing {
+        let at = to_screen(here);
+        painter.circle_filled(at, 3.5, egui::Color32::WHITE);
+        painter.circle_stroke(at, 3.5, egui::Stroke::new(1.0, egui::Color32::BLACK));
+    }
+
+    cached.share
+}
+
+/// Ground colour for the wind map: dark green where the air is still, through
+/// straw at the shore, to white in a gale.
+///
+/// Three stops rather than a smooth hue sweep, so the three *named* zones are
+/// what the eye picks out — the point of the map is judging how much of an
+/// island is each one, not reading an exact speed off a gradient.
+fn exposure_colour(params: &WindParams, speed: f32) -> egui::Color32 {
+    const STOPS: [[f32; 3]; 3] = [
+        [46.0, 82.0, 58.0],
+        [206.0, 190.0, 84.0],
+        [246.0, 248.0, 255.0],
+    ];
+
+    let span = (params.mountain_speed - params.inland_speed).max(0.001);
+    let t = ((speed - params.inland_speed) / span).clamp(0.0, 1.0) * 2.0;
+    let stop = (t.floor() as usize).min(1);
+    let blend = t - stop as f32;
+
+    let channel = |k: usize| (STOPS[stop][k] + (STOPS[stop + 1][k] - STOPS[stop][k]) * blend) as u8;
+    egui::Color32::from_rgb(channel(0), channel(1), channel(2))
 }
 
 /// A labelled slider that reports whether a drag has just finished.

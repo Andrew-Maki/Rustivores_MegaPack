@@ -10,7 +10,7 @@ use bevy::prelude::*;
 use noise::{Fbm, MultiFractal, NoiseFn, Perlin};
 use serde::{Deserialize, Serialize};
 
-use crate::util::{hash3, unit};
+use crate::util::{hash3, smoothstep, unit};
 
 /// Island extent in metres, square and centred on the origin.
 ///
@@ -266,6 +266,9 @@ pub enum IslandShape {
 #[derive(Resource)]
 pub struct Heightfield {
     heights: Vec<f32>,
+    /// Metres from each sample to the nearest water, as a second grid the same
+    /// shape as `heights`. See [`Heightfield::coast_distance_at`].
+    coast_distance: Vec<f32>,
     volcano: Option<VolcanoSite>,
     lake: Option<LakeSite>,
 }
@@ -278,6 +281,9 @@ impl Default for Heightfield {
     fn default() -> Self {
         Self {
             heights: vec![SEA_LEVEL; GRID_VERTS * GRID_VERTS],
+            // All of it is at sea level, so all of it is water, so nowhere is
+            // any distance from the coast.
+            coast_distance: vec![0.0; GRID_VERTS * GRID_VERTS],
             volcano: None,
             lake: None,
         }
@@ -363,6 +369,7 @@ impl Heightfield {
 
         let mut field = Self {
             heights,
+            coast_distance: Vec::new(),
             volcano: None,
             lake: None,
         };
@@ -379,7 +386,109 @@ impl Heightfield {
             field.lake = field.sink_lake(&params.lake, params.seed);
         }
 
+        // Last, because the lake is dug below sea level and therefore *is*
+        // coast: its shore has to show up in this field as water, which it only
+        // does once the basin has been carved.
+        field.coast_distance = field.measure_coast_distance();
+
         field
+    }
+
+    /// Metres from every sample to the nearest water, by a two-pass chamfer
+    /// distance transform over the whole grid.
+    ///
+    /// Wanted per sample rather than searched at runtime because the wind field
+    /// reads it every frame at the player, creature steering will read it per
+    /// animal, and beach foliage and spawn rules want it too — and a radial
+    /// search for the nearest shoreline is not something to do 25 times a frame.
+    /// One pass over 590,000 samples at build time instead.
+    ///
+    /// Chamfer rather than an exact Euclidean transform: two sweeps, no queue,
+    /// and the worst case is a couple of percent long on diagonals. The wind
+    /// thresholds it feeds are set by eye in hundreds of metres, so that error
+    /// is far below anything that could be noticed.
+    ///
+    /// Note what counts as water: anything at or below sea level. So a crescent's
+    /// bay and the lake on a volcano-free island both read as coast, which is
+    /// intended — the mechanic is exposure to open water, and standing on a lake
+    /// shore should feel like standing on a shore.
+    fn measure_coast_distance(&self) -> Vec<f32> {
+        /// Cost of a straight step between neighbouring samples, in cells.
+        const ORTHOGONAL: f32 = 1.0;
+        /// Cost of a diagonal step. The pair is what makes this a chamfer
+        /// transform rather than a crude city-block one.
+        const DIAGONAL: f32 = std::f32::consts::SQRT_2;
+
+        // Larger than any possible path across the grid, so the first sweep can
+        // only improve on it.
+        let unreached = (GRID_VERTS * 4) as f32;
+        let mut distance: Vec<f32> = self
+            .heights
+            .iter()
+            .map(|&h| if h <= SEA_LEVEL { 0.0 } else { unreached })
+            .collect();
+
+        // Forward sweep: every sample takes the best of itself and its already
+        // settled neighbours above and to the left.
+        for j in 0..GRID_VERTS {
+            for i in 0..GRID_VERTS {
+                let index = j * GRID_VERTS + i;
+                if distance[index] <= 0.0 {
+                    continue;
+                }
+
+                let mut best = distance[index];
+                if i > 0 {
+                    best = best.min(distance[index - 1] + ORTHOGONAL);
+                }
+                if j > 0 {
+                    best = best.min(distance[index - GRID_VERTS] + ORTHOGONAL);
+                    if i > 0 {
+                        best = best.min(distance[index - GRID_VERTS - 1] + DIAGONAL);
+                    }
+                    if i + 1 < GRID_VERTS {
+                        best = best.min(distance[index - GRID_VERTS + 1] + DIAGONAL);
+                    }
+                }
+                distance[index] = best;
+            }
+        }
+
+        // Backward sweep, the mirror of the first. Both are needed: alone, the
+        // forward sweep only ever sees water that lies up and to the left, so a
+        // west-facing beach would come out as deep inland.
+        for j in (0..GRID_VERTS).rev() {
+            for i in (0..GRID_VERTS).rev() {
+                let index = j * GRID_VERTS + i;
+                if distance[index] <= 0.0 {
+                    continue;
+                }
+
+                let mut best = distance[index];
+                if i + 1 < GRID_VERTS {
+                    best = best.min(distance[index + 1] + ORTHOGONAL);
+                }
+                if j + 1 < GRID_VERTS {
+                    best = best.min(distance[index + GRID_VERTS] + ORTHOGONAL);
+                    if i + 1 < GRID_VERTS {
+                        best = best.min(distance[index + GRID_VERTS + 1] + DIAGONAL);
+                    }
+                    if i > 0 {
+                        best = best.min(distance[index + GRID_VERTS - 1] + DIAGONAL);
+                    }
+                }
+                distance[index] = best;
+            }
+        }
+
+        // Cells to metres. The sweeps work in cells so the two step costs stay
+        // exact integers and a root of two. Capped at the world size for the
+        // degenerate case of a grid with no water in it at all, which would
+        // otherwise report the `unreached` sentinel as a real distance.
+        for d in &mut distance {
+            *d = (*d * GRID_SPACING).min(WORLD_SIZE);
+        }
+        distance
     }
 
     /// Pick a site and push a cone up out of the existing terrain.
@@ -656,6 +765,40 @@ impl Heightfield {
         top + (bottom - top) * fz
     }
 
+    /// Metres to the nearest water at a grid sample, clamped at the borders.
+    #[inline]
+    pub fn coast_distance_at_grid(&self, i: usize, j: usize) -> f32 {
+        let i = i.min(GRID_VERTS - 1);
+        let j = j.min(GRID_VERTS - 1);
+        self.coast_distance[j * GRID_VERTS + i]
+    }
+
+    /// Metres to the nearest water at a world position, bilinearly interpolated.
+    ///
+    /// Zero in the sea, in a lake and in a crescent's bay; it rises walking
+    /// inland and peaks in the middle of the widest part of the island. Together
+    /// with altitude this is what the wind field is read from, so the shoreline
+    /// and the sheltered interior are consequences of the island's shape rather
+    /// than zones anyone placed.
+    pub fn coast_distance_at(&self, x: f32, z: f32) -> f32 {
+        let gx = ((x - WORLD_MIN) / GRID_SPACING).clamp(0.0, (GRID_VERTS - 1) as f32);
+        let gz = ((z - WORLD_MIN) / GRID_SPACING).clamp(0.0, (GRID_VERTS - 1) as f32);
+
+        let i = gx.floor() as usize;
+        let j = gz.floor() as usize;
+        let fx = gx - i as f32;
+        let fz = gz - j as f32;
+
+        let d00 = self.coast_distance_at_grid(i, j);
+        let d10 = self.coast_distance_at_grid(i + 1, j);
+        let d01 = self.coast_distance_at_grid(i, j + 1);
+        let d11 = self.coast_distance_at_grid(i + 1, j + 1);
+
+        let top = d00 + (d10 - d00) * fx;
+        let bottom = d01 + (d11 - d01) * fx;
+        top + (bottom - top) * fz
+    }
+
     /// Surface normal from central differences on the grid. Computed from the
     /// shared grid rather than per-chunk face normals, so lighting is
     /// continuous across chunk boundaries.
@@ -779,12 +922,6 @@ impl Surface {
             Surface::Lava => LinearRgba::rgb(0.21, 0.055, 0.025),
         }
     }
-}
-
-#[inline]
-fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
-    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
 }
 
 #[cfg(test)]
@@ -946,6 +1083,96 @@ mod tests {
             assert!(
                 (rate - chance).abs() <= tolerance,
                 "chance {chance} produced {rate} over {SEEDS} seeds",
+            );
+        }
+    }
+
+    /// The wind field — and therefore scent, and therefore most of the hunt —
+    /// is read off this. A distance transform that silently came out as all
+    /// zeros, or saturated everywhere, would leave the whole island playing as
+    /// one zone with nothing visibly broken.
+    #[test]
+    fn coast_distance_is_zero_in_the_water_and_rises_inland() {
+        let params = TerrainParams::default();
+        let field = Heightfield::generate(&params);
+
+        // Open sea, well outside the coast, in all four directions.
+        for bearing in 0..4 {
+            let angle = bearing as f32 / 4.0 * std::f32::consts::TAU;
+            let offshore = Vec2::from_angle(angle) * (WORLD_SIZE * 0.49);
+            assert_eq!(
+                field.coast_distance_at(offshore.x, offshore.y),
+                0.0,
+                "open sea at {offshore:?} is not water",
+            );
+        }
+
+        // Somewhere inland is a long way from water, and the deepest land on
+        // the island is further from water than the average bit of land.
+        let mut deepest = 0.0f32;
+        let mut land_samples = 0.0f32;
+        let mut land_total = 0.0f32;
+        for j in (0..GRID_VERTS).step_by(4) {
+            for i in (0..GRID_VERTS).step_by(4) {
+                if field.at(i, j) <= SEA_LEVEL {
+                    continue;
+                }
+                let d = field.coast_distance_at_grid(i, j);
+                deepest = deepest.max(d);
+                land_total += d;
+                land_samples += 1.0;
+            }
+        }
+
+        assert!(land_samples > 0.0, "the default island has no land");
+        assert!(
+            deepest > 200.0,
+            "nowhere on a 3 km island is more than {deepest:.0} m from water",
+        );
+        assert!(
+            deepest < WORLD_SIZE,
+            "the distance transform saturated at {deepest:.0} m, so some land \
+             never reached any water",
+        );
+        let mean = land_total / land_samples;
+        assert!(
+            mean > 20.0 && mean < deepest,
+            "mean distance inland of {mean:.0} m is not between the shore and \
+             the deepest point ({deepest:.0} m)",
+        );
+    }
+
+    /// Both sweeps of the distance transform have to run, and a shoreline has
+    /// to read as a shoreline from whichever side the land happens to lie — the
+    /// forward sweep alone only ever sees water up and to the left, which would
+    /// make every west-facing beach report as deep inland.
+    #[test]
+    fn every_shore_reads_as_a_shore_whichever_way_it_faces() {
+        let field = Heightfield::generate(&TerrainParams::default());
+
+        // Walk in from the map edge along each of eight bearings until the
+        // ground is dry, and check that the first dry sample is close to water.
+        for step in 0..8 {
+            let angle = step as f32 / 8.0 * std::f32::consts::TAU;
+            let direction = Vec2::from_angle(angle);
+
+            let mut found = None;
+            for metres in (0..((WORLD_SIZE * 0.5) as usize)).rev().step_by(4) {
+                let p = direction * metres as f32;
+                if field.height_at(p.x, p.y) > SEA_LEVEL {
+                    found = Some(p);
+                    break;
+                }
+            }
+
+            let Some(shore) = found else {
+                continue;
+            };
+            let distance = field.coast_distance_at(shore.x, shore.y);
+            assert!(
+                distance < 30.0,
+                "the shore at {shore:?}, facing {:.0}°, reports {distance:.0} m from water",
+                angle.to_degrees(),
             );
         }
     }

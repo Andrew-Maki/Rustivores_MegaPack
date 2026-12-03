@@ -3,17 +3,22 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-02**. **M1 complete** and **M2 started**: the island,
-the dev tuning panel, randomised volcanoes or lakes, lethal lava — and the
-first creature, a procedural Allosaurus that walks it.
+Last session: **2026-12-03**. **M1 complete** and **M2 half built**: the
+island, the dev tuning panel, randomised volcanoes or lakes, lethal lava, a
+procedural Allosaurus that walks it — and now **wind**, the field every sense
+is about to be built on.
 
-Everything is committed and **pushed**; the repo is public. `main` and
-`origin/main` are level at `a4b0ac6`.
+Committed locally and **not yet pushed**: `main` is two commits ahead of
+`origin/main` (`e88afee` the repo-wide rustfmt, and the wind commit). Ask
+before pushing.
 
-**Pick up here:** two things are waiting, in this order — a yes/no on
-formatting the whole repo (section 6, open question 1), then **wind**, which is
-the next real piece of work and what every sense depends on (section 5,
-step 2).
+**Pick up here:** **perception** (section 5, step 4) — scent, sight cones and
+sound, against the wind field that now exists. Two things want your eye first,
+neither blocking: the wind thresholds in the dev panel's new wind map (section
+6, question 5 — a first pass is set, 42/46/12 on the default island), and the
+iGPU benchmark, which currently fails the 30 fps floor **on the pre-wind commit
+too** and almost certainly because a DisplayLink display is attached (section
+2).
 
 ---
 
@@ -42,13 +47,23 @@ Local commits on `main`:
 | `ab1de56` | Gunfire scatters prey, wounded animals tire after a minute |
 | `564d6da` | Trophy hunters have no lethal weapon; evasion is the answer |
 | `a4b0ac6` | M2: a procedural Allosaurus that walks the island |
+| `17e1e37` | Resume notes for the formatting question and wind |
+| `e88afee` | Format the whole repo with rustfmt — mechanical, no behaviour |
+| *(head)* | Wind: a rolled direction and a speed field read off the terrain |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
-**public and pushed**, at Andrew's instruction on 2026-12-02. That supersedes
-the earlier "nothing is pushed until all three settings play" decision, which
-is still recorded in DESIGN.md's locked decisions with the date it changed.
-Commit locally freely; **ask before pushing**.
+**public**, at Andrew's instruction on 2026-12-02. That supersedes the earlier
+"nothing is pushed until all three settings play" decision, which is still
+recorded in DESIGN.md's locked decisions with the date it changed. Commit
+locally freely; **ask before pushing** — and the last two commits have not
+been pushed.
+
+**`cargo fmt --check` is now part of the routine**, decided 2026-12-03: the
+whole repo was reformatted once in `e88afee` and the check is clean. Run it
+alongside `cargo clippy --all-targets`, which stays at zero warnings. Do not
+hand-format against rustfmt; it wins, including on import order inside braces
+(`{hash_grid, hash3}`, version-sorted).
 
 ### Verify it still works
 
@@ -58,10 +73,16 @@ cargo run
 ```
 
 Expect a window, a green 3 km island with palms and conifers, 60–70 fps, and
-an NVIDIA RTX A2000 adapter line in the HUD. The island builds in ~220 ms:
-576 chunks and around 20,000 foliage entities. Rebuilds of our own code take
-~15 s; Bevy itself is cached. `cargo test` runs **14** tests — 7 on island
-generation, 5 on the creature's anatomy, and 2 on its limb proportions.
+an NVIDIA RTX A2000 adapter line in the HUD. The island builds in ~260 ms:
+576 chunks, around 20,000 foliage entities and the distance-to-coast field.
+Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
+**22** tests — 9 on island generation and its coast field, 7 on the creature's
+anatomy and limb proportions, and 6 on wind.
+
+The HUD's third line is the wind: speed where you are standing, the bearing it
+blows from, which of the three zones that is, and how far your scent carries.
+Walk uphill or towards the sea and watch it change — that readout *is* the
+mechanic, so if it never moves something is wrong.
 
 Six Allosaurus walk the island, placed away from the drop zone, so you will
 have to go and find one. `--view-creature --bare` is the fast way to look at
@@ -86,7 +107,13 @@ cargo run -- --igpu            # force the Intel UHD, to test the 30 fps floor s
 cargo run -- --quality low     # force a preset, ignoring the save file
 cargo run -- --shot --view-creature --bare   # side-on portrait of one Allosaurus
 cargo run -- --creatures 25    # the worst-case population, for benchmarking
+cargo run -- --wind 225        # pin the wind, which is otherwise rolled per run
+cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
 ```
+
+`--wind <degrees>` exists because the wind bearing is the one value in the game
+deliberately *not* derived from the island seed, so `--seed 2` alone is not a
+reproducible situation. `--seed 2 --wind 90` is.
 
 `--view-creature` stands side-on to the animal on the flattest ground it could
 find, 15 m out, on the sun-facing side — a front-lit silhouette is the only
@@ -134,6 +161,23 @@ all. **This is why the HUD prints the adapter name.** Before trusting any
 frame-rate measurement, read that line, and test on the internal or a
 directly-connected display.
 
+**This bit on 2026-12-03, so take it seriously.** `--benchmark --igpu`
+reported **does NOT hold 30 fps**, 11.1% missed frames at ground level, where
+the recorded result was "holds 60 fps in play with 43% of the budget spare".
+It is not a regression: `git stash`-ing the session's work and benchmarking the
+previous commit gave 9.6% — the same failure, slightly worse. The machine was
+on AC power (96%), and the adapter line was the Intel UHD as asked, but
+`Get-CimInstance Win32_VideoController` showed **an active DisplayLink display
+at exactly 1920×1080** while the Intel UHD drove the internal panel at
+2560×1600 — so the benchmark window almost certainly opened on the DisplayLink
+output. **Re-measure with the window on the internal display before believing
+any benchmark number, and before treating the floor spec as broken.**
+
+Worth building next time the benchmark is touched: have it log the monitor the
+window is on, the way it already logs the adapter. The adapter line exists
+because this exact confusion cost hours once; the display is the other half of
+it and cost two benchmark runs this session.
+
 **Bevy 0.20 postdates the assistant's knowledge cutoff.** Do not trust recall
 of its API. Read the real source at
 `~/.cargo/registry/src/index.crates.io-*/bevy_*-0.20.1/src/`. Confirmed by
@@ -175,7 +219,10 @@ src/
   world/
     mod.rs             build_world: the one place the island is generated
     heightfield.rs     THE source of truth: island generation, volcano, lake
-                       carving, surface classification, drop-zone finding
+                       carving, surface classification, distance to coast,
+                       drop-zone finding
+    wind.rs            the compass, the session's rolled bearing, the speed
+                       field read off altitude and coast distance, scent range
     terrain.rs         chunked meshing, 4 LODs, DropZone resource
     plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer,
                        grass tuft
@@ -226,6 +273,37 @@ The panel distinguishes the two, and so should any new tunable:
   rebuilt around the camera continuously anyway. Changing spacing or tuft
   height drops the whole patch and regrows it; the other sliders take effect
   as cells come into range.
+
+### Wind, and what it deliberately is not yet
+
+Built 2026-12-03. `src/world/wind.rs` plus a second grid in `heightfield.rs`.
+Rules and chosen numbers are in DESIGN.md under "The wind field, as built";
+what matters for picking the work up:
+
+- **`Wind` is the rolled bearing and nothing else** — runtime state, not a
+  tunable, and **not saved to `settings.ron`**, because a persisted wind
+  direction defeats the point of rolling one. `WindParams` is the numbers and
+  *is* saved.
+- **`Wind::flow()` is the direction scent travels**, the opposite of the
+  bearing the wind is named for. A sign error there inverts the central island
+  mechanic while everything still looks plausible, so there is a test on it.
+- **`compass_heading` is the project's only compass.** North is +Z, east is +X,
+  bearing is degrees clockwise from north, `(sin, cos)` in world (x, z) — the
+  mapping the sun already used. Do not restate it anywhere; the creature pass
+  lost an hour to exactly this kind of duplicated convention.
+- **Coast distance is a chamfer distance transform**, two sweeps over the
+  768² grid at build time, computed *after* the lake is dug so a lake shore and
+  a crescent's bay count as coast. Both sweeps are needed — the forward one
+  alone only sees water up and to the left, which would report every
+  west-facing beach as deep inland. There is a test for that, too.
+- **The dev panel's wind map is a cached texture, not drawn each frame.** The
+  first version painted 4096 coloured rectangles per frame and cost **30 fps**
+  with the section open, which would have made the panel's own fps readout lie.
+  It is rebuilt only when the wind numbers or the terrain params change.
+- **Not built, on purpose: sound masking.** That a strong wind covers the
+  player's noise is settled; the curve is not (section 6, question 4), and
+  guessing one would have pre-empted the question. Nothing reads the wind yet
+  except the HUD and the panel — no animal perceives anything.
 
 ### Settings and quality presets
 
@@ -370,22 +448,25 @@ order:
    stated twice — once as mesh, once as bone — so the forelimbs were drawn at
    half the length everything else believed. Limb proportions are now single
    constants and a test asserts mesh and bone agree.
-2. **Wind**, because every sense now depends on it and it does not exist in
-   any form today. Direction rolled once per session and then constant;
-   speed read from the terrain, not from a clock.
-3. **Wind speed from the terrain**: ~1 m/s inland, up to ~5 at the shore, up
-   to ~20 on a mountain, read off altitude and distance from the coast. Needs
-   a per-sample distance-to-coast field computed at island build time next to
-   the heights - do it there, not at runtime. Direction is rolled once per
-   session and never changes.
+2. ~~**Wind**~~ and 3. ~~**wind speed from the terrain**~~ — **done,
+   2026-12-03.** `src/world/wind.rs`: a bearing rolled from the clock and then
+   constant, a speed field read off altitude and a new per-sample
+   distance-to-coast grid in `heightfield.rs`, the exposure readout in the HUD,
+   a wind map and sliders in the dev panel, `--wind <degrees>` to pin it, and
+   six tests. The three thresholds the design never specified are set to a
+   first pass that gives 42% sheltered / 46% shore / 12% exposed of land area.
+   See "Wind, and what it deliberately is not yet" in section 3. **Sound
+   masking is excluded deliberately** — the curve is still open question 4.
 4. **Perception**, to the rules now written down: scent reaching ~25 m at
    1 m/s and ~175 m at 20 m/s sampled **at the player**, sight cones with
    occlusion, and movement noise of 30-50 m in still air that shrinks as the
-   wind masks it - and nothing at all when moving slowly. The HUD wind
-   indicator (direction **and** speed) is part of this task, not later polish,
-   because speed is what tells the player their current exposure and it
-   changes as they walk. Make detections visible in the dev panel too, or an
-   animal reacting to something 175 m away and out of sight looks like a bug.
+   wind masks it - and nothing at all when moving slowly. The wind field and
+   `WindParams::scent_range` are already there, so the scent half is "who is
+   downwind of the player, within that range, scaled by species sensitivity"
+   rather than new machinery. The HUD wind indicator is **done**. Make
+   detections visible in the dev panel too, or an animal reacting to something
+   175 m away and out of sight looks like a bug — the wind map is the obvious
+   place to draw them, since it already has the island and the player on it.
 4. **Behaviour** — herbivores drift away from scent and flee on sight with a
    per-animal flee distance; dangerous species stalk towards scent. Utility
    scoring over perception state.
@@ -397,11 +478,12 @@ order:
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
 
-**Where to actually start tomorrow:** step 1 is done and committed, so the
-next piece of work is **wind** (steps 2 and 3, which are really one task — the
-field and the numbers that read off it). Before writing code, settle the
-formatting question in section 6, open question 0, because the answer decides
-whether every file in the next commit gets reformatted along the way.
+**Where to actually start tomorrow:** steps 1 to 3 are done and committed, so
+the next piece of work is **perception** (step 4), and specifically the scent
+half of it, because the field it needs now exists and nothing reads it yet.
+Open question 4 — how hard wind masks sound — is worth settling with Andrew
+before the hearing half, since it is the one number that changes whether high
+ground is a free-movement zone.
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
@@ -410,10 +492,12 @@ being picked up opportunistically — terrain texturing in particular is a large
 job that buys no gameplay. The exceptions are readability (anything the player
 must see to make a decision) and audio, both of which are mechanics.
 
-Re-run `cargo run -- --benchmark --igpu` whenever content lands. The floor is
-30 fps and it is met with at least 43% of the frame budget spare on the Intel
-UHD at the low preset, so animated creatures have real room to land in — that
-headroom is the whole reason the floor is 30 rather than 60.
+Re-run `cargo run -- --benchmark --igpu` whenever content lands. The recorded
+result is that the 30 fps floor is met with at least 43% of the frame budget
+spare on the Intel UHD at the low preset, which is the headroom the whole
+30-rather-than-60 decision exists to buy. **On 2026-12-03 it measured as
+failing, and so did the previous commit** — read the DisplayLink note in
+section 2 before acting on a bad number.
 
 ---
 
@@ -561,19 +645,20 @@ Settled 2026-12-02, later the same day:
     that M2 is about behaviour, and an asset pipeline in front of it buys
     nothing. Rationale in DESIGN.md, "Creatures are procedural first".
 
-Still genuinely open:
+Settled 2026-12-03:
 
-0. **Whether to format the whole repo.** Raised 2026-12-02, deferred to
-   tomorrow by Andrew. `cargo fmt --check` currently fails across most files,
-   including ones no recent change touched — the code has been hand-formatted
-   throughout and `cargo clippy --all-targets` at zero warnings has been the
-   de facto gate. The options are: run `cargo fmt` once as a single mechanical
-   commit and add `cargo fmt --check` to the routine, or keep formatting by
-   hand and stop mentioning it. The reformat is a large diff that touches
-   almost every file while changing no behaviour, which is why it was kept out
-   of `a4b0ac6` rather than folded into it. Note that rustfmt also disagrees
-   with the repo's import ordering (it wants `{hash_grid, hash3}`,
-   version-sorted), so this is a style decision and not purely whitespace.
+16. ~~**Whether to format the whole repo.**~~ **Yes, and done** — Andrew chose
+    "fmt once, then enforce". `e88afee` is that commit, mechanical and on its
+    own: 13 files, no behaviour change. `cargo fmt --check` is now a routine
+    gate beside `cargo clippy --all-targets`. rustfmt's import order inside
+    braces comes with it and is not up for further argument.
+17. **The wind field exists**, with the three thresholds the design never
+    specified set to a first pass. See the wind entry in section 3 and
+    DESIGN.md's "The wind field, as built". The numbers are provisional, not
+    locked — question 5 below is now a tuning pass with a tool rather than an
+    unanswered design question.
+
+Still genuinely open:
 
 1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
    five city dinosaurs against human agents. The roster is recorded for it, but
@@ -601,10 +686,22 @@ Still genuinely open:
    ground a free-movement zone and may be too strong, given scent is the thing
    meant to punish it.
 5. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
-   given; what counts as "a mountain" or "the shore" in metres of altitude and
-   distance from the coast is not, and those thresholds decide how much of any
-   given island plays as which zone. Worth setting by eye on a generated
-   island with the wind field shown in the dev panel, rather than by guessing.
+   given; what counts as "a mountain" or "the shore" was not. **Now a first
+   pass rather than an open hole, 2026-12-03:** 180 m of shelter distance,
+   exposure from 100 m, full gale at 215 m, which give 42% sheltered / 46%
+   shore / 12% exposed of land area on the default island and 43/49/8 on a
+   crescent. The reasoning: the sheltered interior should be the common case
+   because that is where the hunting happens, the shore band should be nearly
+   as large because an island is mostly coast, and exposed ridges should be a
+   findable minority — at a third of the island, which the first guess
+   produced, the gale was ordinary and nothing felt sheltered.
+
+   **What is still open is whether Andrew agrees with that balance.** Open the
+   dev panel, "Wind and exposure", and look at the map: it reports the three
+   shares for the island on screen and the sliders move it live. Try several
+   seeds, since a crescent plays as a more exposed island than a round one
+   purely because its arm is narrow — which is the mechanic working, not a
+   bug. Nothing downstream depends on the exact numbers yet.
 
 6. **Which species actually fight which?** "Creatures fight each other" is
    settled and it drives trophy reassignment, but whether predators also

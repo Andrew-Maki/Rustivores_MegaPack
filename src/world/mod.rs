@@ -16,6 +16,7 @@ pub mod sky;
 pub mod terrain;
 pub mod volcano;
 pub mod water;
+pub mod wind;
 
 use std::time::{Duration, Instant};
 
@@ -100,6 +101,7 @@ impl Plugin for WorldPlugin {
             foliage::FoliagePlugin,
             grass::GrassPlugin,
             volcano::VolcanoPlugin,
+            wind::WindPlugin,
         ))
         .init_resource::<WorldRebuild>()
         // Both are real resources from the start, rather than inserted once

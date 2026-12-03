@@ -33,6 +33,7 @@ use crate::world::heightfield::{TerrainParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
 use crate::world::terrain::TerrainRenderParams;
 use crate::world::volcano::LavaParams;
+use crate::world::wind::WindParams;
 
 /// Where tuned values live. Outside `assets/`, because this is the player's
 /// data rather than the game's content.
@@ -167,6 +168,9 @@ pub struct Settings {
     pub sky: SkyParams,
     pub player: PlayerParams,
     pub render: TerrainRenderParams,
+    /// The wind field's numbers. Not this session's rolled *direction*, which
+    /// is deliberately not persisted — see [`Wind`](crate::world::wind::Wind).
+    pub wind: WindParams,
 }
 
 impl Settings {
@@ -242,6 +246,7 @@ fn load_at_startup(
     mut sky: ResMut<SkyParams>,
     mut player: ResMut<PlayerParams>,
     mut render: ResMut<TerrainRenderParams>,
+    mut wind: ResMut<WindParams>,
 ) {
     // An explicit `--quality` on the command line wins, so a benchmark can
     // measure a preset without touching the saved file.
@@ -260,6 +265,7 @@ fn load_at_startup(
         *sky = settings.sky;
         *player = settings.player;
         *render = settings.render;
+        *wind = settings.wind;
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
         return;
@@ -285,6 +291,7 @@ fn service_requests(
     mut sky: ResMut<SkyParams>,
     mut player: ResMut<PlayerParams>,
     mut render: ResMut<TerrainRenderParams>,
+    mut wind: ResMut<WindParams>,
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
@@ -304,6 +311,7 @@ fn service_requests(
             sky: sky.clone(),
             player: player.clone(),
             render: render.clone(),
+            wind: wind.clone(),
         };
 
         io.status = match settings.write(&settings_path()) {
@@ -323,6 +331,7 @@ fn service_requests(
                 *sky = settings.sky;
                 *player = settings.player;
                 *render = settings.render;
+                *wind = settings.wind;
                 format!("loaded {SETTINGS_FILE}")
             }
             None => format!("no readable {SETTINGS_FILE}"),

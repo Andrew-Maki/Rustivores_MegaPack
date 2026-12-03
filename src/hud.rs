@@ -12,6 +12,7 @@ use bevy::render::renderer::RenderAdapterInfo;
 use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::terrain::surface_name;
+use crate::world::wind::{Wind, WindParams, compass_name};
 
 #[derive(Component)]
 struct HudText;
@@ -52,6 +53,8 @@ fn update_hud(
     terrain: Res<TerrainParams>,
     params: Res<PlayerParams>,
     vitals: Res<PlayerVitals>,
+    wind: Res<Wind>,
+    wind_params: Res<WindParams>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
@@ -79,6 +82,24 @@ fn update_hud(
             ground,
             surface_name(surface),
             if player.grounded { "" } else { "   [airborne]" },
+        ));
+
+        // Direction *and* speed, because speed is what tells the player how
+        // exposed they are right now and it changes as they walk — a direction
+        // alone would be a fact learned once and then ignored. The scent range
+        // is the same number in the units that matter: metres of island across
+        // which standing here announces you.
+        let speed = wind_params.speed_at(&field, p.x, p.z);
+        // "deg" rather than a degree sign: Bevy's default font has no glyph for
+        // `°` and draws a replacement box, which a screenshot caught. egui's
+        // font does have it, so the dev panel spells it properly.
+        out.push_str(&format!(
+            "wind {:>5.1} m/s from {:<3} ({:>3.0} deg)   {:<9}   scent {:>4.0} m\n",
+            speed,
+            compass_name(wind.from_bearing),
+            wind.from_bearing,
+            wind_params.zone(speed).name(),
+            wind_params.scent_range(speed),
         ));
     }
 

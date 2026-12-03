@@ -15,6 +15,7 @@
 //! cargo run -- --aerial                # look at the whole island from above
 //! cargo run -- --lava-test             # verify that lava kills
 //! cargo run -- --seed 2                # pin a specific island
+//! cargo run -- --wind 225              # pin the wind, which is otherwise rolled
 //! cargo run -- --benchmark             # measure frame times, then exit
 //! cargo run -- --benchmark --igpu      # ... on the integrated GPU
 //! ```
@@ -123,6 +124,29 @@ pub fn forced_quality() -> Option<crate::settings::Quality> {
         Some(quality) => Some(quality),
         None => {
             warn!("--quality {name} is not one of low, medium, high");
+            None
+        }
+    }
+}
+
+/// `--wind <degrees>` pins the bearing the wind blows from, which is otherwise
+/// rolled from the clock and different every run.
+///
+/// Exists because the one value in the game that is deliberately *not* derived
+/// from the island seed is also the one a wind or scent bug has to be reproduced
+/// against. `--seed 2 --wind 90` is a repeatable situation; `--seed 2` alone is
+/// not, by design.
+pub fn forced_wind_bearing() -> Option<f32> {
+    let args: Vec<String> = std::env::args().collect();
+    let index = args.iter().position(|arg| arg == "--wind")?;
+
+    match args
+        .get(index + 1)
+        .and_then(|value| value.parse::<f32>().ok())
+    {
+        Some(degrees) => Some(degrees.rem_euclid(360.0)),
+        None => {
+            warn!("--wind wants a bearing in degrees, e.g. --wind 225");
             None
         }
     }

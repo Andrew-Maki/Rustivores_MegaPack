@@ -28,3 +28,15 @@ pub fn hash_grid(i: i32, j: i32, salt: u32) -> u32 {
 pub fn unit(h: u32) -> f32 {
     (h >> 8) as f32 / 16_777_216.0
 }
+
+/// Smooth 0-to-1 ramp between two edges, flat outside them.
+///
+/// Lives here rather than in each caller because the island outline, the lake
+/// basin and the wind field all want the same curve, and a second copy of a
+/// three-line function is how two parts of the world end up disagreeing about
+/// where a transition is.
+#[inline]
+pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
+    let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}

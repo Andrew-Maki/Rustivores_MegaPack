@@ -328,6 +328,40 @@ wind direction, because which slopes are approachable changes with it.
   animal reacting to something 175 m away and out of sight is otherwise
   indistinguishable from a bug.
 
+### The wind field, as built (2026-12-03)
+
+`src/world/wind.rs`. All of the above holds; what was undetermined and is now
+settled provisionally:
+
+- **Distance-to-coast is a second grid beside the heights,** computed by a
+  two-pass chamfer distance transform at island build time and carved *after*
+  the lake, so a lake shore and a crescent's bay both count as coast. Costs
+  a few milliseconds of a ~260 ms island build.
+- **The three thresholds** — how far inland shelter begins, and what counts as
+  a mountain — were never specified. They are `shelter_distance` 180 m,
+  `exposed_altitude` 100 m and `mountain_altitude` 215 m, set by eye against
+  the dev panel's wind map and landing at roughly **42% sheltered, 46% shore,
+  12% exposed** of land area on the default island, 43/49/8 on a crescent.
+  Exposed ground is deliberately a small minority: at a third of the island the
+  gale was ordinary and nothing felt sheltered.
+- **Altitude beats shelter** where they disagree, so a sea cliff is a gale
+  rather than a 5 m/s beach.
+- **North is +Z, east is +X**, and a bearing is degrees clockwise from north —
+  `(sin, cos)` in world (x, z), which is what the sun already used. One
+  function, `wind::compass_heading`, so nothing restates it.
+- **The direction is rolled from the clock, never from the island seed.** A
+  wind derived from the seed would let a player memorise the safe approach to
+  a replayed island, which is the one thing rolling it exists to prevent.
+  `--wind <degrees>` pins it for reproducing a bug.
+- **The dev panel draws the field** as a north-up plan view of the island
+  coloured by wind speed, with the flow arrow through the player and the land
+  area share of each zone printed under it. The thresholds cannot be judged
+  from three numbers — this is what they were set against, and it is how any
+  change to them should be judged.
+
+Sound masking is **not** built: that it happens is settled, the curve is not,
+and inventing one would have pre-empted the question.
+
 What that detection produces depends on the animal:
 
 - **Herbivores move slowly away.** Not a panicked sprint — they walk off,
@@ -901,9 +935,12 @@ floor spec with budget to spare.
   textures in place of vertex colour, atmospheric scattering in place of the
   flat sky and linear fog, and skirts or stitching to close the hairline
   cracks between terrain LOD levels.
-- **M2 — Life.** One species end to end: a procedural Allosaurus ✅, wind,
+- **M2 — Life.** One species end to end: a procedural Allosaurus ✅, wind ✅,
   perception to the rules in "Perception and behaviour", utility AI, flight
-  and pursuit, and local steering over the heightfield. The Allosaurus landed
+  and pursuit, and local steering over the heightfield. Wind landed
+  2026-12-03 — a rolled direction, a speed field read off altitude and a new
+  per-sample distance-to-coast grid, the exposure readout in the HUD, and a
+  wind map in the dev panel. See "The wind field, as built". The Allosaurus landed
   2026-12-02 — body parts from the same `MeshBuilder` the plants use, a
   skeleton described as data and posed by rotating joints from a
   distance-driven gait phase. It also answered the cost question: **25
