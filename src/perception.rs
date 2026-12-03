@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::creatures::{Creature, CreatureParams};
 use crate::player::Player;
-use crate::world::heightfield::{Heightfield, TerrainParams};
+use crate::world::heightfield::{Heightfield, Surface, TerrainParams};
 use crate::world::wind::{Wind, WindParams, heading_vector};
 
 /// The senses' shared numbers — the ones that are not per-species.
@@ -275,6 +275,26 @@ fn measure_hunter(
 ///
 /// So the two ways to move silently are to move slowly, anywhere, or to move
 /// fast on exposed high ground. Which is the trade the island is built on.
+///
+/// **Speed is squared, and that is the shape of Andrew's four tiers** (he gave
+/// them on 2026-12-03): "crouch/crawl silent. walk, mostly quiet. fast walk
+/// footsteps and rustling, run/sprint oh they can hear you if the sound reaches
+/// them." A linear ramp put walking at 37% of the radius — 18 m through forest,
+/// which is not "mostly quiet" by any reading. Squared puts it at 13%, so the
+/// four tiers come out as four distinguishable bands rather than an even slope:
+///
+/// | Gait | m/s | Radius through forest |
+/// | --- | --- | --- |
+/// | crouch / crawl | 1.6 | **nothing** |
+/// | walk | 4.2 | ~7 m |
+/// | fast walk | 6.0 | ~22 m |
+/// | run / sprint | 8.0 | 50 m |
+///
+/// The curve matters more than the exact numbers: the cost of hurrying should
+/// be felt as a decision, and on a linear ramp every speed is a little worse
+/// than the last, which is not a decision. Squared, walking is near enough to
+/// free that patience is genuinely rewarded, and breaking into a run roughly
+/// trebles what you give away.
 fn footstep_radius(
     perception: &PerceptionParams,
     wind: &WindParams,
@@ -292,7 +312,7 @@ fn footstep_radius(
         + (perception.footstep_radius_loud - perception.footstep_radius_quiet)
             * noisiness.clamp(0.0, 1.0);
 
-    ground * effort * (1.0 - wind.noise_masking(wind_speed))
+    ground * effort * effort * (1.0 - wind.noise_masking(wind_speed))
 }
 
 /// Fill in every creature's [`Senses`].
@@ -432,6 +452,21 @@ pub fn line_of_sight_clear(field: &Heightfield, from: Vec3, to: Vec3, step: f32)
     true
 }
 
+/// The footstep radius at a given speed, on a given surface, in a given wind.
+///
+/// The dev panel's way of showing the four gait tiers as metres rather than as
+/// sliders to be multiplied in your head. Tuning the curve means looking at
+/// what the four gaits come out as, not at the exponent.
+pub fn footsteps_at(
+    perception: &PerceptionParams,
+    wind: &WindParams,
+    speed: f32,
+    surface: Surface,
+    wind_speed: f32,
+) -> f32 {
+    footstep_radius(perception, wind, speed, surface.noisiness(), wind_speed)
+}
+
 /// A summary of the herd's awareness, for the dev panel.
 ///
 /// DESIGN.md asks for detections to be observable, and the reason is worth
@@ -523,6 +558,55 @@ mod tests {
         assert!(
             walking > 0.0,
             "walking should make some noise, carried {walking} m",
+        );
+    }
+
+    /// Andrew's four gaits, 2026-12-03: "crouch/crawl silent. walk, mostly
+    /// quiet. fast walk footsteps and rustling, run/sprint oh they can hear
+    /// you if the sound reaches them."
+    ///
+    /// Four distinguishable bands rather than an even slope, which is what the
+    /// squared speed term is for. Asserted as *relationships* rather than as
+    /// exact metres, because the metres are sliders and the ordering is the
+    /// mechanic: a change that made walking as loud as a fast walk would have
+    /// quietly removed a tier while every number still looked plausible.
+    #[test]
+    fn the_four_gaits_are_four_distinguishable_tiers() {
+        let (perception, wind, _) = params();
+        let player = PlayerParams::default();
+        // The loudest ground, so every tier is at its most audible.
+        let through_brush = |speed: f32| {
+            footstep_radius(
+                &perception,
+                &wind,
+                speed,
+                Surface::Forest.noisiness(),
+                wind.inland_speed,
+            )
+        };
+
+        let crouch = through_brush(player.crouch_speed);
+        let walk = through_brush(player.walk_speed);
+        // Between a walk and a sprint, whether or not the controller binds it.
+        let fast_walk = through_brush((player.walk_speed + player.sprint_speed) * 0.5);
+        let sprint = through_brush(player.sprint_speed);
+
+        assert_eq!(crouch, 0.0, "crouch and crawl are silent, got {crouch} m");
+        assert!(
+            walk > 0.0 && walk < perception.footstep_radius_loud * 0.25,
+            "a walk should be mostly quiet — under a quarter of the full radius, got {walk:.1} m",
+        );
+        assert!(
+            fast_walk > walk * 2.0,
+            "a fast walk should be clearly louder than a walk: {walk:.1} m then {fast_walk:.1} m",
+        );
+        assert!(
+            sprint > fast_walk * 1.8,
+            "a sprint should be clearly louder again: {fast_walk:.1} m then {sprint:.1} m",
+        );
+        assert!(
+            (sprint - perception.footstep_radius_loud).abs() < 0.01,
+            "a sprint through brush is the full radius, got {sprint:.1} m",
         );
     }
 

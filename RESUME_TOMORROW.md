@@ -878,6 +878,21 @@ because these are what the next few commits implement:
     recommendation is Bevy UI with a generated texture and egui stays dev-only.
     Settle that before the minimap, since they are one widget. Lands with the
     minimap in **M3**, and is worth more once animals react at all.
+32. **Four gait tiers for noise**, 2026-12-03: "crouch/crawl silent. walk,
+    mostly quiet. fast walk footsteps and rustling, run/sprint oh they can
+    hear you if the sound reaches them." Built: speed enters the footstep
+    radius **squared**, which is what makes those four read as four tiers
+    instead of an even slope. Through forest: crouch silent, walk ~6 m, fast
+    walk ~21 m, sprint 45-50 m. A linear ramp had a walk at 18 m, which is not
+    "mostly quiet" by any reading. The dev panel prints all four for the
+    ground underfoot and the wind overhead, because the curve is three factors
+    multiplied and is not a sum to do in your head.
+
+    **Open and small:** the controller has three gaits, so "fast walk" is a
+    band the curve passes through rather than a pace the player can pick.
+    Adding it is a speed in `PlayerParams` plus a binding, and the binding is
+    the only real question since `Shift` is already sprint — probably **tap
+    `Shift` to hurry, hold `Shift` to run**, but that is Andrew's to settle.
 
 Still genuinely open:
 

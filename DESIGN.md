@@ -528,6 +528,38 @@ through, and the quiet end of the range is genuinely silent:
 Surface matters as well as speed, which is why the heightfield already
 classifies ground into eight surface types.
 
+#### Four gaits, four tiers
+
+Andrew, 2026-12-03: "crouch/crawl silent. Walk, mostly quiet. Fast walk
+footsteps and rustling, run/sprint — oh they can hear you if the sound reaches
+them."
+
+| Gait | Carries | Through forest |
+| --- | --- | --- |
+| Crouch / crawl | **nothing** | silent |
+| Walk | mostly quiet | ~6 m |
+| Fast walk | footsteps and rustling | ~21 m |
+| Run / sprint | heard, if it reaches them | 45–50 m |
+
+**Those four have to be four tiers, not an even slope,** which is why speed
+enters the radius *squared*. A linear ramp put a walk at 37% of the full radius
+— 18 m through forest — which is not "mostly quiet" by any reading, and it made
+every speed a little worse than the last. That is not a decision. Squared, a
+walk is near enough to free that patience is genuinely rewarded, a fast walk
+roughly trebles it, and breaking into a run doubles it again.
+
+The numbers in the table are the result of the sliders, not more constants:
+the dev panel prints the four tiers for the ground the player is standing on
+and the wind they are standing in, because the curve is three factors
+multiplied and is not a sum to do in one's head.
+
+**Open:** the controller has three gaits — crouch, walk, sprint — so "fast
+walk" is currently a band the curve passes through rather than a pace the
+player can choose. Adding it is a speed in `PlayerParams` and a binding. The
+binding is the only real question, since `Shift` is already sprint; the
+cleanest answer is probably **tap `Shift` to hurry, hold `Shift` to run**, but
+that is Andrew's call and nothing depends on it yet.
+
 And **wind masks it.** The 30–50 m figure is the still-air case; the radius
 shrinks as wind speed rises, so the same movement that gives you away in the
 sheltered interior is covered on an exposed ridge. Sound and scent therefore

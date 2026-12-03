@@ -33,7 +33,7 @@ use crate::world::heightfield::{
     Heightfield, LakeParams, SEA_LEVEL, TerrainParams, VolcanoParams, WORLD_MIN, WORLD_SIZE,
 };
 use crate::world::sky::SkyParams;
-use crate::world::terrain::{DropZone, TerrainRenderParams};
+use crate::world::terrain::{DropZone, TerrainRenderParams, surface_name};
 use crate::world::wind::{Wind, WindParams, WindZone, compass_name};
 use bevy::ecs::system::SystemParam;
 
@@ -884,6 +884,46 @@ fn panel_ui(
                         "on the map above: grey unaware, amber hears, orange smells, red sees",
                     );
 
+                    // The four gaits as metres, on the ground the hunter is
+                    // standing on and in the wind they are standing in.
+                    // Computed before the sliders take a mutable borrow of the
+                    // same parameters, which is also the honest order: this is
+                    // the *result* of the sliders below.
+                    //
+                    // It exists because the sliders multiply together with a
+                    // squared speed term, which is not a sum to do in your
+                    // head — and what the curve has to get right is these four
+                    // reading as four distinguishable tiers.
+                    let surface =
+                        air.field
+                            .surface_at_world(signals.eye.x, signals.eye.z, &terrain);
+                    let tiers = [
+                        ("crouch", movement.params.crouch_speed),
+                        ("walk", movement.params.walk_speed),
+                        (
+                            "fast walk",
+                            (movement.params.walk_speed + movement.params.sprint_speed) * 0.5,
+                        ),
+                        ("sprint", movement.params.sprint_speed),
+                    ]
+                    .iter()
+                    .map(|(name, speed)| {
+                        let metres = crate::perception::footsteps_at(
+                            &awareness.params,
+                            &air.params,
+                            *speed,
+                            surface,
+                            signals.wind_speed,
+                        );
+                        if metres > 0.0 {
+                            format!("{name} {metres:.0} m")
+                        } else {
+                            format!("{name} silent")
+                        }
+                    })
+                    .collect::<Vec<_>>()
+                    .join("  ·  ");
+
                     ui.add_space(4.0);
                     let senses = &mut *awareness.params;
                     ui.label("scent");
@@ -900,6 +940,8 @@ fn panel_ui(
                         "footsteps: the 30-50 m band is specified, and so is silence below the \
                      slow gait and in a full gale",
                     );
+                    ui.label(format!("on {}:  {tiers}", surface_name(surface)));
+
                     slide(
                         ui,
                         &mut senses.footstep_radius_quiet,
