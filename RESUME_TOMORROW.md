@@ -33,7 +33,8 @@ Local commits on `main`:
 | `3247503` | Hunt types, populations and end conditions |
 | `cc79001` | Weapon rules per hunt type, herds, and trophy reassignment |
 | `6a5a8be` | Unlimited ammo, gunshot attention, wounded animals, silent darts |
-| _latest_ | Gunfire scatters prey, wounded animals tire after a minute |
+| `ab1de56` | Gunfire scatters prey, wounded animals tire after a minute |
+| _latest_ | Trophy hunters have no lethal weapon; evasion is the answer |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -484,7 +485,17 @@ Settled 2026-12-02, later the same day:
     real answer to a failed kill, and because nothing respawns or heals, that
     timer is what stops a long hunt accumulating permanent hostiles until the
     island is unplayable.
-12. **The island does not protect your trophy.** Herbivores can spawn in herds
+12. **Trophy hunters carry no lethal weapon - evasion is the answer.** Andrew,
+    explicitly. A dart is 4 s to onset and 4 s to reload, so a charging
+    Allosaurus cannot be fought, only avoided. A lethal sidearm was rejected
+    because the mode's identity is that nothing can hear you, and a player who
+    can shoot their way out always will. It works because evasion uses the
+    same knowledge as stalking - reading wind and sound to avoid detection is
+    the same skill as reading them to approach - so perception becomes a
+    survival tool with no new systems. Terrain is the weapon: lava and steep
+    ground that creature steering already avoids are real barriers. And it
+    makes the trophy hunt the only mode that leaves the island as it found it.
+13. **The island does not protect your trophy.** Herbivores can spawn in herds
     of their own kind, so the target may be one of several identical animals.
     Dangerous species are typically solitary but there can be several about,
     and **creatures fight each other** - a predator can kill the animal you
@@ -493,11 +504,11 @@ Settled 2026-12-02, later the same day:
     extraction. After a capture the player may walk out, at their own peril,
     which answers why anyone would: they would not have to, and choosing to is
     the risk.
-13. **No navmesh for the islands.** Creatures walk the heightfield directly by
+14. **No navmesh for the islands.** Creatures walk the heightfield directly by
     scored local steering; a navmesh waits for compounds and Detroit, which
     have geometry a heightfield cannot describe. Keep pathfinding behind a
     small interface. Rationale in DESIGN.md, "Why no navmesh yet".
-14. **Creatures are procedural first.** Built from `plants.rs`'s
+15. **Creatures are procedural first.** Built from `plants.rs`'s
     `MeshBuilder` and animated by rotating jointed parts, not downloaded and
     rigged. The CC0 policy and the upgrade path are unchanged; the point is
     that M2 is about behaviour, and an asset pipeline in front of it buys
@@ -524,30 +535,30 @@ Still genuinely open:
    and want a data file plus panel sliders rather than a guess in code, and
    the first pass can be invented and then tuned by eye now that there is a
    dev panel to tune them in.
-4. **Can a trophy hunter defend themselves?** The tranquiliser is the trophy
-   hunt's weapon and it is 4 s to onset, 4 s to reload, 2 darts on anything
-   large - which is not a defence against an Allosaurus that has decided to
-   come. Either that is the point ("tranquilise it or die trying", and
-   evasion is the only answer), or the trophy loadout needs a lethal sidearm,
-   which would reintroduce the 300 m noise rule into the quiet hunt. This is
-   the one real gap left in the hunt spec.
-5. **How hard the wind masks sound.** That it does is settled; the curve is
+4. **How hard the wind masks sound.** That it does is settled; the curve is
    not. The question that matters is whether a 20 m/s ridge should silence the
    player completely or merely halve the radius — complete silence makes high
    ground a free-movement zone and may be too strong, given scent is the thing
    meant to punish it.
-6. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
+5. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
    given; what counts as "a mountain" or "the shore" in metres of altitude and
    distance from the coast is not, and those thresholds decide how much of any
    given island plays as which zone. Worth setting by eye on a generated
    island with the wind field shown in the dev panel, rather than by guessing.
 
-7. **Which species actually fight which?** "Creatures fight each other" is
+6. **Which species actually fight which?** "Creatures fight each other" is
    settled and it drives trophy reassignment, but whether predators also
    fight each other, and whether a herd defends one of its own, is not. The
    ceratopsians already "charge when wounded rather than fleeing", so a herd
    that answers back is in keeping.
-8. **How does the player learn the trophy has been reassigned?** A target
+7. **How does the player learn the trophy has been reassigned?** A target
    dying off-screen and silently becoming a different animal would read as a
    bug. Probably wants a HUD line, which is a readability issue rather than
    decoration - see the visuals decision.
+8. **Does water stop a pursuit?** Now that evasion is the trophy hunt's only
+   defence, whether a predator will follow the player into the sea, a lake or
+   a crescent bay decides how good an escape route water is. Steering already
+   scores water as undesirable, so "they will not follow" is nearly free -
+   but it would make every island's coast a safety line, which may be too
+   generous. Lava is the clearer case: it kills the player in 1.5 s too, so
+   skirting it is a real risk rather than a free wall.

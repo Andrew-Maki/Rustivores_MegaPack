@@ -488,6 +488,34 @@ irrelevant.
 On capturing the trophy the player **chooses**: finish the hunt there, or
 carry on to the extraction point.
 
+**The trophy hunter carries no lethal weapon. Evasion is the answer.**
+"Tranquilise it or die trying" is literal: an Allosaurus that has decided to
+come cannot be fought, because a dart is four seconds to onset, four to
+reload and two of them on anything large. The tranquiliser remains *usable* on
+a predator, but at eight seconds of committed exposure it is a desperate
+measure rather than a defence.
+
+A lethal sidearm was the obvious alternative and it was rejected, because it
+would have quietly destroyed the mode. The trophy hunt's entire identity is
+that **nothing can hear you** — a sidearm drags the 300 m alert radius into
+the one hunt built on silence, and a player who can shoot their way out will,
+every time, which turns a stalking game into a worse version of the survival
+one.
+
+What makes this work rather than merely punishing is that **evasion uses the
+same knowledge as stalking.** Reading the wind to avoid being smelled is the
+same skill as reading it to approach; knowing that the sheltered interior
+carries no sound but holds your scent close is useful whether you are hunting
+or hiding. The perception rules become survival tools without a single new
+system, and the player who has learned them is rewarded in both directions.
+
+Two consequences worth noting. **Terrain is the weapon** — lava the predators
+steer around, water, ridgelines and distance are the tools available, and the
+navigation design already avoids lava and steep ground, so those barriers are
+real rather than scripted. And a trophy hunt is the **only** mode that leaves
+the island as it found it: no gunfire means nothing is scattered or summoned,
+so the population the player arrives to is the population they stalk through.
+
 ### Hunt and survive
 
 No trophy. The island is populated with **2–5 dangerous creatures** and
