@@ -31,7 +31,8 @@ Local commits on `main`:
 | `47dc514` | Scent range scales with wind speed |
 | `f675823` | Wind speed from terrain, fixed direction, wind masks sound |
 | `3247503` | Hunt types, populations and end conditions |
-| _latest_ | Weapon rules per hunt type, herds, and trophy reassignment |
+| `cc79001` | Weapon rules per hunt type, herds, and trophy reassignment |
+| _latest_ | Unlimited ammo, gunshot attention, wounded animals, silent darts |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and **nothing has
@@ -440,18 +441,39 @@ Settled 2026-12-02, later the same day:
    **nothing respawns**; a tranquilised animal **never wakes up** during the
    session; **no time limit**; death ends the hunt.
 10. **Weapons follow the hunt type.** A trophy hunt is a tranquiliser hunt;
-    everything else is lethal. The tranquiliser takes **4 s to take effect**
-    and **4 s to reload**, and needs **1 dart below polar-bear/yeti size, 2
-    above** - capped at 2, because it is a capture rule rather than a damage
-    model. So a large capture is >=8 s of committed exposure beside an alarmed
-    animal, which is the trophy hunt's whole difficulty. Lethal weapons hold
-    **20 projectiles, recharging 20 in 3 s**, and hits-to-down scale with size:
-    1 below polar bear, 2 to elephant, linear 2->10 from elephant to the
-    largest creature. **Interpolated on body length, not mass** - mass scales
-    as the cube, which put every huntable animal on 2 hits and wasted 3-10 on
-    the one unhuntable sauropod. On length: Allosaurus/Stegosaurus/Triceratops
-    3, T. rex 4, Spinosaurus 5, Brachiosaurus 10.
-11. **The island does not protect your trophy.** Herbivores can spawn in herds
+    everything else is lethal.
+    - **Tranquiliser: silent.** No report and no alert radius, so a trophy
+      hunt is a pure stalking problem and a bad dart is paid for only by the
+      animal that was hit. **4 s onset, 4 s reload**, **1 dart below
+      polar-bear/yeti size, 2 above**, capped at 2 - a capture rule, not a
+      damage model. A large capture is therefore >=8 s of committed exposure
+      beside an alarmed animal, which is the whole difficulty.
+    - **During those 4 s:** anything not dangerous **flees scores of metres**,
+      so the second dart lands on a running animal and the player must watch
+      where it drops. A dangerous species **flees or attacks depending on
+      whether it had seen the hunter before the dart landed** - unseen it runs,
+      seen it comes. Straight read of existing perception state, and it makes
+      stalking matter at the moment of the shot, not just before it.
+    - **Lethal: unlimited ammunition**, 20 per magazine, recharging 20 in 3 s.
+      Hits-to-down scale with size: 1 below polar bear, 2 to elephant, linear
+      2->10 from elephant to the largest. **Interpolated on body length, not
+      mass** - mass scales as the cube, which put every huntable animal on 2
+      hits and wasted 3-10 on the one unhuntable sauropod. On length:
+      Allosaurus/Stegosaurus/Triceratops 3, T. rex 4, Spinosaurus 5,
+      Brachiosaurus 10.
+    - **Every shot alerts dangerous creatures within 300 m and moves each one
+      30 m towards the sound** - investigating, not charging. Ten shots brings
+      a predator from the edge of its hearing to the player, i.e. half a
+      magazine. **This is what replaces scarce ammunition:** the cost of
+      shooting is attention, immediate and visible, rather than a counter.
+    - **Sense hierarchy:** gunfire 300 m > scent 25-175 m > footsteps 30-50 m.
+      The loudest thing on the island is the player's own weapon.
+11. **A wounded animal is a dangerous animal** - any species, herbivores
+    included. The ceratopsians charging when wounded is now the rule rather
+    than their quirk. This is what gives the hit scale teeth: the four shots
+    before a Spinosaurus drops do not make a dying animal, they make an angry
+    one, while each shot drags everything within 300 m closer.
+12. **The island does not protect your trophy.** Herbivores can spawn in herds
     of their own kind, so the target may be one of several identical animals.
     Dangerous species are typically solitary but there can be several about,
     and **creatures fight each other** - a predator can kill the animal you
@@ -460,11 +482,11 @@ Settled 2026-12-02, later the same day:
     extraction. After a capture the player may walk out, at their own peril,
     which answers why anyone would: they would not have to, and choosing to is
     the risk.
-12. **No navmesh for the islands.** Creatures walk the heightfield directly by
+13. **No navmesh for the islands.** Creatures walk the heightfield directly by
     scored local steering; a navmesh waits for compounds and Detroit, which
     have geometry a heightfield cannot describe. Keep pathfinding behind a
     small interface. Rationale in DESIGN.md, "Why no navmesh yet".
-13. **Creatures are procedural first.** Built from `plants.rs`'s
+14. **Creatures are procedural first.** Built from `plants.rs`'s
     `MeshBuilder` and animated by rotating jointed parts, not downloaded and
     rigged. The CC0 policy and the upgrade path are unchanged; the point is
     that M2 is about behaviour, and an asset pipeline in front of it buys
@@ -491,17 +513,14 @@ Still genuinely open:
    and want a data file plus panel sliders rather than a guess in code, and
    the first pass can be invented and then tuned by eye now that there is a
    dev panel to tune them in.
-4. **Is ammunition scarce or not?** DESIGN.md's Hunt-mode pillar said it was;
-   20 projectiles recharging in 3 seconds says it is not. The weapon numbers
-   are Andrew's so they stand and the scarcity line is struck, but "stealth
-   and shot placement, not kill count" was the point of the mode and
-   effectively infinite ammunition pushes against it. Does the recharge come
-   from a finite reserve carried into the hunt, or is it genuinely unlimited?
-5. **What does an animal do during the dart's 4 seconds?** It does not drop
-   immediately, so the behaviour in between is the mechanic: a predator that
-   keeps closing for four seconds after the second dart is a very different
-   encounter from one that staggers. Needs a specified reaction, not just a
-   timer.
+4. **Does a wounded animal ever calm down?** It attacks - settled - but
+   whether it stays hostile for the rest of the session, loses interest, or
+   heals is not. It matters because nothing respawns: a half-finished
+   Spinosaurus is a permanent feature of that island otherwise.
+5. **Do herbivores react to gunfire?** The 300 m rule names dangerous
+   creatures. Benign ones presumably scatter, which would make a noisy
+   survival hunt actively drive the trophy species away - a nice interaction,
+   but it is not stated and should not be assumed.
 6. **How hard the wind masks sound.** That it does is settled; the curve is
    not. The question that matters is whether a 20 m/s ridge should silence the
    player completely or merely halve the radius — complete silence makes high
@@ -512,6 +531,7 @@ Still genuinely open:
    distance from the coast is not, and those thresholds decide how much of any
    given island plays as which zone. Worth setting by eye on a generated
    island with the wind field shown in the dev panel, rather than by guessing.
+
 8. **Which species actually fight which?** "Creatures fight each other" is
    settled and it drives trophy reassignment, but whether predators also
    fight each other, and whether a herd defends one of its own, is not. The
@@ -521,4 +541,8 @@ Still genuinely open:
    dying off-screen and silently becoming a different animal would read as a
    bug. Probably wants a HUD line, which is a readability issue rather than
    decoration - see the visuals decision.
-
+10. **Is the 300 m investigation a single step or a persistent hunt?** Read as
+    one discrete 30 m move per shot, after which the creature resumes what it
+    was doing - that is what makes repeated fire the threat rather than any
+    single shot. Worth confirming, because a persistent approach would make
+    one shot nearly as bad as ten.

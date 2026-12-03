@@ -64,12 +64,15 @@ sight/scent/sound and react by fleeing, posturing, or charging. Large
 predators kill you in one or two hits. Success is measured by stealth and shot
 placement, not kill count.
 
-> **Open conflict:** this section used to read "ammunition is scarce", which
-> the settled weapon rules contradict — 20 projectiles recharging in 3 seconds
-> is cadence-limited, not scarce. The weapon numbers are what Andrew
-> specified, so they stand and the scarcity claim is struck here, but it was a
-> stated pillar of the mode and the two want reconciling rather than one
-> quietly winning. See the open questions in RESUME_TOMORROW.md.
+**Ammunition is unlimited**, and the mode still works, because the thing
+shooting costs you is not supply but *attention*: every shot pulls every
+dangerous creature within 300 m closer (see "Gunfire" below). That is a better
+constraint than scarcity. A dwindling ammo counter is bookkeeping the player
+manages in a menu; a predator that is 30 m nearer every time you pull the
+trigger is the same restraint enforced by the world, legible at a glance, and
+entirely under the player's control. Shot placement matters more than ever —
+not because bullets are precious, but because a clean kill is quiet and a
+sloppy one is a conversation.
 
 **Siege mode** — Detroit. Same perception and locomotion systems, different
 rules on top: tighter sightlines, verticality, more ammunition, objective
@@ -346,6 +349,25 @@ Sight cones with occlusion, so cover and terrain genuinely hide the player.
 - **Dangerous species close in**, per temperament — some posture first, some
   simply come.
 
+### A wounded animal is a dangerous animal
+
+**Any** wounded creature attacks, herbivores included. There is no such thing
+as a harmless animal once it is bleeding, and the ceratopsians charging when
+wounded is no longer the exception — it is the rule, and they are simply the
+ones best equipped for it.
+
+This is what gives the lethal hit scale its teeth. A Spinosaurus needs five
+hits, and the four shots before the last one do not produce a dying animal —
+they produce an angry one, closing, while each shot drags everything within
+300 m 30 m nearer. The hit count is not a health bar to grind down; it is a
+measure of how long you have to stand in the open with something that now
+wants you dead.
+
+It also means a missed or careless shot on a *herbivore* is a genuine threat
+rather than a lost trophy. The player who fires at a Triceratops and does not
+finish it has not wasted a bullet — ammunition is unlimited — they have made
+a problem that is coming towards them.
+
 ### Sound
 
 Noise is a function of how fast the player is moving and what they are moving
@@ -365,6 +387,33 @@ shrinks as wind speed rises, so the same movement that gives you away in the
 sheltered interior is covered on an exposed ridge. Sound and scent therefore
 trade off against each other across the island rather than stacking, which is
 what stops high ground being simply worse than low ground.
+
+### Gunfire
+
+A gunshot is by far the loudest thing in the game, and it is the only signal
+the player emits deliberately.
+
+**Every shot alerts dangerous creatures within 300 m, and each one moves 30 m
+towards where the shot came from.** They investigate rather than charge — they
+do not know what you are yet, only where the noise was.
+
+The arithmetic is deliberately legible: 300 m of alert radius closed 30 m at a
+time means **ten shots bring a predator from the edge of its hearing all the
+way to you**. Half a magazine. So rapid fire is not merely noisy in the
+abstract, it is a countdown with a number the player can feel, and the
+difference between one carefully placed shot and a panicked burst is the
+difference between an animal that noticed something and an animal that is
+standing in front of you.
+
+This is what replaces scarce ammunition. Unlimited rounds with a 300 m price
+tag per trigger pull enforces restraint far better than a dwindling counter,
+because the cost is immediate, visible in the world, and caused by the player
+rather than imposed on them.
+
+It also sets the sense hierarchy. Gunfire reaches **300 m**, scent **25–175 m**
+depending on where you stand, and your footsteps **30–50 m** at worst. The
+loudest thing on the island is your own weapon, by a factor of two over the
+next-longest sense — which is the correct answer for a game about stalking.
 
 ### What follows from this
 
@@ -437,7 +486,15 @@ numbers: four times the predators of an island hunt.
 weapon is not a loadout preference, it is what the hunt type is *for*, and
 the two play nothing alike.
 
-**The tranquiliser** takes **4 seconds to take effect** and **4 seconds to
+**The tranquiliser is silent.** No report, and no 300 m alert — the gunfire
+rule below simply does not exist on a trophy hunt. That completes the
+separation between the two hunt types at the level of the weapon rather than
+the rules: on a trophy hunt the only things that can give the player away are
+scent, sight and their own footsteps, so it is a pure stalking problem. The
+penalty for a bad dart is paid entirely by the animal that was hit — it runs,
+and nothing else on the island is any the wiser.
+
+The tranquiliser takes **4 seconds to take effect** and **4 seconds to
 reload**. Darts needed:
 
 | Target | Darts |
@@ -453,6 +510,22 @@ coming. Two darts means a reload in the middle of that, so a large-animal
 capture is at minimum **eight seconds of committed exposure** next to an
 alarmed animal. That is the trophy hunt's entire difficulty, and it is why
 patience before the shot pays: the shot itself cannot be rushed.
+
+**What a darted animal does in those four seconds:**
+
+- **Anything not dangerous flees** — scores of metres, not a token few steps.
+  So the second dart has to land on a running animal, and the player has to
+  watch where it finally drops rather than assuming it fell where it was hit.
+- **A dangerous species either flees or attacks, depending on whether it had
+  seen the hunter before the dart landed.** Unseen, it runs from something it
+  cannot identify. Seen, it comes for the thing it knows is there.
+
+That second rule is the one worth protecting in implementation, because it
+makes stalking matter *at the moment of the shot* and not just before it. Two
+players can land the same dart on the same Tyrannosaur and get a fleeing
+animal or a charging one, decided entirely by whether they were spotted on the
+way in. It is also a straight read of perception state that already exists —
+"has this creature seen the player recently" — rather than a new system.
 
 **Lethal weapons** hold **20 projectiles** and recharge a full 20 in **3
 seconds**. Hits to put a creature down scale with its size:
@@ -482,11 +555,22 @@ where it is actually felt. On length it spreads properly:
 Lengths come from the species data, so this is one function of a number each
 species already carries rather than a hand-maintained table of hit points.
 
-The asymmetry between the two weapons is the point. The tranquiliser is one
-careful shot every four seconds with no margin; the lethal weapons are twenty
-rounds and a three-second pause. A trophy hunt is quiet and exposed, a
-survival hunt is loud and busy, and both fall out of the weapon rather than
-out of a rule telling the player how to behave.
+The asymmetry between the two weapons is the point, and it is total:
+
+| | Tranquiliser (trophy hunt) | Lethal (everything else) |
+| --- | --- | --- |
+| Noise | **Silent** | 300 m alert, pulls predators 30 m in |
+| Ammunition | — | Unlimited, 20 per magazine, 3 s recharge |
+| Cadence | 4 s reload, 4 s onset | Effectively continuous |
+| Shots on target | 1–2 | 1–10 by body length |
+| What a bad shot costs | A fleeing animal | A wounded animal *and* an audience |
+
+One careful shot every four seconds with no margin, against twenty rounds and
+a three-second pause. So a trophy hunt is a silent stalking problem where the
+only thing you can alarm is the animal in front of you, and a survival hunt is
+a loud one where every trigger pull is an invitation. Both fall out of the
+weapon rather than out of a rule telling the player how to behave, which is
+the whole reason to specify tools rather than tactics.
 
 ### Rules common to all three
 
