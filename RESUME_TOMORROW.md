@@ -3,26 +3,27 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-03**. **M1 complete** and **M2 half built**: the
+Last session: **2026-12-03**. **M1 complete** and **M2 most of the way**: the
 island, the dev tuning panel, randomised volcanoes or lakes, lethal lava, a
-procedural Allosaurus that walks it — and now **wind**, the field every sense
-is about to be built on.
+procedural Allosaurus that walks it, **wind**, and now **perception** — all
+three senses, detecting but not yet reacting.
 
-Committed locally and **not yet pushed**: `main` is six commits ahead of
-`origin/main`, which is still at `17e1e37` — the repo-wide rustfmt, a dev-panel
-formatting fix it had missed, wind, and the notes and revisions around them.
-Ask before pushing.
+**Pick up here:** **behaviour** (section 5, step 5). The animals now know when
+the hunter has given themselves away and do absolutely nothing about it, which
+is the next commit: flee, scatter, stalk, hold a territory, and fight only
+while wounded *and* able to see or smell you. Every rule it needs is settled —
+Andrew closed **every remaining design question** on 2026-12-03, so there is
+no decision left to wait on. Items 18–28 in section 6 are that batch.
 
-**Pick up here:** **perception** (section 5, step 4) — scent, sight cones and
-sound, against the wind field that now exists. Nothing blocks it: Andrew closed
-**every remaining design question** on 2026-12-03, so there is no decision left
-to wait on. Items 18–27 in section 6 are that batch, and several of them are
-the next few commits.
+Before writing behaviour, run `cargo run -- --perception-test` and read the
+note in section 3 about the inverted scent bug. The senses are the input to
+everything behaviour does, and one of them was silently backwards for an hour.
 
-Also settled late that day: the wind field is **two independent gradients**
-with the gale on the highest 15% of the map and shoreline cliffs excluded, and
-the benchmark judges a **30 fps average with no second below 24** rather than
-counting late frames.
+Also settled that day: the wind field is **two independent gradients** with the
+gale on the highest 15% of the map and shoreline cliffs excluded; the benchmark
+judges a **30 fps average with no second below 24** rather than counting late
+frames; and a trophy hunt can target **"any animal"** with as many captures as
+the player wants.
 
 ---
 
@@ -57,14 +58,17 @@ Local commits on `main`:
 | `f0bc0ac` | Wind: a rolled direction, and a speed read off the terrain |
 | `588c95a` | Measured distance-transform cost in place of a guessed one |
 | `c174dfe` | Two wind gradients; frame-rate rule about stalls, not hitches |
+| `5ac4e26` | Record the design answers: every open question closed |
+| `f8a9f8b` | Trophies count without being worth points; the sea rolls once |
+| `3f29e5c` | Perception: the three senses, and the self-test that found them inverted |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
 **public**, at Andrew's instruction on 2026-12-02. That supersedes the earlier
 "nothing is pushed until all three settings play" decision, which is still
 recorded in DESIGN.md's locked decisions with the date it changed. Commit
-locally freely; **ask before pushing** — and the last two commits have not
-been pushed.
+locally freely; **ask before pushing**. Pushed through `f8a9f8b` on 2026-12-03
+at Andrew's go-ahead; the perception commit after it is local.
 
 **`cargo fmt --check` is now part of the routine**, decided 2026-12-03: the
 whole repo was reformatted once in `e88afee` and the check is clean. Run it
@@ -97,14 +101,16 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**28** tests — 9 on island generation and its coast field, 7 on the creature's
-anatomy and limb proportions, 8 on wind, and 4 on how the benchmark decides a
-run passed.
+**36** tests — 9 on island generation and its coast field, 8 on the creature's
+anatomy and proportions, 8 on wind, 7 on perception, and 4 on how the benchmark
+decides a run passed.
 
-The HUD's third line is the wind: speed where you are standing, the bearing it
-blows from, which of the three zones that is, and how far your scent carries.
-Walk uphill or towards the sea and watch it change — that readout *is* the
-mechanic, so if it never moves something is wrong.
+The HUD's third and fourth lines are the player's exposure: wind speed where
+they are standing, the bearing it blows from, which zone that is, how far their
+scent carries, and how far the noise of moving reaches. Walk uphill or towards
+the sea and watch the wind line change; crouch and watch the noise line read
+`SILENT`. Those readouts *are* the mechanic, so if they never move something is
+wrong.
 
 Six Allosaurus walk the island, placed away from the drop zone, so you will
 have to go and find one. `--view-creature --bare` is the fast way to look at
