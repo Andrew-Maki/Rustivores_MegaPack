@@ -638,23 +638,60 @@ Not via a WAV in memory, either: Bevy's `wav` and `vorbis` decoders are off by
 default, and enabling one to decode audio the game generated itself would be
 absurd. `Synth` is a custom `Decodable`, which is how Bevy's own `Pitch` works.
 
-**The wind is audible and tracks the wind field.** Its loudness and pitch both
-follow the same 0-to-1 ramp that the scent range and the noise masking run
-along, so the player *hears* their exposure change as they climb. The HUD
-readout teaches the rule; this makes it felt. The surf does the same job for
-the coast, driven off the distance-to-coast field.
+#### Wind takes sound away. It does not add it.
 
-**Predators call** — Andrew's rule, and the most mechanically important sound
-in the game. In a trophy hunt there is no weapon and evasion is the only
-answer, which requires a warning; an unannounced predator is an unavoidable
-one. Calls are spatial, carry further than the animal's own senses, and are
-one-shots fired from where the animal was, so the player gets a bearing to a
-place rather than a sound that follows the thing about.
+The first version of this had the wind rising from silence to a roar with the
+wind field and sweeping its pitch up as it went. Andrew, 2026-12-03: *"I'd hate
+to have it whistling past my ears the entire game. It could make it
+unplayable... maybe rustling of the leaves but muted. If an animal was downwind
+of you and it was windy, I'd rather hear their muted footsteps rather than a
+wind whistling in my ear."*
 
-**The player's own footfalls are voiced by the ground and silent at a crouch**
-— the same four gait tiers the animals hear. That agreement is the point: a
-footstep sound playing while the hunter was mechanically silent would teach
-the player the wrong rule.
+He is right, and the deeper point is that a loud wind had the mechanic
+backwards. **Wind's job is to remove sound.** It masks the player's footsteps
+so the animals cannot hear them — so it must mask the animals' sounds so the
+player cannot either. A wind that competes for the player's attention *adds*
+sound, which is the opposite of what the rule says. So:
+
+- **The wind is a quiet bed that barely moves.** A fifth of the mix at its
+  loudest, three quarters of that present even in still air, and no pitch
+  sweep — a rising pitch *is* the whistle.
+- **A gale muffles everything else**, by the very same figure that decides
+  whether the animals can hear the player. One quantity read in two
+  directions, so the player cannot be misled about how loud the world is
+  relative to how loud they are.
+- **Hearing less is the cost of high ground.** The ridge already broadcast
+  scent 175 m and covered the player's noise; now it also takes their hearing.
+  That is a real third cost on the fast, exposed route, and it falls out of the
+  existing rule rather than being bolted on.
+
+**But a roar carries where a rustle does not.** Calls keep most of their level
+in a gale, which is physically true of low frequencies and mechanically
+necessary: the call is the warning that makes evasion possible in a mode with
+no weapon, so a gale must not be able to delete it — least of all on high
+ground, where the wind is and the player is most exposed. Footfalls get no such
+exemption.
+
+#### What the player can hear
+
+- **Animal footfalls**, spatial, fired on each half-stride from the animal's
+  gait phase, voiced by the ground it is standing on, and audible only close
+  to. Andrew asked for these directly, and they are the sound the quiet wind
+  bed exists to make room for: hearing a ten-tonne animal walking means it is
+  already near.
+- **Predator calls**, spatial, carrying further than the animal's own senses.
+- **Their own footfalls**, voiced by the ground and silent at a crouch — the
+  same four gait tiers the animals hear.
+- **The surf**, driven off the distance-to-coast field, and muffled by wind
+  like everything else: on an exposed headland the sea goes quiet too.
+
+Both animal sounds are one-shots fired from where the animal was at the moment
+it made them rather than sounds that follow it about, which is also more useful
+— what the player wants is a bearing to a place.
+
+That the player's own footfalls follow the same four gait tiers the animals
+hear is the point rather than a detail: a footstep sound playing while the
+hunter was mechanically silent would teach the player the wrong rule.
 
 **No music in play.** Lodge and menus only. The bus exists, is mixed and has
 its toggle; music masks the exact cues the perception mechanic rests on.

@@ -55,18 +55,52 @@ pub struct AudioParams {
     pub music_volume: f32,
     pub music_muted: bool,
 
-    /// Loudest the wind gets, at `WindParams::mountain_speed`.
+    /// Loudest the wind bed ever gets, in a full gale.
+    ///
+    /// **Deliberately quiet.** Andrew, 2026-12-03: "I'd hate to have it
+    /// whistling past my ears the entire game. It could make it unplayable...
+    /// maybe rustling of the leaves but muted." So this is a bed, not a
+    /// feature — see `wind_masks_sound` for what the wind actually *does*.
     pub wind_volume: f32,
+    /// Share of `wind_volume` that is there in still air.
+    ///
+    /// Non-zero so the island is never silent, and high so that the gap
+    /// between calm and gale is small: the wind is a presence throughout
+    /// rather than something that arrives and takes over.
+    pub wind_floor: f32,
     /// Loudest the surf gets, standing at the waterline.
     pub surf_volume: f32,
     /// How far inland the surf is still audible, in metres.
     pub surf_distance: f32,
+    /// How completely a gale muffles the world's sounds, 0 to 1.
+    ///
+    /// **This is what wind does to the player's hearing**, and it is the
+    /// mirror of what it already does to the animals': the wind masks the
+    /// player's footsteps so animals cannot hear them, so it must mask the
+    /// animals' sounds so the player cannot either. Hearing *less* is the cost
+    /// of high ground — not hearing wind.
+    pub wind_masks_sound: f32,
+    /// How much of that masking a predator's call shrugs off, 0 to 1.
+    ///
+    /// A low roar carries through wind where a rustle does not, which is both
+    /// physically true and mechanically necessary: the call is the warning
+    /// that makes evasion possible in a mode with no weapon, so a gale must
+    /// not be able to delete it. At 1 a call ignores the wind entirely.
+    pub call_carries: f32,
     /// Footfall loudness at a sprint. Scaled down for quieter gaits, and
     /// silent at a crouch — the same four tiers the *animals* hear, so what
     /// the player hears of themselves agrees with what they are giving away.
     pub footstep_volume: f32,
-    /// Strides per second at a walk, for timing footfalls.
-    pub stride_rate: f32,
+    /// Loudest a creature's footfall is, right beside the animal.
+    ///
+    /// Andrew asked for this directly: "if an animal was downwind of you and
+    /// it was windy, I'd rather hear their muted footsteps rather than a wind
+    /// whistling in my ear."
+    pub creature_step_volume: f32,
+    /// How far a creature's footfalls carry, in metres. Much shorter than a
+    /// call: a footstep is a close-quarters cue, and hearing a ten-tonne
+    /// animal walking means it is already near.
+    pub creature_step_distance: f32,
     /// Loudest a creature call is, right on top of the animal.
     pub call_volume: f32,
     /// Average seconds between one predator's calls.
@@ -85,11 +119,22 @@ impl Default for AudioParams {
             sfx_muted: false,
             music_volume: 0.6,
             music_muted: false,
-            wind_volume: 0.55,
+            // A fifth of the mix at its loudest, and three quarters of that is
+            // present even in still air — so the difference between a valley
+            // and a summit is a slight thickening of a quiet bed, not a roar
+            // arriving.
+            wind_volume: 0.20,
+            wind_floor: 0.75,
             surf_volume: 0.45,
             surf_distance: 220.0,
+            // A gale takes most of the world's sound away, but not all: total
+            // silence would be as disorienting as a roar, and it would hide
+            // the one thing the player needs.
+            wind_masks_sound: 0.8,
+            call_carries: 0.6,
             footstep_volume: 0.35,
-            stride_rate: 1.9,
+            creature_step_volume: 0.7,
+            creature_step_distance: 55.0,
             call_volume: 0.9,
             // Often enough to be a usable warning, rarely enough that it is
             // not a siren. With up to five predators on a map the player hears
@@ -110,6 +155,27 @@ impl AudioParams {
         } else {
             self.master_volume.clamp(0.0, 1.0) * self.sfx_volume.clamp(0.0, 1.0)
         }
+    }
+
+    /// What survives the wind, given how much of the masking this kind of
+    /// sound shrugs off.
+    ///
+    /// `masking` is [`WindParams::noise_masking`] — the very same figure that
+    /// decides whether the animals can hear the player. Using one number for
+    /// both directions is the point: the player cannot be mistaken about how
+    /// loud the world is relative to how loud they are, because it is the same
+    /// quantity read twice.
+    pub fn heard_through_wind(&self, masking: f32, carries: f32) -> f32 {
+        let muffled = self.wind_masks_sound.clamp(0.0, 1.0)
+            * masking.clamp(0.0, 1.0)
+            * (1.0 - carries.clamp(0.0, 1.0));
+        1.0 - muffled
+    }
+
+    /// The wind bed's own level, which barely moves.
+    pub fn wind_bed(&self, masking: f32) -> f32 {
+        let floor = self.wind_floor.clamp(0.0, 1.0);
+        self.wind_volume.clamp(0.0, 1.0) * (floor + (1.0 - floor) * masking.clamp(0.0, 1.0))
     }
 
     /// The music bus level, with both mutes applied.
@@ -160,9 +226,19 @@ struct WindVoice;
 #[derive(Component)]
 struct SurfVoice;
 
-/// A predator's call timer. Rolled per animal so they do not chorus.
+/// An animal's voice and feet: when it next calls, and which half-stride it
+/// was on last frame.
+///
+/// Rolled per animal so a herd does not chorus or march in step.
 #[derive(Component)]
-pub struct CallTimer(f32);
+pub struct CreatureVoice {
+    call_in: f32,
+    /// Half-strides completed, as a whole number. A footfall fires when this
+    /// changes, which is twice a stride — because an animal has two feet, and
+    /// the gait phase already advances with distance so the sound lands with
+    /// the step at any speed.
+    last_half_stride: i64,
+}
 
 /// Walking state, for timing footfalls to strides.
 #[derive(Resource, Default)]
@@ -210,7 +286,7 @@ impl Plugin for GameAudioPlugin {
                 follow_listener,
                 mix_ambience,
                 play_footsteps,
-                call_from_predators,
+                voice_the_animals,
             ),
         );
     }
@@ -308,16 +384,23 @@ fn mix_ambience(
 ) {
     let bus = audio.sfx();
 
+    // The same figure the animals' hearing is computed from: 0 in still air,
+    // 1 in a full gale.
+    let masking = wind_params.noise_masking(signals.wind_speed);
+
     if let Some(voice) = wind_voice {
         let mut voice = voice.into_inner();
-        // Zero at the sheltered end, full in a gale, which is the same 0-to-1
-        // ramp the scent range and the noise masking run along — so what the
-        // player hears and what the mechanic does cannot drift apart.
-        let exposure = wind_params.noise_masking(signals.wind_speed);
-        voice.set_volume(Volume::Linear(bus * audio.wind_volume * exposure));
-        // A faster rate is a brighter, more urgent wind: one buffer doing the
-        // work of a dozen.
-        voice.set_speed(0.85 + exposure * 0.5);
+        // A quiet bed that barely moves. The first version ramped this from
+        // silence to full and swept the playback rate up with it, which is
+        // exactly how you synthesise whistling — Andrew: "I'd hate to have it
+        // whistling past my ears the entire game. It could make it
+        // unplayable." He is right, and the deeper point is that a loud wind
+        // is the *opposite* of the mechanic: wind is supposed to take sound
+        // away, and a wind that competes for the player's attention adds
+        // sound instead.
+        voice.set_volume(Volume::Linear(bus * audio.wind_bed(masking)));
+        // Rate left alone. A rising pitch is the whistle.
+        voice.set_speed(1.0);
     }
 
     if let Some(voice) = surf_voice {
@@ -328,7 +411,13 @@ fn mix_ambience(
             f32::MAX
         };
         let nearness = (1.0 - coast / audio.surf_distance.max(1.0)).clamp(0.0, 1.0);
-        voice.set_volume(Volume::Linear(bus * audio.surf_volume * nearness));
+        // Masked like everything else in the world, and with no special
+        // exemption: on an exposed headland the surf goes quiet too. It is a
+        // place cue rather than a warning, so nothing breaks if the wind takes
+        // it, and exempting it would make the coast louder in a gale than the
+        // animals on it — which is the thing being fixed.
+        let through = audio.heard_through_wind(masking, 0.0);
+        voice.set_volume(Volume::Linear(bus * audio.surf_volume * nearness * through));
     }
 }
 
@@ -339,6 +428,10 @@ fn mix_ambience(
 /// hears themselves exactly as loud as they are actually being. That agreement
 /// is the point — a footstep sound that played while the hunter was
 /// mechanically silent would teach the player the wrong rule.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a footfall is a function of the pace, the ground underfoot and \n              the wind over it, and those live in four different resources"
+)]
 fn play_footsteps(
     mut commands: Commands,
     mut strides: ResMut<Strides>,
@@ -346,6 +439,8 @@ fn play_footsteps(
     sounds: Res<Sounds>,
     field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
+    wind_params: Res<WindParams>,
+    signals: Res<HunterSignals>,
     player: Option<Single<(&Transform, &Player)>>,
 ) {
     let Some(player) = player else {
@@ -386,7 +481,13 @@ fn play_footsteps(
     // execute this spawn at all, so `--shot` would stop being a check that
     // one-shot playback works. A handful of silent, despawning sources costs
     // nothing next to having two different code paths.
-    let level = audio.sfx() * audio.footstep_volume * gait;
+    //
+    // Masked by the wind using the same figure the animals' hearing uses, so
+    // in a gale the player hears their own feet about as well as the animals
+    // do — which is to say barely. That agreement is deliberate: the one thing
+    // worse than no feedback is feedback that contradicts the rule.
+    let masking = wind_params.noise_masking(signals.wind_speed);
+    let level = audio.sfx() * audio.footstep_volume * gait * audio.heard_through_wind(masking, 0.0);
 
     commands.spawn((
         AudioPlayer(sounds.step(kind, strides.paces)),
@@ -394,57 +495,119 @@ fn play_footsteps(
     ));
 }
 
-/// Predators call, on their own schedule, from where they are.
+/// The animals' feet and voices.
 ///
-/// Spatial and on a despawning one-shot, so a call comes from the animal's
-/// position at the moment it made it rather than following it about — which is
-/// also more useful to the player, since what they want is a bearing to where
-/// the thing was.
-fn call_from_predators(
+/// Both are spatial one-shots fired from where the animal was at the moment it
+/// made the sound, rather than sounds that follow it about — which is also more
+/// useful to the player, since what they want is a bearing to a place.
+///
+/// Footfalls are the close cue and calls are the distant warning, and the wind
+/// treats them differently: a rustle is muffled, a roar carries.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "same again, for the animals: their gait, the ground they are on, \n              the wind between them and the hunter, and how far away that is"
+)]
+fn voice_the_animals(
     mut commands: Commands,
     time: Res<Time>,
     audio: Res<AudioParams>,
     sounds: Res<Sounds>,
     params: Res<CreatureParams>,
     signals: Res<HunterSignals>,
-    mut predators: Query<(Entity, &Transform, Option<&mut CallTimer>), With<Creature>>,
+    wind_params: Res<WindParams>,
+    field: Res<Heightfield>,
+    terrain: Res<TerrainParams>,
+    mut animals: Query<(Entity, &Transform, &Creature, Option<&mut CreatureVoice>)>,
 ) {
     let dt = time.delta_secs();
-    let level = audio.sfx() * audio.call_volume;
+    let bus = audio.sfx();
+    let masking = wind_params.noise_masking(signals.wind_speed);
+    let dangerous = params.temperament == Temperament::Dangerous;
 
-    for (entity, transform, timer) in &mut predators {
-        let Some(mut timer) = timer else {
+    for (entity, transform, creature, voice) in &mut animals {
+        let Some(mut voice) = voice else {
             // First sight of this animal: roll its first call so the herd does
             // not chorus on the frame it spawned.
             let offset = unit(hash3(entity.index().index(), 0xCA11_0001, 7)) * audio.call_interval;
-            commands.entity(entity).insert(CallTimer(offset));
+            commands.entity(entity).insert(CreatureVoice {
+                call_in: offset,
+                last_half_stride: (creature.phase * 2.0) as i64,
+            });
             continue;
         };
 
-        timer.0 -= dt;
-        if timer.0 > 0.0 {
+        let at = transform.translation;
+        let distance = if signals.present {
+            at.distance(signals.eye)
+        } else {
+            f32::MAX
+        };
+
+        // --- Feet ---
+        //
+        // Andrew, 2026-12-03: "if an animal was downwind of you and it was
+        // windy, I'd rather hear their muted footsteps rather than a wind
+        // whistling in my ear." So this is the sound the wind is making room
+        // for, and it is a close-quarters cue: hearing a ten-tonne animal
+        // walking means it is already near.
+        let half_stride = (creature.phase * 2.0) as i64;
+        if half_stride != voice.last_half_stride {
+            voice.last_half_stride = half_stride;
+
+            if distance <= audio.creature_step_distance {
+                // Inverse-square-ish falloff, computed here rather than left to
+                // the spatial sink, so it is tunable and so the panel can
+                // report the same number the mixer used.
+                let near = (1.0 - distance / audio.creature_step_distance.max(1.0)).clamp(0.0, 1.0);
+                let surface = field.surface_at_world(at.x, at.z, &terrain);
+                let level = bus
+                    * audio.creature_step_volume
+                    * near
+                    * near
+                    * audio.heard_through_wind(masking, 0.0);
+
+                commands.spawn((
+                    AudioPlayer(sounds.step(
+                        Footfall::for_surface(surface),
+                        half_stride.unsigned_abs() as usize,
+                    )),
+                    PlaybackSettings::DESPAWN
+                        .with_volume(Volume::Linear(level))
+                        .with_spatial(true),
+                    Transform::from_translation(at),
+                ));
+            }
+        }
+
+        // --- Voice ---
+        voice.call_in -= dt;
+        if voice.call_in > 0.0 {
             continue;
         }
         // Spread by ±40%, so a predator's calls are not metronomic.
-        let spread = 0.6 + unit(hash3(entity.index().index(), timer.0.to_bits(), 0x11)) * 0.8;
-        timer.0 = audio.call_interval * spread;
+        let spread = 0.6 + unit(hash3(entity.index().index(), half_stride as u32, 0x11)) * 0.8;
+        voice.call_in = audio.call_interval * spread;
 
         // Only the dangerous call. Andrew's rule is about warning the player
         // off a predator; prey bleating is atmosphere for a later pass.
-        if params.temperament != Temperament::Dangerous {
+        if !dangerous || distance > audio.call_distance {
             continue;
         }
-        // Nothing to warn if the player is not there, or is too far to hear it.
-        if !signals.present || transform.translation.distance(signals.eye) > audio.call_distance {
-            continue;
-        }
+
+        // A roar carries through wind where a rustle does not, so a call keeps
+        // most of its level in a gale. That is not a flourish: the call is the
+        // warning that makes evasion possible in a mode with no weapon, and a
+        // gale must not be able to delete it.
+        let near = (1.0 - distance / audio.call_distance.max(1.0)).clamp(0.0, 1.0);
+        let level =
+            bus * audio.call_volume * near * audio.heard_through_wind(masking, audio.call_carries);
 
         commands.spawn((
             AudioPlayer(sounds.call.clone()),
             PlaybackSettings::DESPAWN
                 .with_volume(Volume::Linear(level))
                 .with_spatial(true),
-            Transform::from_translation(transform.translation),
+            Transform::from_translation(at),
         ));
     }
 }
@@ -522,6 +685,78 @@ mod tests {
             ..AudioParams::default()
         };
         assert_eq!(negative.sfx(), 0.0);
+    }
+
+    /// **Wind takes sound away; it does not add it.** Andrew, 2026-12-03:
+    /// "I'd hate to have it whistling past my ears the entire game. It could
+    /// make it unplayable... if an animal was downwind of you and it was
+    /// windy, I'd rather hear their muted footsteps rather than a wind
+    /// whistling in my ear."
+    ///
+    /// So the gale case has to be *quieter overall* than the still case, and
+    /// the wind bed has to stay a bed. The first version ramped the wind from
+    /// silence to full and swept its pitch up with it, which is a recipe for
+    /// whistling and is also backwards: wind is supposed to remove sound, and
+    /// a loud wind adds it.
+    #[test]
+    fn a_gale_makes_the_world_quieter_not_louder() {
+        let audio = AudioParams::default();
+
+        let still_bed = audio.wind_bed(0.0);
+        let gale_bed = audio.wind_bed(1.0);
+        assert!(
+            still_bed > 0.0,
+            "the island should never be perfectly silent",
+        );
+        assert!(
+            gale_bed <= audio.wind_volume + 1e-6,
+            "the bed must stay a bed, got {gale_bed}",
+        );
+        assert!(
+            gale_bed / still_bed < 1.5,
+            "a gale should thicken the bed, not take over: {still_bed} to {gale_bed}",
+        );
+
+        // A footfall in a gale is much quieter than the same footfall in still
+        // air — that is the muffling doing its job.
+        let still_step = audio.heard_through_wind(0.0, 0.0);
+        let gale_step = audio.heard_through_wind(1.0, 0.0);
+        assert!((still_step - 1.0).abs() < 1e-6, "still air muffles nothing");
+        assert!(
+            gale_step < 0.35,
+            "a gale should muffle a footfall hard, left {gale_step}",
+        );
+
+        // And the whole mix is quieter in a gale than in calm: bed plus a
+        // muffled footstep against bed plus a full one.
+        let calm_total = still_bed + audio.footstep_volume * still_step;
+        let gale_total = gale_bed + audio.footstep_volume * gale_step;
+        assert!(
+            gale_total < calm_total,
+            "a gale must be quieter overall: {calm_total} calm vs {gale_total} gale",
+        );
+    }
+
+    /// A gale may muffle a predator's call but must never delete it. The call
+    /// is the warning that makes evasion possible in a mode with no weapon, so
+    /// losing it exactly when the player is most exposed — on high ground,
+    /// where the wind is — would be the worst possible failure.
+    #[test]
+    fn a_roar_carries_through_a_gale() {
+        let audio = AudioParams::default();
+
+        let call = audio.heard_through_wind(1.0, audio.call_carries);
+        let footfall = audio.heard_through_wind(1.0, 0.0);
+
+        assert!(
+            call > footfall * 1.5,
+            "a roar should cut through where a rustle cannot: {call} vs {footfall}",
+        );
+        assert!(
+            call > 0.4,
+            "a call must stay clearly audible in a gale, left {call}",
+        );
+        assert!(call <= 1.0, "and must not get louder: {call}");
     }
 
     /// The call radius has to be longer than the animal's own senses, or the

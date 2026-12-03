@@ -1154,8 +1154,12 @@ fn panel_ui(
                     );
 
                     ui.add_space(4.0);
-                    ui.label("ambience, driven by where the player is standing");
-                    slide(ui, &mut mix.wind_volume, 0.0..=1.0, "wind in a gale", "");
+                    ui.label(
+                        "wind takes sound away rather than adding it: the bed stays quiet \n                         and barely moves, and what a gale does is muffle everything else \n                         — the mirror of it masking the player's noise to the animals",
+                    );
+                    slide(ui, &mut mix.wind_masks_sound, 0.0..=1.0, "a gale muffles", "");
+                    slide(ui, &mut mix.wind_volume, 0.0..=1.0, "wind bed at most", "");
+                    slide(ui, &mut mix.wind_floor, 0.0..=1.0, "and at least this much", "");
                     slide(ui, &mut mix.surf_volume, 0.0..=1.0, "surf at the shore", "");
                     slide(
                         ui,

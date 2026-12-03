@@ -124,9 +124,9 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**58** tests — 9 on island generation and its coast field, 8 on the creature's
+**60** tests — 9 on island generation and its coast field, 8 on the creature's
 anatomy and proportions, 8 on wind, 8 on perception, 6 on behaviour, 4 on
-steering, 3 on the player's gaits, 5 on synthesised audio and the mix, and 4
+steering, 3 on the player's gaits, 7 on synthesised audio and the mix, and 4
 on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
@@ -293,8 +293,8 @@ src/
   settings.rs          quality presets, adapter auto-detection, RON persistence
   hud.rs               fps / adapter / position / surface / wind / noise readout
   audio/
-    mod.rs             the mix, ambience driven by the wind field, footfalls,
-                       spatial predator calls
+    mod.rs             the mix; a quiet wind bed that muffles everything else,
+                       the player's footfalls, the animals' feet and voices
     synth.rs           sounds generated in code: noise, filters, envelopes
   perception.rs        the three senses: what the hunter emits, what each animal
                        knows, scent plumes, terrain line of sight
@@ -485,6 +485,18 @@ Built 2026-12-03, closing M2. `src/audio/mod.rs` is the plugin and the mix,
 `src/audio/synth.rs` the generators. Rationale in DESIGN.md, "Audio, as
 built"; what matters for picking it up:
 
+- **Wind takes sound away; it does not add it.** This is the thing to
+  understand before touching the mix. The first version had the wind ramp from
+  silence to a roar with the wind field and sweep its pitch up — Andrew: "I'd
+  hate to have it whistling past my ears the entire game. It could make it
+  unplayable." He was right, and the deeper error was that a loud wind has the
+  mechanic backwards: wind exists to *remove* sound. It now sits as a quiet
+  bed that barely moves, and what a gale does is muffle everything else, by
+  **the same `WindParams::noise_masking` figure the animals' hearing uses**.
+  One quantity read in two directions.
+  **A roar is the exception** — `call_carries` lets a call keep most of its
+  level in a gale, because the call is the warning that makes evasion possible
+  with no weapon, and losing it on high ground is the worst possible failure.
 - **Everything is synthesised at startup.** No files, so `assets/CREDITS.md`
   still says "None yet" under Audio. Not via a WAV in memory either — Bevy's
   `wav` and `vorbis` decoders are off by default, so `Synth` is a custom
@@ -503,12 +515,17 @@ built"; what matters for picking it up:
 
 **The honest limit: none of this has been heard.** The tests assert no
 clipping, no click at a loop seam, that consecutive footfalls differ, that the
-four surface timbres are distinguishable, that durations match what was asked
-for, and that either mute silences its bus. They cannot assert that it sounds
-like wind. **Put speakers on, walk from the sheltered interior up to a ridge,
-and listen to the wind rise** — and if a synthesised growl sounds wrong rather
-than merely cheap, the fix is CC0 recordings behind the same code, which
-DESIGN.md already sanctions.
+four surface timbres are distinguishable, that durations match, that either
+mute silences its bus, that a gale is **quieter overall** than calm, and that a
+roar still cuts through one. They cannot assert that it sounds like wind.
+
+**Put speakers on and walk from the sheltered interior up to a ridge.** What
+should happen is that the world goes *quieter* and the wind bed thickens
+slightly — not that wind arrives. If it whistles, `wind_volume` and
+`wind_floor` are the sliders, and the fact that the pitch no longer sweeps is
+why it should not. If a synthesised growl sounds wrong rather than merely
+cheap, the fix is CC0 recordings behind the same code, which DESIGN.md already
+sanctions.
 
 ### Settings and quality presets
 
