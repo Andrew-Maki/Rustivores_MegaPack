@@ -216,10 +216,25 @@ adapter line read Intel UHD as asked **both times**.
 exactly the benchmark's 1920×1080 while the Intel UHD drove the internal panel
 at 2560×1600, so the window opened on the DisplayLink output for the bad runs.
 
-**So: the adapter line is not enough.** Before believing any benchmark number,
-check which screen the window is on, and re-run — a second run cost two
-minutes and turned a "regression" into nothing. **Worth building next time the
-benchmark is touched: log the monitor, the way it already logs the adapter.**
+**So the adapter line was not enough, and the benchmark now prints the
+monitor too.** Built the same day:
+
+```
+Benchmark — 1920x1080 Immediate, Intel(R) UHD Graphics (IntegratedGpu)
+Displayed on: \\.\DISPLAY1 2560x1600 @60Hz, primary
+```
+
+**That second line is the one to check first.** Andrew, 2026-12-03: the window
+should be on "internal display 1 on the intel uhd graphics", which is
+`\\.\DISPLAY1` at 2560x1600 — so the run above is measuring the right machine.
+Anything else on that line and the numbers below it are measuring a
+DisplayLink output, whatever the adapter says. Note the window renders at
+1920x1080 inside a 2560x1600 monitor, which is correct and is the point: the
+floor spec is written at 1080p.
+
+The trap is self-diagnosing now, but the habit still pays: if a run comes back
+much worse than the last one, re-run it before believing it. That cost two
+minutes and turned a "regression" into nothing.
 
 **Bevy 0.20 postdates the assistant's knowledge cutoff.** Do not trust recall
 of its API. Read the real source at
@@ -814,13 +829,27 @@ because these are what the next few commits implement:
     animal" hunt — see item 28.
 28. **"Any animal" is a selectable quarry, and the player may take as many as
     they like.** A capture no longer ends the hunt unless they choose it to;
-    they may finish, walk to extraction, or carry on hunting. This is the
-    difficulty dial the mode was missing and it cost nothing to get — a named
-    species is a stalking problem with a fixed answer, "any animal" is an open
-    hunt. It also makes the trophy *count* progression pull its weight (press
-    on for a fourth capture and you are converting risk into armoury), and it
-    turns "nothing respawns" into a visible cost, since a greedy hunt
-    permanently strips the island it is happening on.
+    they may finish, walk to extraction, or carry on hunting. The difficulty
+    dial the mode was missing, for free — a named species is a stalking problem
+    with a fixed answer, "any animal" is an open hunt. It also turns "nothing
+    respawns" into a visible cost, since a greedy hunt permanently strips the
+    island it is happening on.
+29. **"Any animal" pays nothing.** You hunt it with the armoury you already
+    have; **only a named-species trophy hunt grants skills and weapons**, and
+    neither hunt-and-survive nor Siege grants any. This corrects something
+    recorded an hour earlier in the same session, which had any-animal captures
+    feeding the lifetime trophy count — they do not. The reason the correction
+    matters: if they counted, "any animal" would be the *optimal* way to widen
+    the armoury (take the easiest thing on the island, repeatedly), so the two
+    choices would compete instead of being a wager and a free hunt.
+30. **On an "any animal" hunt the HUD shows the roster, not positions** —
+    which species the island holds, how many of each are alive, dangerous ones
+    marked, updating as animals die, plus captures this session. Andrew asked
+    and left the call to me; reasoning is in DESIGN.md under "What the HUD
+    shows on an 'any animal' hunt". The short version: positions would replace
+    the whole game with navigation, and "most dangerous only" throws away the
+    half of the information that shapes a route. Still open, and small: whether
+    a named hunt shows the same roster or only its quarry.
 27. **Siege lets the player be a human or a dinosaur.** Closes question 1 —
     Cityscape's playable dinosaurs are in scope. Affordable because perception
     is observer-agnostic; the real costs are a third-person camera, a melee

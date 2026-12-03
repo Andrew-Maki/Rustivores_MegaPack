@@ -190,13 +190,18 @@ Andrew, 2026-12-03: "no trophy value other than successfully capturing/culling
 creature", and then — "the more trophies the hunter has collected over time,
 the more weapons they have available to choose from."
 
-So the two halves are:
+So the three parts are:
 
 - **Every trophy is worth exactly one trophy.** No species is worth more than
   another, and a hunt is not scored — it is completed or it is not.
 - **The cumulative count widens the armoury.** Weapons unlock on how many
   trophies a profile has taken over its lifetime, not on which ones and not on
   a points total.
+- **Only a named-species trophy hunt pays.** Andrew, 2026-12-03: "any animal
+  makes them just hunt with what you have available in your armory. Only
+  trophy hunts give you skills and weapons." So an "any animal" hunt is played
+  with the armoury the profile already has and **grants no progression at
+  all**, and neither does hunt-and-survive or Siege.
 
 The distinction matters. A per-species points economy would quietly rank the
 roster and push every player at whichever animal paid best, when the design's
@@ -205,6 +210,14 @@ Velociraptor hunt and a Triceratops hunt should be different, not cheaper and
 dearer. A flat count keeps that intact while still rewarding a long campaign —
 the player who has taken forty animals has a wider armoury than the player who
 has taken four, whatever those animals were.
+
+And naming the species is what makes it a commitment. Declaring "Triceratops"
+and then having to find and dart a Triceratops on an island that may hold two
+of them and a Tyrannosaur is a different act from going out to take whatever
+turns up; only the first is a wager, so only the first pays. That makes **"any
+animal" the free hunt** — the one to play for its own sake, to learn an island,
+or to practise a stalk with no profile at stake — and it means the mode needs
+no separate difficulty setting to be approachable.
 
 It also means the first pass at the species numbers below has one fewer
 invented figure in it, and M5's progression is a counter and a list rather
@@ -638,7 +651,12 @@ their targeted species and may hunt multiples if they want."
 On each capture the player **chooses**: finish the hunt there, carry on to the
 extraction point, or carry on hunting.
 
-Three things fall out of this, and they are why it is a good change rather
+**"Any animal" grants no progression** — see "Trophies count, but they are not
+worth points". It is played with the armoury the profile already has, which is
+what makes it the free hunt rather than the efficient one: a player who wants
+to widen their armoury has to name a species and go and find that species.
+
+Three things fall out of all this, and they are why it is a good change rather
 than merely a permissive one:
 
 1. **It is the difficulty dial the mode was missing.** A named species is a
@@ -646,10 +664,11 @@ than merely a permissive one:
    new player can complete and an experienced one can turn into a
    self-imposed challenge by going after the hardest thing on the island.
    Nothing had to be built to get that — the roster already varies by seed.
-2. **It makes the progression rule pull its weight.** Trophies are counted
-   rather than scored, and the armoury widens with the lifetime count, so a
-   player who presses on for a fourth capture is converting risk directly into
-   progression. The decision to walk out or stay has a number behind it.
+2. **The two choices do not compete.** Because "any animal" pays nothing, it
+   cannot become the optimal way to farm the armoury, which it would have been
+   if captures counted: take the easiest thing on the island, repeatedly. The
+   player picks between a wager and a free hunt, not between a fast grind and
+   a slow one.
 3. **It sharpens the "nothing respawns" rule into a real cost.** Every capture
    permanently removes an animal from an island that does not refill, and a
    tranquilised animal never wakes. A greedy hunt strips the map it is
@@ -933,6 +952,39 @@ to lose, so a predator taking something is a lost opportunity rather than a
 changed objective, and the hunt only becomes a survival run if the island runs
 out of animals entirely.
 
+#### What the HUD shows on an "any animal" hunt
+
+Andrew asked the question and left it to me, 2026-12-03. **The roster, not the
+positions**: which species the island holds and how many of each are still
+alive, with the dangerous ones marked, updating as animals are taken or killed.
+Plus the count captured this session, since taking several is the point.
+
+Three reasons that is the right line to draw:
+
+- **Positions would gut the game.** Finding an animal by reading wind, ground
+  and cover *is* the game; a list of where things are replaces all of it with
+  navigation. Nothing on the HUD should ever say where an animal is.
+- **The roster is information a hunter would plausibly have** — a survey of
+  what was dropped where — and without it "any animal" is a wander rather than
+  a choice. Knowing the island holds a Tyrannosaur *and* three Velociraptors
+  is what shapes a route; "most dangerous animal only" throws away the half
+  that does the shaping.
+- **Marking the dangerous ones is decision-grade, not decoration.** The trophy
+  hunter carries no lethal weapon, so "what here can kill me" has to be
+  answerable before contact, not during it. It is the same requirement that
+  makes a carnivore show its teeth, one scale up.
+
+The counts falling as the session goes is worth having for free: it is the
+feedback that makes "nothing respawns" legible, it shows a predator eating the
+player's prospects, and it is how the player sees a survival run coming before
+it arrives.
+
+**Open:** whether a named-species hunt shows the same roster or only its
+quarry. Showing everything would be consistent; showing only the quarry makes
+the named hunt feel narrower and more committed, which is its character. My
+guess is the full roster with the quarry highlighted, but it is a smaller
+question and nothing depends on it yet.
+
 This is the best thing in the whole design, because it is a *failure state
 that is not the player's fault and is still interesting*. A hunt can be taken
 away by the world while the player is doing everything right — and the
@@ -1117,8 +1169,13 @@ That is not sufficient, and 2026-12-03 proved it. The same binary on the same
 reported adapter measured 35.7 fps with 11.1% late frames in one run and a
 clean 60.0 fps with 0.0% late an hour later, with a DisplayLink display
 attached at exactly the benchmark's 1920×1080 in between. The adapter line was
-identical and correct both times. **The benchmark should report which monitor
-the window is on**, for the same reason it reports the adapter.
+identical and correct both times.
+
+**So the benchmark now reports the monitor as well**, for the same reason it
+reports the adapter, and the expected value is recorded: the window belongs on
+`\\.\DISPLAY1` at 2560×1600, the internal panel driven by the Intel UHD.
+Anything else on that line means the numbers under it describe a DisplayLink
+output rather than the machine the floor spec is written for.
 
 Quality tiers are auto-detected from the adapter, overridable in settings,
 and persisted to `userdata/settings.ron`. They change **rendering cost only**

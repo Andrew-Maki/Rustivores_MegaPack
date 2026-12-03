@@ -26,6 +26,7 @@
 use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 use bevy::render::view::screenshot::{Screenshot, save_to_disk};
+use bevy::window::{Monitor, OnMonitor, PrimaryMonitor};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -573,13 +574,16 @@ impl Plugin for DevToolsPlugin {
 #[expect(
     clippy::too_many_arguments,
     reason = "driving the camera along a scripted path needs the clock, the \
-              terrain under it, the player it moves, and the adapter and window \
-              it reports; a wrapper struct would hide that, not simplify it"
+              terrain under it and the player it moves; and a frame-time \
+              figure is only meaningful beside what produced it, which is the \
+              adapter, the window and the monitor that window is on. A wrapper \
+              struct would hide that, not simplify it"
 )]
 fn benchmark(
     time: Res<Time>,
     adapter: Res<RenderAdapterInfo>,
-    windows: Query<&Window>,
+    windows: Query<(&Window, Option<&OnMonitor>)>,
+    monitors: Query<(&Monitor, Option<&PrimaryMonitor>)>,
     field: Res<Heightfield>,
     params: Res<PlayerParams>,
     mut state: ResMut<Benchmark>,
@@ -631,10 +635,9 @@ fn benchmark(
     }
 
     // --- Report ---
-    let resolution = windows
-        .iter()
-        .next()
-        .map(|w| {
+    let window = windows.iter().next();
+    let resolution = window
+        .map(|(w, _)| {
             format!(
                 "{}x{} {:?}",
                 w.physical_width(),
@@ -644,11 +647,41 @@ fn benchmark(
         })
         .unwrap_or_else(|| "unknown".into());
 
+    // Which screen the window is on, for the same reason the adapter is
+    // printed. On 2026-12-03 the same binary on the same reported adapter
+    // measured 35.7 fps with 11.1% late frames and then a clean 60.0 fps with
+    // 0.0% late an hour later, because a DisplayLink display was attached at
+    // exactly this resolution and the window opened on it one time and not the
+    // other. The adapter line was identical and correct both times, so it
+    // could not tell the two runs apart. This can.
+    //
+    // Andrew, 2026-12-03: the window should be on "internal display 1 on the
+    // intel uhd graphics". Anything else in this line, and the numbers below
+    // are measuring the wrong machine.
+    let screen = window
+        .and_then(|(_, on)| on)
+        .and_then(|on| monitors.get(on.0).ok())
+        .map(|(monitor, primary)| {
+            format!(
+                "{} {}x{}{}{}",
+                monitor.name.as_deref().unwrap_or("unnamed monitor"),
+                monitor.physical_width,
+                monitor.physical_height,
+                monitor
+                    .refresh_rate_millihertz
+                    .map(|mhz| format!(" @{:.0}Hz", mhz as f32 / 1000.0))
+                    .unwrap_or_default(),
+                if primary.is_some() { ", primary" } else { "" },
+            )
+        })
+        .unwrap_or_else(|| "monitor unknown — treat the numbers with suspicion".into());
+
     info!("");
     info!(
         "Benchmark — {resolution}, {} ({:?})",
         adapter.name, adapter.device_type
     );
+    info!("Displayed on: {screen}");
     info!(
         "{:<32} {:>8} {:>10} {:>9} {:>12} {:>9}",
         "phase", "avg fps", "worst sec", "1% low", "worst frame", "late"
