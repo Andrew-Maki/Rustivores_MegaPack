@@ -85,6 +85,8 @@ Local commits on `main`:
 | `e6aeb72` | Audio, synthesised in code — and M2 is complete |
 | `3d647a1` | Wind takes sound away rather than adding it; animal footfalls |
 | `3832499` | The wind has no sound at all; it only takes sound away |
+| `79236b9` | Attacks: close, warn, charge, bite — and death means something |
+| `159c7e9` | Predation, grazing and carcasses; the wounded rule |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -125,10 +127,10 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**60** tests — 9 on island generation and its coast field, 8 on the creature's
-anatomy and proportions, 8 on wind, 8 on perception, 12 on behaviour and predation, 4 on
-steering, 3 on the player's gaits, 7 on synthesised audio and the mix, and 4
-on how the benchmark decides a run passed.
+**68** tests — 9 on island generation and its coast field, 10 on the creature's
+anatomy, proportions and bite scale, 8 on wind, 8 on perception, 12 on
+behaviour and predation, 4 on steering, 3 on the player's gaits, 7 on
+synthesised audio and the mix, and 4 on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
