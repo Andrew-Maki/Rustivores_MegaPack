@@ -17,10 +17,10 @@ public-domain (CC0) libraries. See [Art & Licensing](#art--licensing).
 | Language / engine | Rust + [Bevy](https://bevyengine.org) 0.20 |
 | Physics | avian3d 0.8 |
 | Dev tooling | bevy_egui + bevy-inspector-egui live tuning panel |
-| View | First person, mouse + keyboard, single player |
+| View | First person, mouse + keyboard, single player. Third person for the playable dinosaur in Siege. |
 | Structure | Lodge hub → choose world, area, objective, loadout |
-| Progression | Trophy points unlock weapons and gear; persistent save profile |
-| Modes | **Hunt** (three islands, simulation rules) and **Siege** (Detroit, action rules) |
+| Progression | A record of which species have been taken unlocks weapons and gear. **No trophy points** — see "There is no trophy value". |
+| Modes | **Hunt** (three islands, simulation rules) and **Siege** (Detroit, action rules — human *or* dinosaur) |
 | Platform | Windows 10 / 11, native |
 | Perf target | 1080p, 30 fps average on Intel UHD integrated graphics, no second below 24 |
 | Perf ceiling | Scales up automatically on discrete GPUs |
@@ -182,7 +182,23 @@ hunting corporation, not map or character names. Our own naming throughout.
 
 Each species is a data file, not code: body dimensions, mass, locomotion
 speeds, senses (visual acuity and arc, scent sensitivity, hearing range),
-temperament thresholds, herd behaviour, and trophy value.
+temperament thresholds and herd behaviour.
+
+**There is no trophy value.** Andrew, 2026-12-03: the reward is "no trophy
+value other than successfully capturing/culling creature". So a species is not
+worth points, and a hunt is not scored — it is completed or it is not. That
+removes a whole axis the source games had, deliberately: a points economy
+would quietly rank the species and push every player towards the most
+lucrative one, when the design's intent is that the *choice* of quarry is a
+choice of which problem to solve. A Velociraptor hunt and a Triceratops hunt
+should be different, not cheaper and dearer.
+
+It also simplifies M5's trophy progression into a record of what has been
+taken rather than a running total, and it means the first pass at the species
+numbers below has one fewer invented figure in it. **Gear unlocks therefore
+key off *which* species a profile has taken**, not off an accumulated score —
+the natural reading of "no trophy value", and the only one that leaves M5's
+unlock structure standing.
 
 ### Islands (Carnivores 1998 / Carnivores 2 1999)
 
@@ -199,6 +215,13 @@ island to reach you.
 
 Ambient, unhuntable: **Moschops**, **Dimetrodon**, **Gallimimus**,
 **Brachiosaurus**, **Dimorphodon**, **Pteranodon**.
+
+Offshore, and never seen on land: **Mosasaurus** and **Cretoxyrhina**, the
+period-correct marine predators behind the ocean's 1-in-5 roll. They need no
+model, no AI and no navigation — the player who swims out either arrives or
+does not, and the thing that took them is named in the message. That is the
+cheapest possible implementation of a rule that stops the coastline being a
+free escape.
 
 ### Glacier (Carnivores: Ice Age 2001)
 
@@ -408,12 +431,42 @@ Sight cones with occlusion, so cover and terrain genuinely hide the player.
 - **Dangerous species close in**, per temperament — some posture first, some
   simply come.
 
-### A wounded animal is a dangerous animal
+**A carnivore shows its teeth, always.** Andrew, 2026-12-03: the hunter must be
+able to "be sure that they want to eat the hunter". So the open, toothed mouth
+is a permanent feature of a carnivore's model rather than an animation state —
+not a snarl it enters when hostile, but how it looks at all times.
+
+This is a readability requirement, not decoration, and it falls squarely in the
+exception to the visuals-are-deferred rule: the player has to make a decision
+on sight of an animal at 150 m — approach, back away, or run — and it has to be
+decidable from the silhouette rather than from a wiki. Every mode depends on
+it, because in a trophy hunt there is no weapon to correct the mistake with. A
+toothed jaw is also almost free procedurally: the skull and jaw are already
+separate parts with their own joint.
+
+### A wounded animal is a dangerous animal — if it knows where you are
 
 **Any** wounded creature attacks, herbivores included. There is no such thing
 as a harmless animal once it is bleeding, and the ceratopsians charging when
 wounded is no longer the exception — it is the rule, and they are simply the
 ones best equipped for it.
+
+**But it has to be able to find you.** Refined by Andrew 2026-12-03: a wounded
+animal "may or may not fight you depending if they can see or smell you". So
+being wounded does not grant an animal knowledge of the shooter — it reads the
+same perception state everything else does, and attacks only while it has a
+detection. Lose the detection and it is a wounded animal with nowhere to
+direct its fury.
+
+This is a much better rule than unconditional retaliation, and it costs
+nothing because perception already exists. It means **the shot that gives you
+away is the mistake, not the shot that fails to kill.** Firing from cover,
+downwind, at a range where neither sense reaches, leaves a wounded animal
+thrashing at nothing; firing from the open puts it on a course towards you. It
+also makes breaking contact a *mechanical* answer rather than merely waiting
+out a timer — and it closes the loop with the gunfire rule, where every shot
+pulls predators 30 m closer, because those arrivals will not know where you are
+either unless you let them.
 
 This is what gives the lethal hit scale its teeth. A Spinosaurus needs five
 hits, and the four shots before the last one do not produce a dying animal —
@@ -457,6 +510,24 @@ shrinks as wind speed rises, so the same movement that gives you away in the
 sheltered interior is covered on an exposed ridge. Sound and scent therefore
 trade off against each other across the island rather than stacking, which is
 what stops high ground being simply worse than low ground.
+
+**In a full gale the player makes no sound at all.** Andrew, 2026-12-03,
+settling the one number that was open: "human noise free during a gale." Not a
+small radius — nothing. So the masking curve runs from the full 30–50 m at
+`inland_speed` down to **zero at `mountain_speed`**.
+
+That is the strong version of the rule, and it is the right one because it
+makes the two senses genuinely exclusive rather than merely weighted. On an
+exposed ridge the player is *silent and visible to scent across 175 m*; in the
+sheltered interior they are *invisible to scent beyond 25 m and audible at
+30–50*. Neither place is safe, neither is simply better, and the choice between
+them is a real decision rather than an optimisation. A half-masked ridge would
+have been the worst of both: quieter *and* smellier, so the player would just
+read the numbers and pick one.
+
+It also makes high ground genuinely fast. Sprinting a ridge line costs nothing
+in noise, which is the reward for taking the exposed route — and the scent
+cone trailing 175 m downwind is the price.
 
 ### Gunfire
 
@@ -596,6 +667,21 @@ win condition is **no dangerous creatures left**. Extraction is not the out —
 the city has to be cleared. This is the action ruleset, and it shows in the
 numbers: four times the predators of an island hunt.
 
+**The player chooses a side: human or dinosaur.** Settled by Andrew
+2026-12-03, closing the last scope question — Cityscape's playable dinosaurs
+are in. Siege is therefore the only mode with a side to pick, and the only one
+where the perception system is pointed back at the player: as a dinosaur, the
+human agents are the ones with sight cones, and the player is the thing being
+smelled.
+
+It is affordable for the same reason creature-on-creature combat is. Perception
+is observer-agnostic, so playing the predator means driving a creature body
+with the player's controller rather than building a second game — and the
+scent, sight and sound rules work unchanged with the roles swapped. The costs
+that are real: a third-person camera, a dinosaur's melee attack as a player
+verb, and the human agents needing to be worth fighting. All of it is M8, and
+none of it is on M2's critical path.
+
 ### Weapons follow the hunt type
 
 **A trophy hunt is a tranquiliser hunt. Everything else is lethal.** The
@@ -719,19 +805,85 @@ last one" ending work.
 
 ### How creatures are distributed, and what the island does to itself
 
-- **Herbivores can spawn as a herd** of their own kind. So the trophy target
-  may be one animal among several identical ones, and picking the right
+- **Herbivores can spawn singly or as a herd** of their own kind. So the trophy
+  target may be one animal among several identical ones, and picking the right
   individual out of a group is part of the stalk.
-- **Dangerous species are typically solitary**, though there may be several of
-  them spread across the landscape. They are encounters, not packs.
+- **Predators are solitary and territorial.** Andrew, 2026-12-03. Never packs,
+  and each one holds a patch of the island rather than wandering it freely — so
+  a predator met once is a predator that will still be roughly there later, and
+  the player can learn and route around the island's dangerous ground. It also
+  spreads the dangerous population out by construction rather than by a spawn
+  rule that has to be tuned.
+- **Herbivores never fight each other.** Only predators fight, and what they
+  fight is prey.
 - **Creatures fight each other.** The island is not staged for the player's
   benefit, and a predator will take a herbivore — including the one the player
   came for.
+
+#### Prey behaviour around predators
+
+Also Andrew, 2026-12-03, and it is the rule that makes an island feel inhabited
+rather than populated:
+
+- **A herbivore scatters when a carnivore comes within 100 m.** Not when
+  attacked — on proximity. A predator crossing the island therefore pushes a
+  bow wave of fleeing animals ahead of it.
+- **On an actual attack a herd scatters up to 500 m**, and then **regroups
+  slowly once the danger has gone.**
+
+The 500 m figure is larger than any of the player's own senses and that is the
+point: an attack visibly empties a region of the map, and the regrouping is
+what refills it. Two consequences worth having written down, because both are
+free and neither is obvious:
+
+1. **Scattering prey is a predator detector.** Animals breaking and running
+   away from something the player cannot see tells them a carnivore is within
+   100 m of *those animals*, which is information worth more than a HUD icon
+   and cost nothing to author. The player learns to read the island.
+2. **It gives the slow regroup a job.** Without it, a single attack would
+   permanently strip the island — nothing respawns. With it, the map recovers
+   on its own timescale, so an early disturbance is a temporary cost rather
+   than a permanent one, in exactly the way the wounded-animal timer is.
+
+#### Water as an escape route
+
+Settled 2026-12-03, and the two bodies of water behave differently on purpose:
+
+- **A lake does not save you. The carnivore follows you in.**
+- **The ocean does, but it might kill you instead: a 1 in 5 chance of being
+  taken by a period-correct marine predator.** The land animal will not
+  follow — but the sea is not empty.
+
+This is a better answer than "water stops pursuit", which would have made every
+island's coastline a free safety line, and better than "nothing stops
+pursuit", which would have left evasion with no terrain to use. Instead the
+coast is a **gamble the player chooses knowingly**: an 80% escape from
+something otherwise certain to catch you. A lake, meanwhile, is simply a bad
+place to be cornered, which gives the volcano-free islands' landmark a
+gameplay meaning it did not have.
+
+It also sits correctly beside lava, which kills the player in ~1.5 s: lava is
+the hard wall that is lethal to touch, the ocean is the soft wall that is
+*probably* survivable, and a lake is not a wall at all.
+
+**Open:** when the roll happens. The sensible reading is once per commitment to
+deep water — rolled when the player goes beyond wading depth, re-armed when
+they next stand on dry land — rather than repeatedly while swimming, which
+would make the ocean lethal with certainty given enough time. Implemented that
+way, as a tunable, unless Andrew says otherwise.
 
 **The target is not protected.** If something else kills your trophy, a **new
 target of the same species is assigned** from whatever is still alive. If the
 species has been wiped out, there is no trophy left to take and **the hunt
 becomes a survival run**: get to extraction.
+
+**The player is told, in these words** (Andrew, 2026-12-03):
+
+- another of the species is alive — `Main Quarry died .. selecting new`
+- it was the last one — `No trophies available .. survival mode now`
+
+Which answers the open question of how a silent reassignment avoids reading as
+a bug. It is a HUD line, and it is readability rather than decoration.
 
 This is the best thing in the whole design, because it is a *failure state
 that is not the player's fault and is still interesting*. A hunt can be taken

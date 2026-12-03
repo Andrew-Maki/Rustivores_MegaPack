@@ -14,14 +14,15 @@ formatting fix it had missed, wind, and the notes and revisions around them.
 Ask before pushing.
 
 **Pick up here:** **perception** (section 5, step 4) — scent, sight cones and
-sound, against the wind field that now exists. One thing wants your eye first
-and does not block: the wind balance in the dev panel's wind map (section 6,
-question 5 — 59% sheltered / 21% shore / 21% exposed on the default island).
+sound, against the wind field that now exists. Nothing blocks it: Andrew closed
+**every remaining design question** on 2026-12-03, so there is no decision left
+to wait on. Items 18–27 in section 6 are that batch, and several of them are
+the next few commits.
 
-Two things settled late in the session and recorded: the wind field is now
-**two independent gradients** with the gale on the highest 15% of the map and
-shoreline cliffs excluded, and the benchmark judges a **30 fps average with no
-second below 24** instead of counting late frames.
+Also settled late that day: the wind field is **two independent gradients**
+with the gale on the highest 15% of the map and shoreline cliffs excluded, and
+the benchmark judges a **30 fps average with no second below 24** rather than
+counting late frames.
 
 ---
 
@@ -505,17 +506,22 @@ order:
    deliberately** — the curve is still open question 4.
 4. **Perception**, to the rules now written down: scent reaching ~25 m at
    1 m/s and ~175 m at 20 m/s sampled **at the player**, sight cones with
-   occlusion, and movement noise of 30-50 m in still air that shrinks as the
-   wind masks it - and nothing at all when moving slowly. The wind field and
-   `WindParams::scent_range` are already there, so the scent half is "who is
-   downwind of the player, within that range, scaled by species sensitivity"
-   rather than new machinery. The HUD wind indicator is **done**. Make
+   occlusion, and movement noise of 30-50 m in still air that **falls to
+   nothing at full gale** and is nothing at all when moving slowly. The wind
+   field and `WindParams::scent_range` are already there, so the scent half is
+   "who is downwind of the player, within that range, scaled by species
+   sensitivity" rather than new machinery. The HUD wind indicator is **done**.
+   Carries with it the **first pass at the species numbers** (item 3), since
+   sight needs a cone angle and a range before it can do anything. Make
    detections visible in the dev panel too, or an animal reacting to something
    175 m away and out of sight looks like a bug — the wind map is the obvious
    place to draw them, since it already has the island and the player on it.
-4. **Behaviour** — herbivores drift away from scent and flee on sight with a
-   per-animal flee distance; dangerous species stalk towards scent. Utility
-   scoring over perception state.
+5. **Behaviour** — utility scoring over perception state, to the rules in
+   items 21-25: herbivores drift away from scent and flee on sight with a
+   per-animal flee distance, scatter at 100 m from a carnivore and 500 m on an
+   attack then regroup slowly, predators stalk towards scent and hold a
+   territory, and a wounded animal fights only while it can see or smell you.
+   The water rules and the trophy-reassignment HUD lines belong here too.
 6. **Navigation** by local steering over the heightfield: score candidate
    headings on slope, water, lava and goal. Keep it behind a small interface,
    because compounds and Detroit will need a navmesh later.
@@ -525,11 +531,10 @@ Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
 
 **Where to actually start tomorrow:** steps 1 to 3 are done and committed, so
-the next piece of work is **perception** (step 4), and specifically the scent
-half of it, because the field it needs now exists and nothing reads it yet.
-Open question 4 — how hard wind masks sound — is worth settling with Andrew
-before the hearing half, since it is the one number that changes whether high
-ground is a free-movement zone.
+the next piece of work is **perception** (step 4) — all three senses, since
+every rule they need is now settled and the masking question that was blocking
+hearing is answered. Start with the species data and the scent half, because
+the wind field is already there and nothing reads it yet.
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
@@ -713,11 +718,58 @@ Settled 2026-12-03:
     locked — question 5 below is now a tuning pass with a tool rather than an
     unanswered design question.
 
+**Settled 2026-12-03, second pass — Andrew answered every remaining design
+question in one go.** All of it is written up in DESIGN.md; the short form,
+because these are what the next few commits implement:
+
+18. **Wind silences the player completely at full gale** — "human noise free
+    during a gale". Not a reduced radius, nothing. So the masking curve runs
+    from the full 30–50 m at `inland_speed` to **zero at `mountain_speed`**,
+    which makes the two senses genuinely exclusive rather than merely
+    weighted. Closes question 4.
+19. **The wind balance is good as built.** Closes question 5; the numbers in
+    `WindParams::default` are now settled rather than provisional.
+20. **No trophy value at all** — "no trophy value other than successfully
+    capturing/culling creature". A hunt is completed, not scored. Gear unlocks
+    key off *which* species a profile has taken. Two locked-decision rows had
+    to change for this ("Trophy points unlock weapons and gear" was still in
+    the table).
+21. **Predators are solitary and territorial.** Never packs, and each holds a
+    patch of the island rather than roaming it — so dangerous ground can be
+    learned, and the dangerous population spreads out by construction.
+22. **A carnivore always shows its teeth.** A permanent feature of the model,
+    not an animation state, so the player can decide at 150 m whether the
+    thing wants to eat them. Readability, so it is inside the exception to the
+    visuals-are-deferred rule.
+23. **Herbivores never fight each other**, can spawn singly or in herds,
+    **scatter when a carnivore comes within 100 m**, scatter **up to 500 m on
+    an actual attack**, and **regroup slowly once the danger has gone**. Note
+    the free consequence: fleeing animals are a predator detector the player
+    learns to read.
+24. **A wounded animal only fights if it can see or smell you.** Being
+    wounded does not grant it knowledge of the shooter — it reads the same
+    perception state as everything else. So the shot that gives you away is
+    the mistake, not the shot that fails to kill.
+25. **Water: a lake does not save you, the ocean might.** A carnivore follows
+    you into a lake. It will not follow into the sea — but the sea carries a
+    **1 in 5 chance** of being taken by a period-correct marine predator
+    (*Mosasaurus*, *Cretoxyrhina* — named in the message, no model needed).
+    So the coast is a knowing gamble, not a free safety line. **One detail
+    assumed rather than given:** the roll fires once per commitment to deep
+    water, re-armed on reaching dry land, because rolling repeatedly while
+    swimming makes the ocean lethal with certainty given enough time.
+26. **Trophy reassignment is announced, in these words:** `Main Quarry died ..
+    selecting new`, or `No trophies available .. survival mode now` if it was
+    the last of its species. Closes question 7.
+27. **Siege lets the player be a human or a dinosaur.** Closes question 1 —
+    Cityscape's playable dinosaurs are in scope. Affordable because perception
+    is observer-agnostic; the real costs are a third-person camera, a melee
+    verb and human agents worth fighting, all of it M8.
+
 Still genuinely open:
 
-1. **Playable dinosaurs in Siege mode.** Cityscape let you play as one of the
-   five city dinosaurs against human agents. The roster is recorded for it, but
-   whether the mode is in scope is undecided.
+1. ~~**Playable dinosaurs in Siege mode.**~~ **Answered 2026-12-03: yes**, the
+   player picks human or dinosaur. See item 27 above.
 2. ~~**What a creature costs.**~~ **Answered, 2026-12-02.** Measured, not
    extrapolated: 25 animated creatures on the Intel UHD at the low preset run
    **50.0–56.2 fps with 0.0% missed frames and at least 40% of the frame
@@ -727,19 +779,16 @@ Still genuinely open:
    iGPU can now have shadows: that headroom is what perception, behaviour and
    audio will spend. Re-measure when they land.
 
-3. **The species numbers.** The rules are settled, the scent range is given
-   (~25 m at 1 m/s to ~175 m at 20 m/s), and **body length is now load-bearing**
-   because hits-to-down is derived from it - so lengths are data, not flavour.
-   Still open: sight range and cone angle, per-species scent sensitivity, flee
-   distance ranges, stalk distances, walk and run speeds, trophy value. These are per-species
-   and want a data file plus panel sliders rather than a guess in code, and
-   the first pass can be invented and then tuned by eye now that there is a
-   dev panel to tune them in.
-4. **How hard the wind masks sound.** That it does is settled; the curve is
-   not. The question that matters is whether a 20 m/s ridge should silence the
-   player completely or merely halve the radius — complete silence makes high
-   ground a free-movement zone and may be too strong, given scent is the thing
-   meant to punish it.
+3. **The species numbers.** ~~Open.~~ **Resolved as a method, 2026-12-03:**
+   Andrew's instruction is "slider panel, you make your best guesses for first
+   pass the user can tweak them if they want", and **trophy value is gone
+   entirely**. So sight range and cone angle, scent sensitivity, flee distance
+   ranges, stalk distances and walk/run speeds are invented here as a first
+   pass and tuned in the panel. Not a question any more — a task, and part of
+   the perception work. Body length stays load-bearing because hits-to-down is
+   derived from it.
+4. ~~**How hard the wind masks sound.**~~ **Answered 2026-12-03: completely.**
+   Silent at full gale. See item 18 above.
 5. **Where the mountain/shore/inland thresholds sit.** 1, 5 and 20 m/s are
    given; what counts as "a mountain" or "the shore" was not. **Largely
    answered by Andrew on 2026-12-03:** two independent gradients, elevation no
@@ -754,26 +803,22 @@ Still genuinely open:
    already windy enough to class as exposed without being a full gale; the
    panel prints both figures so the distinction is visible.
 
-   **What is left is whether that balance feels right.** Open the dev panel,
-   "Wind and exposure": the map, the resolved gale-band altitudes and the three
-   shares are all there for the island on screen, and the sliders move them
-   live. Try several seeds, since a crescent plays as a more exposed island
-   than a round one purely because its arm is narrow — the mechanic working,
-   not a bug. Nothing downstream depends on the exact numbers yet.
+   **Andrew confirmed this balance on 2026-12-03** — "wind balance is good" —
+   so the numbers in `WindParams::default` are settled rather than
+   provisional. The panel still tunes them live if that ever changes.
 
-6. **Which species actually fight which?** "Creatures fight each other" is
-   settled and it drives trophy reassignment, but whether predators also
-   fight each other, and whether a herd defends one of its own, is not. The
-   ceratopsians already "charge when wounded rather than fleeing", so a herd
-   that answers back is in keeping.
-7. **How does the player learn the trophy has been reassigned?** A target
-   dying off-screen and silently becoming a different animal would read as a
-   bug. Probably wants a HUD line, which is a readability issue rather than
-   decoration - see the visuals decision.
-8. **Does water stop a pursuit?** Now that evasion is the trophy hunt's only
-   defence, whether a predator will follow the player into the sea, a lake or
-   a crescent bay decides how good an escape route water is. Steering already
-   scores water as undesirable, so "they will not follow" is nearly free -
-   but it would make every island's coast a safety line, which may be too
-   generous. Lava is the clearer case: it kills the player in 1.5 s too, so
-   skirting it is a real risk rather than a free wall.
+6. ~~**Which species actually fight which?**~~ **Answered 2026-12-03.**
+   Predators are solitary and territorial, herbivores never fight each other,
+   and what a predator fights is prey. So no predator-on-predator combat and
+   no herd that answers back — herds scatter instead, 100 m on proximity and
+   500 m on an attack, regrouping slowly. See items 21 and 23.
+7. ~~**How does the player learn the trophy has been reassigned?**~~
+   **Answered 2026-12-03:** a HUD line, worded `Main Quarry died .. selecting
+   new` or `No trophies available .. survival mode now`. See item 26.
+8. ~~**Does water stop a pursuit?**~~ **Answered 2026-12-03,** and better than
+   either option that was on the table: a lake does not stop one, the ocean
+   does but carries a 1-in-5 chance of being eaten. See item 25.
+
+So the design questions are **closed**. What is open from here is
+implementation detail and tuning, and the one assumption worth confirming is
+in item 25: when the ocean's 1-in-5 roll fires.
