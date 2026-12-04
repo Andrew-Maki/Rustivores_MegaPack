@@ -3,8 +3,12 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-04**. Four things landed, all in M3:
+Last session: **2026-12-04**. Five things landed, all in M3:
 
+- **Weapons.** Semi-auto and double rifles for a survival hunt (pick one,
+  locked), the tranquiliser for a trophy hunt, one round per click, head shots
+  kill outright, the gunfire rule, darts, and bodies that stay down and draw
+  predators. `--shoot-test`. See "Weapons" in section 3.
 - **Herds scatter up to 500 m on an attack and regroup slowly** — the oldest
   unbuilt rule on the list. Verify with `cargo run -- --scatter-test`. See
   "The scatter on an attack" in section 3.
@@ -25,11 +29,12 @@ is the enemy of progress. Game play is more important than aesthetics."** A
 terrain edge case in the scatter (animals boxed into a bowl) was accepted and
 recorded rather than chased.
 
-**Pick up here:** **weapons and the tranquiliser** — the next large piece, and
-two built rules are waiting on it (gunfire pulling predators in, and the whole
-trophy/armoury progression). Carcass visuals and the carnivore's toothed jaw
-are small readability items that can go before or after. Then the corner
-minimap and radar assist, and extraction.
+**Pick up here:** **the session loop** — the hunt types now exist in the
+weapons but nothing ends a hunt: extraction at the drop zone, the trophy
+quarry and its reassignment messages, "hunt and survive" ending when the last
+predator dies, the ocean's 1-in-5 roll. Then the corner minimap and radar
+assist. The carnivore's permanent toothed jaw is a small readability item that
+can go in anywhere.
 
 Previous session, **2026-12-03**, closed **M1 and M2**: the island, the dev
 tuning panel, randomised volcanoes or lakes, lethal lava, four procedural
@@ -115,6 +120,8 @@ Local commits on `main`:
 | `78188be` | Rivals fight or part: 40% of pairs, 65% for T. rex and larger, within 50 m |
 | `377ac2e` | Record the attack scatter and the rival-fight rule |
 | `fc6b25b` | Tree climbing; wounded animals fight back by size, on sight |
+| `dd9cf75` | Record tree climbing, the wounded rule, and Andrew's answers |
+| `70206b5` | Weapons: two rifles, the tranquiliser, gunfire, head shots, bodies |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -155,12 +162,12 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**87** tests — 9 on island generation and its coast field, 13 on the creature's
+**92** tests — 9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
-wind, 8 on perception, 24 on behaviour, predation, carnivore fights, rival
-noticing, the attack scatter, the wounded rule and the tree, 5 on steering, 6
-on the player's gaits and climbing, 7 on synthesised audio and the mix, and 4
-on how the benchmark decides a run passed.
+wind, 8 on perception, 25 on behaviour, predation, carnivore fights, rival
+noticing, the attack scatter, the wounded rule, the tree and gunfire, 5 on
+steering, 6 on the player's gaits and climbing, 4 on weapons, 7 on synthesised
+audio and the mix, and 4 on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -174,7 +181,9 @@ have to go and find one. `--view-creature --bare` is the fast way to look at
 one deliberately.
 
 Controls: `WASD` move, `Shift` tap-to-hurry / hold-to-run, `Ctrl` crouch, `Space` jump,
-`F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc` release mouse.
+`E` climb a tree / climb down, left mouse fire, `R` reload, `Tab` swap hunt
+type (dev only), `F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc`
+release mouse.
 With the panel open, **right-drag to look** — see Input ownership below.
 
 ```sh
@@ -202,6 +211,9 @@ cargo run -- --predation-test  # the kill loop: carnivores against the herd
 cargo run -- --clash-test      # carnivores against each other: fights, retreat, rank
 cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
+cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
+cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle
+cargo run -- --rifle double    # the double rifle for a survival hunt
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -685,6 +697,36 @@ built". What matters for picking it up:
 - **Not built:** climbing makes no noise (the climb is vertical, and noise is
   measured from horizontal speed); trees still do not block sight.
 
+### Weapons
+
+Built 2026-12-04; the rules and Andrew's numbers are in DESIGN.md, "Weapons,
+as built". What matters for picking it up:
+
+- **`src/weapons.rs`.** `Hunt { kind, rifle }` decides the one gun
+  (`Hunt::weapon`); `WeaponParams::gun` turns that into a `Gun` (holds, reload,
+  interval, power, range); `Armoury::tick` / `Armoury::fire` are the pure
+  handling and have a test that clicks each gun dry.
+- **A shot is a `Fire` message**, from the mouse or from `--shoot-test`, so
+  the test goes through exactly the path a click does. A rifle shot also
+  writes `Gunshot`, which the audio and `behaviour::hear_gunfire` read.
+- **The gunfire step is `Behaviour::errand`**, a one-shot destination with a
+  timeout; `gunfire_errand` is the pure arithmetic, and a predator's steps
+  accumulate (ten shots bring it the full 300 m — tested).
+- **Dead or captured animals lose `Creature`, `Behaviour`, `Senses` and their
+  voice** (`creatures::fell`) and gain `Body`, which takes them out of every
+  system at once and lays them on their side. Predator kills used to despawn;
+  now they lie there too.
+- **Hit-testing is four capsules per animal**, skull first. Two bugs
+  `--shoot-test` found and that are worth not re-introducing: ray distance
+  must be to where the ray *enters* a capsule, not its closest approach, or a
+  fat torso wins a head shot; and the dart onset must run from the first
+  dart, or a hunter who keeps firing keeps the animal standing.
+- **Look at the bodies with `--shoot-test --bare`**; it ends by photographing
+  the first kill to `userdata/screenshots/bodies.png`. Without `--bare` a palm
+  is in the way.
+- **Not built:** bullet drop and travel time; any hit region but the head;
+  the trophy count feeding an armoury (M5); a dart or gun model on screen.
+
 ### A mixed roster, which was a refactor and not a feature
 
 Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
@@ -987,8 +1029,9 @@ order:
 
    **This is the one system not verified by looking or listening.** The tests
    cover clipping, loop seams, step variation, surface distinguishability,
-   durations and the bus maths. Whether it *sounds* right is Andrew's call
-   with speakers on — that is the open item.
+   durations and the bus maths. *Heard by Andrew 2026-12-04* — footsteps,
+   fading at the peaks, a Tyrannosaurus call. The gunshot, added the same day,
+   has not been heard yet.
 
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
@@ -1006,14 +1049,18 @@ Then, in the order they unblock each other:
 1. ~~**The 500 m herd scatter on attack, and the slow regroup.**~~ **Done
    2026-12-04** — see section 3.
 2. ~~**Tree climbing.**~~ **Done 2026-12-04** — see "Up a tree" in section 3.
-3. **Weapons and the tranquiliser** — now the next large piece. Two built
-   rules are waiting on them: gunfire pulling predators in (the other half of
-   why two carnivores meet), and the whole trophy/armoury progression. Nothing
-   is blocked on design — DESIGN.md specifies all of it.
-4. **Carcass visuals.** A carcass is currently a position and nothing else,
-   which leaves the most valuable piece of information in the simulation
-   invisible. Small; readability.
-5. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
+3. ~~**Weapons and the tranquiliser.**~~ **Done 2026-12-04** — see "Weapons"
+   in section 3.
+4. ~~**Carcass visuals.**~~ **Done with the weapons**: every kill and capture
+   now leaves the body on its side for the session.
+5. **The session loop** — now the next large piece, and the weapons make it
+   reachable: extraction at the drop zone, a named trophy quarry and its
+   reassignment messages ("Main Quarry died .. selecting new"), "hunt and
+   survive" ending when the last predator dies, death ending the hunt rather
+   than the current respawn, and the ocean's 1-in-5 roll. All specified in
+   DESIGN.md, "A hunt, start to finish".
+6. **The corner minimap and the radar assist** (Bevy UI, per item 33).
+7. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
    skull and jaw are already separate parts with a joint).
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the

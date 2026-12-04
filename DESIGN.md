@@ -1140,6 +1140,43 @@ a loud one where every trigger pull is an invitation. Both fall out of the
 weapon rather than out of a rule telling the player how to behave, which is
 the whole reason to specify tools rather than tactics.
 
+### Weapons, as built (2026-12-04)
+
+Andrew set the default armoury the same day it was built, and changed two
+numbers above in doing so:
+
+| Gun | Holds | Reload | One hit | Hunt |
+| --- | --- | --- | --- | --- |
+| Semi-auto rifle | 20 | 3 s | 1 round | survival |
+| Double rifle | 2 | 3 s, once both are spent | **3 rounds** | survival |
+| Tranquiliser | 2 darts | 3 s for the pair | a dart | trophy |
+
+- **The survival hunter picks one rifle before the hunt and keeps it.** No
+  switching in the field. `--rifle double` until the lodge exists.
+- **One round per click, on every gun.** Faster-firing, heavier-calibre guns
+  are what the lifetime trophy count unlocks later.
+- **The tranquiliser is the double rifle firing darts**, without the power:
+  two loaded, one per click, three seconds to reload the pair. **This
+  replaces the 4 s reload between darts above**, and with it the "eight
+  seconds of committed exposure" for a large capture: two darts can now land
+  within a second of each other, and the large-animal capture is the 4 s
+  onset. The onset runs from the *first* dart, so a hunter who keeps firing
+  does not keep the animal on its feet.
+- **A head shot kills outright**, whatever the size. The first and only hit
+  region in this pass; everywhere else costs the gun's power off the shared
+  health pool.
+- **Shooting from a tree is allowed**, any weapon. A rifle in a tree beats an
+  Allosaurus; a Tyrannosaurus still shakes you out.
+- **A kill the player leaves attracts predators; a capture does not.** The
+  first predator downwind of the body, within the range the wind carries
+  scent there, makes it its carcass and comes to feed — so a careless kill is
+  a feeding site on the walk back. Every kill and capture now leaves the body
+  on its side for the session, which is also the carcass visual.
+- First pass, deliberately: **hitscan, no bullet drop.** Each animal is four
+  capsules — skull, torso, neck, legs — and the HUD has a crosshair.
+- **Survival is the default hunt until the lodge exists**, so the gunfire rule
+  is on show from the first click. `Tab` swaps hunt type during development.
+
 ### Rules common to all three
 
 - **Spawn at the drop point.** `find_drop_zone` already picks one, and the
