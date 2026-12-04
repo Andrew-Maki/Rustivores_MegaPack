@@ -95,6 +95,8 @@ Local commits on `main`:
 | `79236b9` | Attacks: close, warn, charge, bite — and death means something |
 | `159c7e9` | Predation, grazing and carcasses; the wounded rule |
 | `55fe462` | Correct the test count and log the attack and predation commits |
+| `5fbafd3` | Two species on one island: Species becomes a per-animal component |
+| `3f52e90` | A mixed roster of four dinosaurs; a list instead of a pair |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
