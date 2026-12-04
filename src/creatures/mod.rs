@@ -424,6 +424,17 @@ const LARGEST_LENGTH: f32 = 15.0;
 /// directly as hundreds of health.
 const LETHAL_ROUND: f32 = 100.0;
 
+/// The polar-bear line, by nose-to-tail length: below it one round drops an
+/// animal and a wounded one runs rather than fights.
+///
+/// Andrew, 2026-12-04, closing open question 9: "any wounded animal larger
+/// than a polar bear should fight back if it can see its attacker." So it is
+/// neither universal nor a ceratopsian trait: it is size, on the same line
+/// the hit scale already uses.
+pub fn larger_than_a_polar_bear(length: f32) -> bool {
+    length >= POLAR_BEAR_LENGTH
+}
+
 impl Species {
     /// Total nose-to-tail length, which is what the damage and hit scales both
     /// read.
@@ -714,6 +725,7 @@ impl Plugin for CreaturesPlugin {
                     behaviour::strike_the_hunter,
                     behaviour::hunt_the_herd,
                     behaviour::raise_the_alarm,
+                    behaviour::shake_the_tree,
                     animate,
                 )
                     .chain()

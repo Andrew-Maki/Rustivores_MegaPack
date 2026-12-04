@@ -57,6 +57,7 @@ struct CreaturePanel<'w> {
 struct PlayerPanel<'w> {
     params: ResMut<'w, PlayerParams>,
     vitals: ResMut<'w, PlayerVitals>,
+    climb: ResMut<'w, crate::player::ClimbParams>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -1486,6 +1487,40 @@ fn panel_ui(
 
                     ui.add_space(4.0);
                     ui.label(
+                        "a hunter up a tree: anything that came for them stands at the trunk. \
+                         The big ones shake it; the rest wait, then lose interest.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.besiege_distance,
+                        1.0..=30.0,
+                        "stands within",
+                        " m of the trunk",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.shake_length,
+                        2.0..=30.0,
+                        "shakes the tree if at least",
+                        " m long",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.give_up_seconds,
+                        1.0..=300.0,
+                        "otherwise gives up after",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.bored_seconds,
+                        1.0..=600.0,
+                        "and ignores the hunter for",
+                        " s",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label(
                         "steering scores a fan of headings on slope, water, lava and the goal; \
                          no navmesh until compounds",
                     );
@@ -1783,6 +1818,50 @@ fn panel_ui(
                     &mut human.look_sensitivity,
                     0.0002..=0.02,
                     "look sensitivity",
+                );
+
+                ui.add_space(4.0);
+                ui.label(
+                    "trees: E climbs, E climbs down. Perched, nothing bites; a big animal \
+                     shakes you out. Watch it with --climb-test.",
+                );
+                let trees = &mut *movement.climb;
+                slide(ui, &mut trees.reach, 0.5..=8.0, "climb from within", " m");
+                slide(
+                    ui,
+                    &mut trees.perch_height,
+                    2.0..=15.0,
+                    "perch eye height",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut trees.climb_seconds,
+                    0.2..=15.0,
+                    "climb takes",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut trees.descend_seconds,
+                    0.2..=10.0,
+                    "climb down takes",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut trees.shake_seconds,
+                    0.5..=20.0,
+                    "shaken out after",
+                    " s",
+                );
+                slide(ui, &mut trees.fall_damage, 0.0..=100.0, "fall costs", "");
+                slide(
+                    ui,
+                    &mut trees.stunned_seconds,
+                    0.0..=10.0,
+                    "stunned for",
+                    " s",
                 );
 
                 ui.add_space(4.0);

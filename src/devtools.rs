@@ -424,6 +424,38 @@ const SCATTER_TEST_REGROUP_SECONDS: f32 = 30.0;
 /// Give up after this, whatever has happened.
 const SCATTER_TEST_SECONDS: f32 = 200.0;
 
+/// `--climb-test`: the hunter up a tree, against each kind of predator.
+///
+/// Andrew's rule, 2026-12-03: "a hunter can climb a tree to escape, but large
+/// dinos can shake the tree and make you fall out." Two halves, run in turn on
+/// one tree:
+///
+/// 1. **An Allosaurus** comes to the trunk, cannot reach the perch, waits,
+///    gives up and walks away — the tree as an escape.
+/// 2. **A Tyrannosaurus** comes to the trunk and shakes it; the tree sways
+///    before the hunter falls — the tree as a trap, with a telegraph.
+///
+/// The wait is cut to ten seconds for the test, because what is being checked
+/// is that the animal gives up at all.
+#[derive(Resource, Default)]
+struct ClimbTest {
+    /// 0 setting up, 1 the Allosaurus, 2 the Tyrannosaurus.
+    phase: u8,
+    started: f32,
+    reported: f32,
+    tree: Option<crate::world::foliage::TreeSpot>,
+    health_at_start: f32,
+    saw_besieged: bool,
+    saw_give_up: bool,
+    saw_shaking: bool,
+    saw_sway: bool,
+    passed_first: bool,
+}
+
+const CLIMB_TEST_GIVE_UP: f32 = 10.0;
+/// Per half.
+const CLIMB_TEST_SECONDS: f32 = 60.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -446,6 +478,7 @@ pub fn is_automated() -> bool {
         "--predation-test",
         "--clash-test",
         "--scatter-test",
+        "--climb-test",
     ]
     .iter()
     .any(|flag| has_flag(flag))
@@ -918,6 +951,29 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<ScatterTest>()
             .add_systems(Update, scatter_test.after(crate::creatures::Deciding));
+        }
+        if has("--climb-test") {
+            // One of each kind of predator, and nothing for them to hunt
+            // instead of the hunter.
+            app.insert_resource(CreatureParams {
+                roster: vec![
+                    Population {
+                        species: Species::allosaurus(),
+                        count: 1,
+                    },
+                    Population {
+                        species: Species::tyrannosaurus(),
+                        count: 1,
+                    },
+                ],
+                enabled: true,
+            })
+            .insert_resource(BehaviourParams {
+                give_up_seconds: CLIMB_TEST_GIVE_UP,
+                ..default()
+            })
+            .init_resource::<ClimbTest>()
+            .add_systems(Update, climb_test.after(crate::creatures::Deciding));
         }
         if has("--attack-test") {
             app.insert_resource(AttackTest {
@@ -1835,6 +1891,184 @@ fn scatter_test(
         for failure in &failures {
             warn!("--scatter-test: FAIL — {failure}");
         }
+    }
+    exit.write(AppExit::Success);
+}
+
+/// Put the hunter up a tree, send one predator at a time at it, and report.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test drives the climb, the animals and the clock, and judges \
+              against the tree's own sway and the hunter's health"
+)]
+fn climb_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    trees: Res<crate::world::foliage::Trees>,
+    climb_params: Res<crate::player::ClimbParams>,
+    mut climb: ResMut<crate::player::Climb>,
+    vitals: Res<PlayerVitals>,
+    mut state: ResMut<ClimbTest>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: Query<(&mut Transform, &mut Creature, &mut Behaviour, &Species)>,
+    swaying: Query<(&crate::world::foliage::Tree, &Transform), Without<Creature>>,
+) {
+    use crate::player::climb::ClimbState;
+
+    let now = time.elapsed_secs();
+    if now < 1.5 {
+        return;
+    }
+
+    // Stand one predator 35 m from the tree, facing it, and the other far
+    // off where it cannot interfere.
+    let send = |animals: &mut Query<(&mut Transform, &mut Creature, &mut Behaviour, &Species)>,
+                tree: Vec3,
+                rex: bool| {
+        for (mut at, mut creature, mut behaviour, species) in animals.iter_mut() {
+            let is_rex = species.name == "Tyrannosaurus";
+            let spot = if is_rex == rex {
+                tree.xz() + Vec2::new(35.0, 0.0)
+            } else {
+                // Well away, and told to forget the hunter so it stays there.
+                behaviour.ignoring_hunter_for = 600.0;
+                tree.xz() + Vec2::new(-700.0, 0.0)
+            };
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + species.leg_length,
+                spot.y,
+            );
+            if is_rex == rex {
+                // Facing the tree: west, which on the project compass is 270°.
+                creature.heading = 270.0f32.to_radians();
+                behaviour.ignoring_hunter_for = 0.0;
+                behaviour.home = spot;
+            }
+        }
+    };
+
+    if state.phase == 0 {
+        // A tall tree on gentle ground near the middle of the island, with
+        // land 35 m east and 700 m west of it for the two animals to stand on.
+        let usable = |at: Vec2| {
+            field.height_at(at.x, at.y) > 3.0 && 1.0 - field.normal_at(at.x, at.y).y < 0.2
+        };
+        let Some(tree) = trees.0.iter().copied().find(|tree| {
+            let at = tree.base.xz();
+            tree.height >= climb_params.min_tree_height()
+                && at.length() < 900.0
+                && usable(at)
+                && usable(at + Vec2::new(35.0, 0.0))
+                && usable(at + Vec2::new(-700.0, 0.0))
+        }) else {
+            if now > 5.0 {
+                warn!("--climb-test: FAIL — no climbable tree with room around it");
+                exit.write(AppExit::Success);
+            }
+            return;
+        };
+        climb.state = ClimbState::Perched { tree };
+        climb.side = Vec2::X;
+        send(&mut animals, tree.base, false);
+        state.tree = Some(tree);
+        state.health_at_start = vitals.health;
+        state.phase = 1;
+        state.started = now;
+        info!(
+            "--climb-test: hunter perched in a {:.0} m tree at {:.0}, {:.0}; an Allosaurus \
+             35 m off, facing it.",
+            tree.height, tree.base.x, tree.base.z,
+        );
+        return;
+    }
+
+    let Some(tree) = state.tree else {
+        return;
+    };
+    let elapsed = now - state.started;
+
+    for (at, _, behaviour, species) in animals.iter() {
+        let wanted = (species.name == "Tyrannosaurus") == (state.phase == 2);
+        if !wanted {
+            continue;
+        }
+        if behaviour.act == Act::Besiege {
+            state.saw_besieged = true;
+        }
+        if state.phase == 1 && behaviour.ignoring_hunter_for > 0.0 {
+            state.saw_give_up = true;
+        }
+        if elapsed > state.reported + 5.0 {
+            state.reported += 5.0;
+            info!(
+                "--climb-test: t+{elapsed:.0}s  {} {} {:.1} m from the trunk  ·  hunter {:?}, \
+                 health {:.0}, shaken {:.1} s",
+                species.name,
+                behaviour.act.name(),
+                at.translation.xz().distance(tree.base.xz()),
+                climb.state.name(),
+                vitals.health,
+                climb.shaken_for,
+            );
+        }
+    }
+    if climb.shaken_for > 0.0 {
+        state.saw_shaking = true;
+    }
+    if let Ok((planted, now_at)) = swaying.get(tree.entity)
+        && now_at.rotation.angle_between(planted.planted) > 0.01
+    {
+        state.saw_sway = true;
+    }
+
+    if state.phase == 1 {
+        let allosaurus_away = animals
+            .iter()
+            .find(|(.., species)| species.name == "Allosaurus")
+            .is_some_and(|(at, ..)| at.translation.xz().distance(tree.base.xz()) > 30.0);
+        let bitten = vitals.health < state.health_at_start;
+        let done = state.saw_give_up && allosaurus_away;
+        if !done && !bitten && elapsed < CLIMB_TEST_SECONDS {
+            return;
+        }
+        state.passed_first = state.saw_besieged && done && !bitten && climb.perched();
+        info!(
+            "--climb-test: Allosaurus — {} — came to the trunk: {}, bit the hunter: {bitten}, \
+             gave up and left: {done}, hunter still up: {}",
+            if state.passed_first { "PASS" } else { "FAIL" },
+            state.saw_besieged,
+            climb.perched(),
+        );
+        // Back up the tree if anything moved the hunter, then the next one.
+        climb.state = ClimbState::Perched { tree };
+        climb.shaken_for = 0.0;
+        send(&mut animals, tree.base, true);
+        state.phase = 2;
+        state.started = now;
+        state.reported = 0.0;
+        state.saw_besieged = false;
+        info!("--climb-test: now a Tyrannosaurus, 35 m off, facing it.");
+        return;
+    }
+
+    let fell = climb.state == ClimbState::Ground;
+    if !fell && elapsed < CLIMB_TEST_SECONDS {
+        return;
+    }
+    let passed = state.saw_besieged && state.saw_shaking && state.saw_sway && fell;
+    info!(
+        "--climb-test: Tyrannosaurus — {} — came to the trunk: {}, shook it: {}, the tree \
+         swayed first: {}, hunter fell: {fell} after {elapsed:.0} s",
+        if passed { "PASS" } else { "FAIL" },
+        state.saw_besieged,
+        state.saw_shaking,
+        state.saw_sway,
+    );
+    if state.passed_first && passed {
+        info!("--climb-test: PASS — a tree saves you from one and betrays you to the other.");
+    } else {
+        warn!("--climb-test: FAIL");
     }
     exit.write(AppExit::Success);
 }

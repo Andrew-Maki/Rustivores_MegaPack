@@ -68,6 +68,50 @@ impl Default for FoliageParams {
 #[derive(Component)]
 pub struct Foliage;
 
+/// A tree a hunter can climb. On the trunk entity; a palm's crown is its child,
+/// so swaying the trunk sways the whole tree.
+///
+/// Andrew, 2026-12-03: "a hunter can climb a tree to escape, but large dinos
+/// can shake the tree and make you fall out." This is what gives twenty
+/// thousand trees a mechanical job — before it they were scenery that blocked
+/// nothing.
+#[derive(Component, Clone, Copy)]
+pub struct Tree {
+    /// The rotation it was planted with, so a shake can sway about it and
+    /// put it back.
+    pub planted: Quat,
+}
+
+/// One climbable tree, as the player and the creatures need to know it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct TreeSpot {
+    /// Where the trunk meets the ground.
+    pub base: Vec3,
+    /// Top of the tree above `base`.
+    pub height: f32,
+    pub entity: Entity,
+}
+
+/// Every tree on the island, rebuilt with it. A plain list: the player looks
+/// for the nearest one only when they press the climb key, and ten thousand
+/// distance checks once is nothing.
+#[derive(Resource, Default)]
+pub struct Trees(pub Vec<TreeSpot>);
+
+impl Trees {
+    /// The nearest tree within `reach` of `at` that is tall enough to perch
+    /// in at `perch` metres.
+    pub fn climbable_near(&self, at: Vec2, reach: f32, min_height: f32) -> Option<TreeSpot> {
+        self.0
+            .iter()
+            .filter(|tree| tree.height >= min_height)
+            .map(|tree| (tree.base.xz().distance(at), tree))
+            .filter(|(distance, _)| *distance <= reach)
+            .min_by(|a, b| a.0.total_cmp(&b.0))
+            .map(|(_, tree)| *tree)
+    }
+}
+
 /// What a scatter pass produced, for the dev panel's readout.
 #[derive(Clone, Copy, Default)]
 pub struct ScatterStats {
@@ -89,9 +133,14 @@ pub struct FoliagePlugin;
 
 impl Plugin for FoliagePlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<FoliageParams>();
+        app.init_resource::<FoliageParams>()
+            .init_resource::<Trees>();
     }
 }
+
+/// Conifer variants, height and radius. Named because the height is also how
+/// tall the tree is to climb.
+const CONIFER_SIZES: [(f32, f32); 3] = [(11.0, 2.5), (14.0, 3.0), (17.0, 3.4)];
 
 /// Scatter vegetation over a freshly generated heightfield. Called by the world
 /// builder rather than registered as a system, so a rebuild gets a forest that
@@ -105,7 +154,9 @@ pub(super) fn scatter(
     terrain: &TerrainParams,
     params: &FoliageParams,
     drop_zone: Vec3,
+    trees: &mut Vec<TreeSpot>,
 ) -> ScatterStats {
+    trees.clear();
     // --- Mesh variants ---
     let palms: Vec<PalmVariant> = [7.5_f32, 9.5, 11.5, 13.5]
         .iter()
@@ -120,7 +171,7 @@ pub(super) fn scatter(
         })
         .collect();
 
-    let conifers: Vec<Handle<Mesh>> = [(11.0, 2.5), (14.0, 3.0), (17.0, 3.4)]
+    let conifers: Vec<Handle<Mesh>> = CONIFER_SIZES
         .iter()
         .map(|&(h, r)| meshes.add(plants::conifer(h, r, 3)))
         .collect();
@@ -209,41 +260,57 @@ pub(super) fn scatter(
             if y < params.palm_max_altitude + blend {
                 let variant = &palms[(pick as usize) % palms.len()];
 
-                commands.spawn((
-                    Mesh3d(variant.trunk.clone()),
-                    MeshMaterial3d(bark.clone()),
-                    Transform {
-                        translation: ground,
-                        rotation: yaw,
-                        scale: Vec3::splat(scale),
-                    },
-                    Foliage,
-                    WorldEntity,
-                ));
-                commands.spawn((
-                    Mesh3d(variant.crown.clone()),
-                    MeshMaterial3d(frond.clone()),
-                    Transform {
-                        translation: ground + yaw * (variant.top * scale),
-                        rotation: yaw,
-                        scale: Vec3::splat(scale),
-                    },
-                    Foliage,
-                    WorldEntity,
-                ));
+                // The crown is a child of the trunk, sitting at the trunk's
+                // top in the trunk's own frame — which is what the old
+                // world-space placement worked out by hand — so a shake moves
+                // both as one tree.
+                let trunk = commands
+                    .spawn((
+                        Mesh3d(variant.trunk.clone()),
+                        MeshMaterial3d(bark.clone()),
+                        Transform {
+                            translation: ground,
+                            rotation: yaw,
+                            scale: Vec3::splat(scale),
+                        },
+                        Tree { planted: yaw },
+                        Foliage,
+                        WorldEntity,
+                    ))
+                    .with_child((
+                        Mesh3d(variant.crown.clone()),
+                        MeshMaterial3d(frond.clone()),
+                        Transform::from_translation(variant.top),
+                        Foliage,
+                    ))
+                    .id();
+                trees.push(TreeSpot {
+                    base: ground,
+                    height: variant.top.y * scale,
+                    entity: trunk,
+                });
                 stats.palms += 1;
             } else {
-                commands.spawn((
-                    Mesh3d(conifers[(pick as usize) % conifers.len()].clone()),
-                    MeshMaterial3d(needles.clone()),
-                    Transform {
-                        translation: ground,
-                        rotation: yaw,
-                        scale: Vec3::splat(scale),
-                    },
-                    Foliage,
-                    WorldEntity,
-                ));
+                let variant = (pick as usize) % conifers.len();
+                let trunk = commands
+                    .spawn((
+                        Mesh3d(conifers[variant].clone()),
+                        MeshMaterial3d(needles.clone()),
+                        Transform {
+                            translation: ground,
+                            rotation: yaw,
+                            scale: Vec3::splat(scale),
+                        },
+                        Tree { planted: yaw },
+                        Foliage,
+                        WorldEntity,
+                    ))
+                    .id();
+                trees.push(TreeSpot {
+                    base: ground,
+                    height: CONIFER_SIZES[variant].0 * scale,
+                    entity: trunk,
+                });
                 stats.conifers += 1;
             }
         }

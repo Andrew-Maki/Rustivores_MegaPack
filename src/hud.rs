@@ -10,7 +10,8 @@ use bevy::prelude::*;
 use bevy::render::renderer::RenderAdapterInfo;
 
 use crate::perception::HunterSignals;
-use crate::player::{Player, PlayerParams, PlayerVitals};
+use crate::player::climb::ClimbState;
+use crate::player::{Climb, ClimbParams, Player, PlayerParams, PlayerVitals};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::terrain::surface_name;
 use crate::world::wind::{Wind, WindParams, compass_name};
@@ -57,6 +58,8 @@ fn update_hud(
     wind: Res<Wind>,
     wind_params: Res<WindParams>,
     signals: Res<HunterSignals>,
+    climb: Res<Climb>,
+    climb_params: Res<ClimbParams>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
@@ -151,8 +154,32 @@ fn update_hud(
         ));
     }
 
+    // Up a tree, and above all whether it is being shaken. The sway is the
+    // telegraph in the world; this is the same warning where the player is
+    // already looking, because the fall is the worst thing that can happen
+    // short of a bite.
+    let climb_line = match climb.state {
+        ClimbState::Ground if climb.stunned_for > 0.0 => {
+            Some("*** SHAKEN OUT — STUNNED ***".to_string())
+        }
+        ClimbState::Ground => None,
+        ClimbState::Climbing { t, .. } => Some(format!("climbing {:>3.0}%", t * 100.0)),
+        ClimbState::Descending { t, .. } => Some(format!("climbing down {:>3.0}%", t * 100.0)),
+        ClimbState::Perched { .. } if climb.shaken_for > 0.0 => Some(format!(
+            "UP A TREE   *** THE TREE IS SHAKING {:>3.0}% ***",
+            climb.shaken_for / climb_params.shake_seconds.max(0.1) * 100.0,
+        )),
+        ClimbState::Perched { .. } => {
+            Some("UP A TREE — out of reach.  E to climb down".to_string())
+        }
+    };
+    if let Some(line) = climb_line {
+        out.push_str(&line);
+        out.push('\n');
+    }
+
     out.push_str(
-        "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   \
+        "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   E climb   \
          F1 dev panel   Esc release mouse",
     );
 

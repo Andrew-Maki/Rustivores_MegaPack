@@ -116,6 +116,11 @@ pub enum Act {
     /// not), and the dev panel has to tell "out of position" from "recovering
     /// from an attack", because only the second says something happened.
     Regroup,
+    /// At the foot of the tree the hunter has climbed. Standing — and, if it
+    /// is big enough, shaking the trunk until they fall
+    /// ([`shake_the_tree`]). One that is not gives up after
+    /// [`BehaviourParams::give_up_seconds`] and loses interest.
+    Besiege,
 }
 
 impl Act {
@@ -132,6 +137,7 @@ impl Act {
             Act::Threaten => "threatening",
             Act::Charge => "charging",
             Act::Regroup => "regrouping",
+            Act::Besiege => "at the tree",
         }
     }
 
@@ -152,6 +158,10 @@ impl Act {
             // Standing its ground. The whole point of the warning is that it
             // is not closing while it gives it.
             Act::Threaten => 0.0,
+            // Planted at the trunk. A charge that kept going would orbit the
+            // tree — the same turn-circle trap two fighting Tyrannosaurus fell
+            // into — and nothing shakes a tree while running past it.
+            Act::Besiege => 0.0,
             Act::Idle | Act::Regroup => species.walk_speed,
             Act::Withdraw => species.walk_speed * 1.2,
             Act::Investigate => species.walk_speed * 1.3,
@@ -416,6 +426,13 @@ pub struct Behaviour {
     /// rest of its six seconds running away from wherever the player had last
     /// been, which could be straight back towards the Allosaurus.
     pub fled_from: Option<Vec2>,
+    /// Seconds spent at the foot of the hunter's tree without being able to
+    /// do anything about it.
+    pub besieged_for: f32,
+    /// Seconds left of having lost interest in the hunter. While it runs the
+    /// animal behaves as though it had never noticed them — which is how a
+    /// tree ends a chase rather than merely pausing it.
+    pub ignoring_hunter_for: f32,
 }
 
 /// How much of a quarry's own length counts towards a biter's reach.
@@ -581,6 +598,8 @@ impl Behaviour {
             scatter: Scatter::Settled,
             scatter_roll: unit(hash3(0x5CA7_7E12, index, 0x500)),
             fled_from: None,
+            besieged_for: 0.0,
+            ignoring_hunter_for: 0.0,
         }
     }
 
@@ -779,6 +798,24 @@ pub struct BehaviourParams {
     /// starts back — and it starts this wait over every time something else
     /// frightens it. That reset is "once the danger has gone", as a rule.
     pub settle_seconds: f32,
+
+    // --- A hunter up a tree ---
+    /// How close to the trunk an animal comes before it stops and stands
+    /// there. Measured hip to trunk, so a little more than nose to bark.
+    pub besiege_distance: f32,
+    /// Nose-to-tail length from which an animal **shakes** the tree rather
+    /// than waiting under it. Andrew: "large dinos can shake the tree". Just
+    /// under the Tyrannosaurus's 12.5 m, so it and anything larger shakes,
+    /// and the Allosaurus — DESIGN.md's example of what a tree saves you
+    /// from — does not.
+    pub shake_length: f32,
+    /// How long an animal that cannot shake the tree waits under it before
+    /// losing interest. Without this a tree is a prison: the player is safe
+    /// for ever and can never come down.
+    pub give_up_seconds: f32,
+    /// And how long it then ignores the hunter for — long enough to wander
+    /// well away, so that climbing down is a real choice and not a trap.
+    pub bored_seconds: f32,
     pub enabled: bool,
 }
 
@@ -843,6 +880,10 @@ impl Default for BehaviourParams {
             // region is something the player can find and read, quick enough
             // that one early kill does not strip the island for the session.
             settle_seconds: 45.0,
+            besiege_distance: 6.0,
+            shake_length: 12.0,
+            give_up_seconds: 25.0,
+            bored_seconds: 60.0,
             enabled: true,
         }
     }
@@ -990,18 +1031,57 @@ pub fn decide_and_move(
                 super::steering::escape_routes(&field, &hazard, &steering, here, threat.at)
             });
 
+        // Lost interest in the hunter, after waiting under a tree it could not
+        // shake. It behaves as though it had never noticed them — unless they
+        // come down and walk up to it, which is too close to ignore.
+        behaviour.ignoring_hunter_for = (behaviour.ignoring_hunter_for - dt).max(0.0);
+        if behaviour.ignoring_hunter_for > 0.0
+            && signals.present
+            && !signals.treed
+            && here.distance(signals.eye.xz()) < params.threaten_distance
+        {
+            behaviour.ignoring_hunter_for = 0.0;
+        }
+        let blind = Senses::default();
+        let absent = HunterSignals::default();
+        let (senses_now, signals_now) = if behaviour.ignoring_hunter_for > 0.0 {
+            (&blind, &absent)
+        } else {
+            (senses, &*signals)
+        };
+
         let (act, goal) = choose(
             &params,
             &me,
             species.temperament,
             &behaviour,
-            senses,
-            &signals,
+            senses_now,
+            signals_now,
             &others,
             species.senses.sight_range,
             health.fraction(),
             escapes,
         );
+
+        // Waiting under a tree. One that can shake it keeps at it; one that
+        // cannot gives up, which is what makes a tree an escape and not a
+        // prison.
+        if act == Act::Besiege {
+            behaviour.besieged_for += dt;
+            if species.total_length() < params.shake_length
+                && behaviour.besieged_for >= params.give_up_seconds
+            {
+                info!(
+                    "A {} gives up on the hunter up the tree and wanders off",
+                    species.name
+                );
+                behaviour.besieged_for = 0.0;
+                behaviour.ignoring_hunter_for = params.bored_seconds;
+                behaviour.warned = false;
+            }
+        } else {
+            behaviour.besieged_for = 0.0;
+        }
 
         // Starting a warning sets its clock, and finishing one is what earns
         // the right to charge.
@@ -1161,6 +1241,11 @@ pub fn strike_the_hunter(
     mut attackers: Query<(&Transform, &mut Behaviour, &Senses, &Species)>,
 ) {
     if !signals.present || vitals.health <= 0.0 {
+        return;
+    }
+    // Up a tree, nothing bites. On the way up or down, the 3D reach below
+    // decides — the climb is the exposed part.
+    if signals.treed {
         return;
     }
 
@@ -1539,6 +1624,46 @@ pub fn raise_the_alarm(
     }
 }
 
+/// A big animal at the foot of the hunter's tree shakes it, until they fall.
+///
+/// Andrew, 2026-12-03: "large dinos can shake the tree and make you fall out."
+/// The shake builds over [`ClimbParams::shake_seconds`](crate::player::ClimbParams)
+/// and the tree visibly sways harder as it does, so the fall is something the
+/// player watches coming; with nothing shaking, it eases off again. What it
+/// leaves them is the worst position in the game — on the ground, hurt and
+/// stunned, at the feet of the animal that put them there — which is why the
+/// right answer to a Tyrannosaurus is never the tree.
+pub fn shake_the_tree(
+    time: Res<Time>,
+    params: Res<BehaviourParams>,
+    climb_params: Res<crate::player::ClimbParams>,
+    signals: Res<HunterSignals>,
+    mut climb: ResMut<crate::player::Climb>,
+    mut vitals: ResMut<PlayerVitals>,
+    animals: Query<(&Behaviour, &Species)>,
+) {
+    let dt = time.delta_secs();
+    if !signals.treed {
+        return;
+    }
+    let shaking = animals.iter().find(|(behaviour, species)| {
+        behaviour.act == Act::Besiege && species.total_length() >= params.shake_length
+    });
+
+    match shaking {
+        Some((_, species)) => {
+            if climb.shaken_for <= 0.0 {
+                warn!("A {} is shaking the tree", species.name);
+            }
+            climb.shaken_for += dt;
+            if climb.shaken_for >= climb_params.shake_seconds {
+                climb.shaken_out(&climb_params, &mut vitals);
+            }
+        }
+        None => climb.shaken_for = (climb.shaken_for - dt).max(0.0),
+    }
+}
+
 /// Score the options and take the best. The whole of the behaviour rules.
 ///
 /// Returns the act and the goal that serves it. Written as an ordered set of
@@ -1650,20 +1775,52 @@ fn choose(
 
     // --- Wounded ---
     //
-    // DESIGN.md: any wounded creature attacks, herbivores included, and only
-    // while it can see or smell the hunter. So this is scored *above* a
-    // herbivore's flight and below a predator's charge, and it is the one
-    // thing that makes a benign animal dangerous.
+    // Andrew, 2026-12-04, closing open question 9: "any wounded animal larger
+    // than a polar bear should fight back if it can see its attacker." So:
+    //
+    // * **Size decides, not species.** Above the polar-bear line every
+    //   wounded animal, herbivores included, comes for you. Below it, it
+    //   runs — the same line the hit scale uses, so "one round drops it" and
+    //   "it will not turn on you" are the same animals.
+    // * **Sight, not scent.** Narrower than the see-or-smell rule this
+    //   replaced: a wounded animal that can only smell you does not charge.
+    //   A predator still stalks on scent for its own reasons; what changes is
+    //   that a wounded *herbivore* downwind of you is no threat until it
+    //   turns and sees you.
+    //
+    // Scored above a herbivore's flight and below a predator's committed
+    // charge.
     if behaviour.wounded()
-        && senses.can_place_hunter()
         && let Some(hunter) = hunter
     {
         let range = here.distance(hunter);
-        if range <= params.threaten_distance {
-            consider(8.5, Act::Charge, Goal::Approach(hunter));
-        } else {
-            consider(6.5, Act::Stalk, Goal::Approach(hunter));
+        if crate::creatures::larger_than_a_polar_bear(me.length) {
+            if senses.sees {
+                if range <= params.threaten_distance {
+                    consider(8.5, Act::Charge, Goal::Approach(hunter));
+                } else {
+                    consider(6.5, Act::Stalk, Goal::Approach(hunter));
+                }
+            }
+        } else if senses.can_place_hunter() {
+            consider(6.5, Act::Flee, Goal::Avoid(hunter));
         }
+    }
+
+    // --- The hunter up a tree ---
+    //
+    // Anything that came for them stops at the trunk and stands there. A big
+    // one shakes it ([`shake_the_tree`]); anything else waits, and gives up
+    // after `give_up_seconds`. Above every other option, because an animal
+    // with its quarry treed in front of it is not doing anything else.
+    let comes_for_the_hunter = temperament == Temperament::Dangerous
+        || (behaviour.wounded() && crate::creatures::larger_than_a_polar_bear(me.length));
+    if signals.treed
+        && comes_for_the_hunter
+        && senses.can_place_hunter()
+        && here.distance(signals.tree_base) <= params.besiege_distance
+    {
+        consider(9.5, Act::Besiege, Goal::Approach(signals.tree_base));
     }
 
     match temperament {
@@ -2016,6 +2173,7 @@ pub struct Activity {
     pub grazing: usize,
     pub feeding: usize,
     pub regrouping: usize,
+    pub besieging: usize,
 }
 
 impl Activity {
@@ -2034,6 +2192,7 @@ impl Activity {
                 Act::Graze => tally.grazing += 1,
                 Act::Feed => tally.feeding += 1,
                 Act::Regroup => tally.regrouping += 1,
+                Act::Besiege => tally.besieging += 1,
             }
         }
         tally
@@ -2053,6 +2212,7 @@ impl Activity {
             ("grazing", self.grazing),
             ("feeding", self.feeding),
             ("regrouping", self.regrouping),
+            ("at the tree", self.besieging),
         ];
         let active: Vec<String> = counts
             .iter()
@@ -2280,6 +2440,113 @@ mod tests {
             120.0,
         );
         assert_eq!(goal, Goal::Avoid(hunter));
+    }
+
+    /// **Larger than a polar bear and it sees you: it fights back. Smaller,
+    /// it runs. Smell alone is not enough.** Andrew, 2026-12-04, closing open
+    /// question 9.
+    #[test]
+    fn a_wounded_animal_fights_back_by_size_and_only_on_sight() {
+        let params = BehaviourParams::default();
+        let here = Vec2::ZERO;
+        let hunter = Vec2::new(6.0, 0.0);
+        let mut behaviour = individual(&params, here);
+        behaviour.wounded_for = params.wounded_seconds;
+        let wounded = |length: f32, sensed: &Senses| {
+            let me = Neighbour {
+                at: here,
+                length,
+                dangerous: false,
+                kind: Neighbour::kind_of("Subject"),
+                id: 0,
+                noticed: false,
+            };
+            choose(
+                &params,
+                &me,
+                Temperament::Benign,
+                &behaviour,
+                sensed,
+                &hunter_at(hunter),
+                &[],
+                120.0,
+                0.4,
+                usize::MAX,
+            )
+        };
+
+        let seen = senses(false, false, true, hunter);
+        let smelled = senses(true, false, false, hunter);
+
+        let (act, goal) = wounded(9.0, &seen);
+        assert_eq!(act, Act::Charge, "a big wounded animal that sees you comes");
+        assert_eq!(goal, Goal::Approach(hunter));
+
+        let (act, _) = wounded(9.0, &smelled);
+        assert_ne!(act, Act::Charge, "smelling you is not seeing its attacker");
+
+        let (act, goal) = wounded(2.0, &seen);
+        assert_eq!(
+            act,
+            Act::Flee,
+            "below polar-bear size a wounded animal runs"
+        );
+        assert_eq!(goal, Goal::Avoid(hunter));
+    }
+
+    /// Up a tree: a predator that has come for you stops at the trunk and
+    /// stands there; a herbivore minding its own business does not.
+    #[test]
+    fn a_predator_stops_at_the_foot_of_the_hunters_tree() {
+        let params = BehaviourParams::default();
+        let tree = Vec2::new(4.0, 0.0);
+        let mut treed = hunter_at(tree);
+        treed.eye.y = 6.0;
+        treed.treed = true;
+        treed.tree_base = tree;
+        let behaviour = individual(&params, Vec2::ZERO);
+        let seen = senses(false, false, true, tree);
+
+        let (act, goal) = decide(
+            &params,
+            Temperament::Dangerous,
+            Vec2::ZERO,
+            &behaviour,
+            &seen,
+            &treed,
+            &[],
+            &[],
+            120.0,
+        );
+        assert_eq!(act, Act::Besiege);
+        assert_eq!(goal, Goal::Approach(tree));
+        assert_eq!(
+            Act::Besiege.speed(&Species::tyrannosaurus()),
+            0.0,
+            "and it has to stand there, or it orbits the trunk",
+        );
+
+        let (act, _) = decide(
+            &params,
+            Temperament::Benign,
+            Vec2::ZERO,
+            &behaviour,
+            &seen,
+            &treed,
+            &[],
+            &[],
+            120.0,
+        );
+        assert_ne!(
+            act,
+            Act::Besiege,
+            "an unhurt herbivore has no business there"
+        );
+
+        // The rule that makes the tree mean something: the animals that can
+        // shake it are the big ones, and the Allosaurus is not one of them.
+        assert!(Species::tyrannosaurus().total_length() >= params.shake_length);
+        assert!(Species::allosaurus().total_length() < params.shake_length);
     }
 
     /// A predator that has lost the hunter goes to where they were, rather

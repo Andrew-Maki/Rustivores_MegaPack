@@ -16,6 +16,9 @@ use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
 use crate::world::volcano::{LavaHazard, LavaParams};
 
+pub mod climb;
+pub use climb::{Climb, ClimbParams};
+
 /// Movement and look feel, exposed for the dev panel.
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
@@ -193,6 +196,8 @@ impl Plugin for PlayerPlugin {
         app.init_resource::<PlayerParams>()
             .init_resource::<UiFocus>()
             .init_resource::<PlayerVitals>()
+            .init_resource::<ClimbParams>()
+            .init_resource::<Climb>()
             // PostStartup so the world builder has run and we can pick a spawn
             // point that is actually on dry land.
             .add_systems(PostStartup, spawn_player)
@@ -203,6 +208,8 @@ impl Plugin for PlayerPlugin {
                     toggle_cursor,
                     look,
                     movement,
+                    climb::climb_trees,
+                    climb::sway_the_tree,
                     burn_in_lava,
                     reposition_to_drop_zone,
                 )
@@ -307,6 +314,12 @@ fn look(
     transform.rotation = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the controller reads the keys, the clock, its numbers, the \
+              ground, the UI's claim on the keyboard and whether a climb has \
+              the player, and moves them"
+)]
 fn movement(
     keys: Res<ButtonInput<KeyCode>>,
     time: Res<Time>,
@@ -314,10 +327,17 @@ fn movement(
     terrain: Res<TerrainParams>,
     field: Res<Heightfield>,
     focus: Res<UiFocus>,
+    climb: Res<Climb>,
     player: Single<(&mut Player, &mut Transform)>,
 ) {
     let (mut player, mut transform) = player.into_inner();
     let dt = time.delta_secs();
+
+    // Up a tree, or lying stunned at the foot of one: the climb owns the
+    // player's position. Noclip still works, as an escape hatch for testing.
+    if climb.holds_the_player() && !player.noclip {
+        return;
+    }
 
     // Movement keys keep working with the cursor released, so the island can be
     // walked and flown while the dev panel is open. They only stand down when a

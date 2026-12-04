@@ -222,6 +222,12 @@ pub struct HunterSignals {
     /// How far their footsteps carry, before per-species sensitivity. Zero
     /// when moving slowly, and zero in a full gale.
     pub noise_radius: f32,
+    /// Perched up a tree, where nothing can bite. Animals still see and smell
+    /// the hunter up there — a tree hides nobody — but what they can *do*
+    /// about it changes: wait below, or shake.
+    pub treed: bool,
+    /// The foot of that tree, when `treed`.
+    pub tree_base: Vec2,
     /// Previous frame's position, for the speed measurement.
     last_eye: Vec3,
 }
@@ -322,6 +328,7 @@ fn measure_hunter(
     wind: Res<WindParams>,
     field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
+    climb: Res<crate::player::Climb>,
     player: Option<Single<&Transform, With<Player>>>,
 ) {
     let Some(player) = player else {
@@ -357,6 +364,8 @@ fn measure_hunter(
         wind_speed,
         scent_range: wind.scent_range(wind_speed),
         noise_radius: footstep_radius(&perception, &wind, speed, surface.noisiness(), wind_speed),
+        treed: climb.perched(),
+        tree_base: climb.tree().map_or(Vec2::ZERO, |tree| tree.base.xz()),
         last_eye: eye,
     };
 }
