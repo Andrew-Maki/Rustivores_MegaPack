@@ -3,9 +3,15 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-04**. Six things landed, and with them **a hunt is now
+Last session: **2026-12-04**. Seven things landed, and with them **a hunt is now
 playable from drop to departure**:
 
+- **The corner minimap and the radar assist** (`86fc49d`), the last large
+  piece of M3. Turns with the hunter, 600 m across, `M` for the whole island,
+  `F2` for the radar (off by default, saved to `userdata/assists.ron`), which
+  adds what each animal knows of you. **The obelisk is always on it**, a square
+  beacon pinned to the rim when out of
+  range — Andrew asked for that explicitly. See "The minimap" in section 3.
 - **The session loop.** An obelisk at the drop zone calls a ship: survive 15 s,
   step into the tractor beam, extracted. Death ends the hunt with a summary,
   and `Enter` starts a new one. A trophy hunt names a random species; the
@@ -35,11 +41,22 @@ is the enemy of progress. Game play is more important than aesthetics."** A
 terrain edge case in the scatter (animals boxed into a bowl) was accepted and
 recorded rather than chased.
 
-**Pick up here:** **the corner minimap and the radar assist** (Bevy UI, per
-item 33), which is the last large piece of M3. Small items that can go in
-anywhere: the carnivore's permanent toothed jaw (readability), predators
-following the hunter into a lake (DESIGN.md says they do; steering still
-avoids all water), and climbing making some noise.
+**Pick up here — three small loose ends of the minimap, then on:**
+
+1. **Look at the obelisk pinned to the rim.** Not yet seen on screen: every
+   screenshot so far had it within 300 m. Walk or noclip (`F8`) well away
+   from the drop zone with `--radar`, `F12`, and check it sits on the map's
+   edge pointing home.
+2. **A radar checkbox in the dev panel**, calling `MapParams::save` on change.
+   `panel_ui` is at Bevy's 16-parameter cap — put `MapParams` inside the
+   existing `PlayerPanel` SystemParam bundle, do not add a parameter.
+3. **`M map` and `F2 radar` on the HUD's controls line** (`hud.rs`). Both
+   keys work; nothing tells the player they exist.
+
+Then the small items that can go in anywhere: the carnivore's permanent
+toothed jaw (readability), predators following the hunter into a lake
+(DESIGN.md says they do; steering still avoids all water), and climbing making
+some noise.
 
 Previous session, **2026-12-03**, closed **M1 and M2**: the island, the dev
 tuning panel, randomised volcanoes or lakes, lethal lava, four procedural
@@ -130,6 +147,8 @@ Local commits on `main`:
 | `6706ef2` | Record the weapons as built |
 | `19381a1` | Double rifle and tranquiliser: 4 s to reload a pair |
 | `027df81` | The session loop: obelisk and ship, death ends the hunt, quarry, the sea |
+| `428cf2b` | Record the session loop as built |
+| `86fc49d` | Minimap: turns with the hunter, `M` island view, `F2` radar, obelisk beacon |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -137,7 +156,8 @@ Local commits on `main`:
 "nothing is pushed until all three settings play" decision, which is still
 recorded in DESIGN.md's locked decisions with the date it changed. Commit
 locally freely; **ask before pushing**. Pushed through `f8a9f8b` on 2026-12-03
-at Andrew's go-ahead; the perception commit after it is local.
+and through the minimap and these notes on 2026-12-04, both at Andrew's
+go-ahead.
 
 **`cargo fmt --check` is now part of the routine**, decided 2026-12-03: the
 whole repo was reformatted once in `e88afee` and the check is clean. Run it
@@ -170,7 +190,8 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**94** tests — 9 on island generation and its coast field, 13 on the creature's
+**96** tests — the two newest on the minimap's compass and its water colour —
+9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
 wind, 8 on perception, 25 on behaviour, predation, carnivore fights, rival
 noticing, the attack scatter, the wounded rule, the tree and gunfire, 5 on
@@ -192,8 +213,9 @@ one deliberately.
 Controls: `WASD` move, `Shift` tap-to-hurry / hold-to-run, `Ctrl` crouch, `Space` jump,
 `E` climb a tree / climb down / call the ship at the obelisk, left mouse fire,
 `R` reload, `F` finish the hunt after capturing the quarry, `Enter` a new hunt
-after one ends, `Tab` swap hunt type (dev only), `F8` noclip flight, `F1` dev
-panel, `F12` screenshot, `Esc` release mouse.
+after one ends, `M` minimap local / whole island, `F2` radar assist on/off,
+`Tab` swap hunt type (dev only), `F8` noclip flight, `F1` dev panel, `F12`
+screenshot, `Esc` release mouse.
 With the panel open, **right-drag to look** — see Input ownership below.
 
 ```sh
@@ -226,7 +248,14 @@ cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, e
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
 cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle
 cargo run -- --rifle double    # the double rifle for a survival hunt
+cargo run -- --shot --radar    # radar assist on for this run only, not saved
+cargo run -- --shot --view-volcano --map island  # start in the whole-island map
 ```
+
+`--shot --view-volcano --map island` is the check that **the map turns the
+right way**: the camera faces the volcano, so the volcano must be straight up
+from the hunter's marker. A mirrored rotation looks entirely plausible from
+anywhere else.
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
 upwind, downwind, in front of and behind one animal and reports PASS or FAIL
@@ -370,6 +399,9 @@ src/
   devtools.rs          screenshots, benchmark, self-driving verification flags
   settings.rs          quality presets, adapter auto-detection, RON persistence
   hud.rs               fps / adapter / position / surface / wind / noise readout
+  map.rs               corner minimap, the whole-island view, the radar assist
+  session.rs           the hunt: obelisk and ship, endings, quarry, the sea
+  weapons.rs           rifles, the tranquiliser, hit-testing, gunfire
   audio/
     mod.rs             the mix; wind muffles everything and makes no sound,
                        the player's footfalls, the animals' feet and voices
@@ -766,6 +798,43 @@ matters for picking it up:
   sign. `hud::glyph_safe` swaps them on the way to the screen; the summary
   screen showed boxes until it did.
 
+### The minimap
+
+Built 2026-12-04, Andrew's calls the same day: show every animal for now,
+turn with the player, ~600 m local with `M` for the whole island, and the
+radar on `F2` plus a panel control, saved, off by default. What matters for
+picking it up:
+
+- **`src/map.rs`, Bevy UI, no egui** (item 33). A 512² island texture painted
+  once per build straight from the heightfield (`paint_the_island`,
+  `map_colour`), inside a pivot node that rotates, with a pool of `MARKS`
+  (72) marker nodes reused every frame.
+- **Up is the way the camera faces**, read off `transform.forward()` through
+  `facing_bearing`, which goes through the project compass (north +Z). Do not
+  use `Player::yaw` — yaw 0 faces −Z, a different convention, and the test
+  `facing_bearing_uses_the_project_compass` exists because of that.
+  `UiTransform` rotation is **clockwise**, so the pivot is
+  `Rot2::radians(-bearing)`. Verified by screenshot facing the volcano.
+- **The obelisk has the last slot in the pool to itself**, so it always shows
+  and draws on top however crowded the island gets. Square, not round, so it
+  is never mistaken for an animal. In the local view it is clamped to a
+  circle inside the frame — a circle, because the frame rotates and a corner
+  would carry it outside. **The rim clamp has not been seen on screen yet.**
+- **Always shown:** the hunter, the obelisk, bodies, and **every living
+  animal** (red and larger for dangerous, sand for benign) — Andrew's "show
+  all animals for now". When the minimap becomes loadout-earned gear in M5,
+  this is the line that changes.
+- **The radar adds what the animals know**, not where they are: a ring round
+  each animal (white sees, orange smells, yellow hears — the same `Senses`
+  the dev panel's wind map draws), the scent trail downwind to the current
+  scent range, and the noise ring. Rings are suppressed once the hunt is over.
+- **`MapParams` saves to `userdata/assists.ron`, not `settings.ron`**, because
+  an assist is the player's choice, not a quality preset. `--radar` turns it
+  on for one run without touching the file.
+- **Not built:** the dev-panel checkbox and the HUD hint (see "Pick up here"),
+  and the loadout-earned contact fidelity DESIGN.md describes for the minimap
+  as gear — that is M5's armoury.
+
 ### A mixed roster, which was a refactor and not a feature
 
 Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
@@ -1094,8 +1163,9 @@ Then, in the order they unblock each other:
    now leaves the body on its side for the session.
 5. ~~**The session loop.**~~ **Done 2026-12-04** — see "The session loop" in
    section 3.
-6. **The corner minimap and the radar assist** (Bevy UI, per item 33) — now
-   the next large piece.
+6. ~~**The corner minimap and the radar assist.**~~ **Done 2026-12-04** — see
+   "The minimap" in section 3. Three loose ends are listed at the top of this
+   file.
 7. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
    skull and jaw are already separate parts with a joint).
 

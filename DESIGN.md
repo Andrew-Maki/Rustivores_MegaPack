@@ -1738,6 +1738,35 @@ Lands with the **corner minimap in M3**. It is not on M2's path, and it is
 worth more once the animals actually react to being detected — a radar of
 animals that do nothing teaches nothing.
 
+#### The minimap and the radar, as built (2026-12-04)
+
+Andrew's calls the same day, asked before building: **show all animals for
+now**; the map **turns with the player**; **~600 m** local view with **`M`**
+for the whole island; the radar on **`F2` plus a panel control, saved, off by
+default**. Later, unprompted: **the obelisk must always be on the map.**
+
+- **Always shown:** the hunter (centre, pointing up), the obelisk, bodies, and
+  every living animal — dangerous ones red and larger. **This is an interim
+  departure from the table above**, at Andrew's instruction: until the M5
+  armoury exists there is no detection gear to earn contacts with, so the
+  minimap shows everything. When the gear lands, this is the line that changes.
+- **The radar adds what the animals know**, as designed above: a ring per
+  animal (white sees, orange smells, yellow hears), the scent trail downwind
+  out to the current scent range, and the noise ring for the current gait.
+  The rings go off once the hunt is over.
+- **The obelisk is a beacon, not a contact.** Square where every animal is
+  round, given its own marker slot so a crowded island can never push it off,
+  and in the local view held to the map's rim in its true direction when out
+  of range. It is the one place the hunter must always be able to find.
+- **Up is the way the camera faces**, through the project compass. A map that
+  turns the wrong way is right facing north or south and mirrored everywhere
+  else, so it is checked by screenshot facing the volcano and by a test.
+- **The radar setting lives in `userdata/assists.ron`, apart from
+  `settings.ron`**: an assist is a player's choice, not a quality preset, and
+  the preset machinery must never overwrite it.
+- **Not yet:** the dev-panel control (the key works), a HUD hint for `M` and
+  `F2`, and the obelisk-on-the-rim case has not been seen on screen.
+
 #### What the HUD shows on an "any animal" hunt
 
 Andrew asked the question and left it to me, 2026-12-03. **The roster, not the
