@@ -8,6 +8,7 @@ mod creatures;
 mod devpanel;
 mod devtools;
 mod hud;
+mod map;
 mod perception;
 mod player;
 mod session;
@@ -89,6 +90,7 @@ fn main() {
             session::SessionPlugin,
             audio::GameAudioPlugin,
             hud::HudPlugin,
+            map::MapPlugin,
             devtools::DevToolsPlugin,
             devpanel::DevPanelPlugin,
         ))
