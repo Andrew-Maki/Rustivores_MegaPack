@@ -30,8 +30,8 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::creatures::behaviour::{Act, Activity, Behaviour, Temperament};
-use crate::creatures::{Creature, CreatureParams, Species};
+use crate::creatures::behaviour::{Act, Activity, Behaviour, BehaviourParams, Temperament};
+use crate::creatures::{Creature, CreatureParams, Health, Population, Species};
 use crate::perception::{PerceptionParams, Senses};
 use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::WorldRebuild;
@@ -321,6 +321,40 @@ struct PredationTest {
 /// through a few meals.
 const PREDATION_TEST_SECONDS: f32 = 70.0;
 
+/// `--clash-test`: carnivores against each other.
+///
+/// The rules it exists for are Andrew's, 2026-12-03, and none of them can be
+/// seen on an ordinary island because they need two carnivores in the same
+/// place at the same time — which on a 3 km map with four predators on it is
+/// rare enough to be untestable by waiting. So this gathers them.
+///
+/// Three things, and the third is the one worth the flag:
+///
+/// 1. Two of the same species **fight** — attritional, both losing health.
+/// 2. The loser **breaks off at half health**, rather than fighting to a
+///    corpse.
+/// 3. A smaller carnivore **runs from a bigger one** instead of fighting it,
+///    which is the pecking order and the thing that makes an island legible:
+///    when you see Allosaurus running, something worse is coming.
+#[derive(Resource)]
+struct ClashTest {
+    gathered: bool,
+    started: f32,
+    reported: f32,
+    /// Lowest health fraction seen on any animal. Proof that a fight did
+    /// damage at all, which is the first thing to break.
+    lowest: f32,
+    /// Whether anything was ever seen fleeing while below the retreat
+    /// threshold. The break-off rule.
+    saw_a_retreat: bool,
+    /// Whether the smaller species was ever seen fleeing. The pecking order.
+    saw_the_pecking_order: bool,
+}
+
+/// Long enough for two animals twenty metres apart to close, trade several
+/// bites at a two-and-a-half-second cooldown, and for the loser to get clear.
+const CLASH_TEST_SECONDS: f32 = 60.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -341,6 +375,7 @@ pub fn is_automated() -> bool {
         "--behaviour-test",
         "--attack-test",
         "--predation-test",
+        "--clash-test",
     ]
     .iter()
     .any(|flag| has_flag(flag))
@@ -757,6 +792,35 @@ impl Plugin for DevToolsPlugin {
                 most_eating: 0,
             })
             .add_systems(Update, predation_test.after(crate::creatures::Deciding));
+        }
+        if has("--clash-test") {
+            // Its own roster: two Tyrannosaurus so there is a same-species
+            // fight to watch, and two Allosaurus so the pecking order has a
+            // smaller animal to express itself on. No herbivores at all —
+            // a predator with prey in reach hunts it rather than squaring up,
+            // and the point here is the squaring up.
+            app.insert_resource(CreatureParams {
+                roster: vec![
+                    Population {
+                        species: Species::tyrannosaurus(),
+                        count: 2,
+                    },
+                    Population {
+                        species: Species::allosaurus(),
+                        count: 2,
+                    },
+                ],
+                enabled: true,
+            })
+            .insert_resource(ClashTest {
+                gathered: false,
+                started: 0.0,
+                reported: 0.0,
+                lowest: 1.0,
+                saw_a_retreat: false,
+                saw_the_pecking_order: false,
+            })
+            .add_systems(Update, clash_test.after(crate::creatures::Deciding));
         }
         if has("--attack-test") {
             app.insert_resource(AttackTest {
@@ -1271,6 +1335,156 @@ fn behaviour_test(
 
     state.phase += 1;
     state.started = now;
+}
+
+/// Put the carnivores nose to nose and report what they do to each other.
+///
+/// The hunter goes to the far corner, as in `--predation-test` and for the same
+/// reason: a human outranks every other target a predator has, so leaving the
+/// player anywhere near this would measure the attack rules again rather than
+/// these.
+fn clash_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    params: Res<BehaviourParams>,
+    mut state: ResMut<ClashTest>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: Query<(&mut Transform, &Behaviour, &Species, &Health), With<Creature>>,
+    player: Single<&mut Transform, (With<Player>, Without<Creature>)>,
+) {
+    let now = time.elapsed_secs();
+    if now < 1.0 {
+        return;
+    }
+
+    if !state.gathered {
+        let mut hunter = player.into_inner();
+        hunter.translation = Vec3::new(1300.0, 400.0, 1300.0);
+
+        // Everyone to one spot, in pairs twenty metres apart: close enough to
+        // notice each other immediately, far enough that the first frame is an
+        // approach rather than a bite.
+        let mut placed = 0usize;
+        let anchor = animals
+            .iter()
+            .next()
+            .map(|(at, ..)| at.translation.xz())
+            .unwrap_or(Vec2::ZERO);
+        for (mut at, _, species, _) in &mut animals {
+            let spot = anchor + Vec2::new(placed as f32 * 20.0, 0.0);
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + species.leg_length,
+                spot.y,
+            );
+            placed += 1;
+        }
+        if placed == 0 {
+            return;
+        }
+        state.gathered = true;
+        state.started = now;
+        info!(
+            "--clash-test: {placed} carnivores gathered within {} m of each other at \
+             {:.0}, {:.0}. Hunter sent to the far corner. Watching for \
+             {CLASH_TEST_SECONDS:.0} s.",
+            (placed - 1) * 20,
+            anchor.x,
+            anchor.y,
+        );
+        return;
+    }
+
+    // What is happening, every few seconds, with the health of each animal —
+    // because "they fought" and "they stood next to each other" look identical
+    // in a position log and differ entirely in a health one. Two
+    // `--predation-test` runs were wasted on exactly that confusion.
+    let mut worst = 1.0f32;
+    for (_, behaviour, species, health) in &animals {
+        let fraction = health.fraction();
+        worst = worst.min(fraction);
+        if behaviour.act == Act::Flee {
+            if fraction < params.retreat_health {
+                state.saw_a_retreat = true;
+            }
+            // The smaller species running is the pecking order, and it should
+            // happen whether or not it has been hurt.
+            if species.total_length() < params.apex_length {
+                state.saw_the_pecking_order = true;
+            }
+        }
+    }
+    state.lowest = state.lowest.min(worst);
+
+    if now - state.started > state.reported + 10.0 {
+        state.reported += 10.0;
+        // Distance to the nearest animal of the **same species** as well as
+        // the act, because "charging" and "charging and never arriving" read
+        // identically without it — and that is exactly the shape of the bug
+        // this flag found on its second run. Two predation-test runs were once
+        // spent theorising about the same class of failure.
+        let positions: Vec<(Vec2, u32)> = animals
+            .iter()
+            .map(|(at, _, species, _)| {
+                (
+                    at.translation.xz(),
+                    crate::creatures::behaviour::Neighbour::kind_of(&species.name),
+                )
+            })
+            .collect();
+        let roll: Vec<String> = animals
+            .iter()
+            .map(|(at, behaviour, species, health)| {
+                let here = at.translation.xz();
+                let kind = crate::creatures::behaviour::Neighbour::kind_of(&species.name);
+                let nearest = positions
+                    .iter()
+                    .filter(|(other, other_kind)| *other_kind == kind && *other != here)
+                    .map(|(other, _)| here.distance(*other))
+                    .fold(f32::MAX, f32::min);
+                format!(
+                    "{} {:.0}% {} ({:.0} m from its own kind)",
+                    species.name,
+                    health.fraction() * 100.0,
+                    behaviour.act.name(),
+                    nearest,
+                )
+            })
+            .collect();
+        info!(
+            "--clash-test: t+{:.0}s  {}",
+            now - state.started,
+            roll.join("  ·  "),
+        );
+    }
+
+    if now - state.started <= CLASH_TEST_SECONDS {
+        return;
+    }
+
+    // A fight has to have actually cost somebody something. Everything else
+    // this checks is downstream of that, so it is reported first and judged
+    // hardest.
+    let fought = state.lowest < 1.0;
+    let passed = fought && state.saw_a_retreat && state.saw_the_pecking_order;
+    info!(
+        "--clash-test: {} — bites landed: {} (worst seen {:.0}% health), \
+         broke off below {:.0}%: {}, smaller species ran: {}",
+        if passed { "PASS" } else { "FAIL" },
+        fought,
+        state.lowest * 100.0,
+        params.retreat_health * 100.0,
+        state.saw_a_retreat,
+        state.saw_the_pecking_order,
+    );
+    if !passed && !fought {
+        warn!(
+            "--clash-test: nothing bit anything. Check that a fight is reachable at all: \
+             two of one species within reach, strike cooldowns running down, and the \
+             pecking order not sending both of them away from each other.",
+        );
+    }
+    exit.write(AppExit::Success);
 }
 
 /// Gather the herd, then report the predation loop as it runs.

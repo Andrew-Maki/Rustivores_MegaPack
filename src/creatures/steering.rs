@@ -183,6 +183,58 @@ pub fn steer(
     best.1
 }
 
+/// How many ways out an animal has, away from something it wants to escape.
+///
+/// Reuses the same candidate fan and the same hazard rules as [`steer`], and
+/// counts the headings that both lead *away* from `threat` and are somewhere an
+/// animal would actually go — not water, not lava, not off the edge of the
+/// world, not a cliff. Zero means **cornered**.
+///
+/// This exists because Andrew made being trapped a rule rather than a mood:
+/// 2026-12-03, on a smaller carnivore meeting a bigger one, "random due to
+/// environment. if the smaller is trapped by environment it will fight until it
+/// escapes." Terrain has been the answer to every other question in this game
+/// — it is what a player uses to survive a charge, what stops a chase, what
+/// sites the carcasses — and this makes it the answer to that one too, read off
+/// the same heightfield as all the rest. A ridge, a lake shore or a lava field
+/// at an animal's back is what makes it fight, and none of it is authored.
+pub fn escape_routes(
+    field: &Heightfield,
+    hazard: &LavaHazard,
+    params: &SteeringParams,
+    from: Vec2,
+    threat: Vec2,
+) -> usize {
+    let candidates = params.candidates.max(3);
+    let away = (from - threat).normalize_or_zero();
+    let mut ways = 0;
+
+    for candidate in 0..candidates {
+        let bearing = candidate as f32 / candidates as f32 * std::f32::consts::TAU;
+        let direction = heading_vector(bearing);
+
+        // Away from the threat, generously: anything in the forward hemisphere
+        // counts, because an animal does not need to run directly opposite to
+        // get clear. Being hemmed in on three sides is not cornered.
+        if away != Vec2::ZERO && direction.dot(away) <= 0.0 {
+            continue;
+        }
+
+        let ahead = from + direction * params.look_ahead;
+        let altitude = field.height_at(ahead.x, ahead.y);
+        if altitude <= SEA_LEVEL
+            || hazard.touches(ahead)
+            || ahead.length() > WORLD_SIZE * 0.47
+            || 1.0 - field.normal_at(ahead.x, ahead.y).y > params.max_steepness
+        {
+            continue;
+        }
+        ways += 1;
+    }
+
+    ways
+}
+
 /// Turn `heading` towards `target` by at most `rate * dt`, the short way round.
 pub fn turn_towards(heading: f32, target: f32, rate: f32, dt: f32) -> f32 {
     let delta = angle_between(heading, target);

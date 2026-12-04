@@ -13,12 +13,13 @@ ground, predators that call, and a wind that makes no sound of its own and only
 takes sound away.
 
 **M3 — the hunt — is underway.** Attacks are built (close, warn, charge,
-bite, and death), predation and feeding are built, and the island now carries
-a **mixed roster**: 3 Allosaurus, 1 Tyrannosaurus, 9 Stegosaurus and 5
-Triceratops, per Andrew on 2026-12-03. That last one was a refactor rather
-than a feature — a species is a component per animal now, not a global
-resource, and the roster is a list — and section 3 has the traps it left
-behind. A fifth species is data, not code.
+bite, and death), predation and feeding are built, **carnivores now fight and
+prey on each other** over a health pool shared with the player's weapons, and
+the island carries a **mixed roster**: 3 Allosaurus, 1 Tyrannosaurus, 9
+Stegosaurus and 5 Triceratops, per Andrew on 2026-12-03. The roster was a
+refactor rather than a feature — a species is a component per animal now, not
+a global resource, and the roster is a list — and section 3 has the traps it
+left behind. A fifth species is data, not code.
 
 **Pick up here:** the **500 m herd scatter on attack with a slow regroup**,
 which was blocked on attacks existing and is now unblocked; **tree climbing**,
@@ -137,11 +138,11 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**71** tests — 9 on island generation and its coast field, 13 on the creature's
+**75** tests — 9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
-wind, 8 on perception, 12 on
-behaviour and predation, 4 on steering, 3 on the player's gaits, 7 on
-synthesised audio and the mix, and 4 on how the benchmark decides a run passed.
+wind, 8 on perception, 16 on behaviour, predation and carnivore fights, 4 on
+steering, 3 on the player's gaits, 7 on synthesised audio and the mix, and 4 on
+how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -180,6 +181,7 @@ cargo run -- --perception-test  # prove the three senses still work, then exit
 cargo run -- --behaviour-test   # prove predators close and prey leaves, then exit
 cargo run -- --attack-test     # close, warn, charge, bite, until dead
 cargo run -- --predation-test  # the kill loop: carnivores against the herd
+cargo run -- --clash-test      # carnivores against each other: fights, retreat, rank
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -548,6 +550,64 @@ being finished.
 real species — see below. They existed only because with one animal there was
 nowhere for a herbivore to differ from a carnivore.
 
+### Carnivores against carnivores, and the three bugs `--clash-test` found
+
+Built 2026-12-03 from Andrew's six rules — cross-species predation, same-species
+fights, break off at half health, never break off from the hunter, run down if
+seen, cannibalism. Rationale in DESIGN.md, "Carnivores against carnivores".
+What matters for picking it up:
+
+**Animals have health now**, in `Health`, and it is **one pool shared with the
+player's weapons**: `Species::max_health()` is DESIGN.md's hits-to-down table
+times `LETHAL_ROUND`. So a bite and a bullet take off the same points. Do not
+give animal combat its own scale — the shared pool is the feature, and it is
+what makes finding two carnivores fighting an opportunity.
+
+**Predation kills; a fight does damage.** That asymmetry is load-bearing in
+both directions and is easy to "tidy up" into one mechanism. Predation has to
+stay decisive or the feeding loop never starts; fights have to be survivable or
+the island strips itself of predators. Size decides which: own species, or
+another within `bully_margin` of your length, is a fight.
+
+**Run it with `--clash-test`**, which gathers two Tyrannosaurus and two
+Allosaurus with no herbivores to distract them. A good run reads: the rexes
+close to a metre, trade down to ~50%, break off and separate to 100 m+. It
+found three bugs, all of which looked like working code:
+
+1. **Nothing fought.** Two matched carnivores twenty metres apart had no reason
+   to close — the pecking order only covered *bigger* animals, so a fight was
+   unreachable and the test reported two Tyrannosaurus standing around idle.
+   A fight needs a *motive*; that is `rival_notice` and the squaring-up rule.
+2. **They charged forever and never connected.** Distance oscillated 21 → 9 →
+   22 m for a full minute with no bite. Two animals closing at 11 m/s each have
+   a turn circle far wider than the four metres one needs to reach the other,
+   so they orbit. **A stationary player is easy to hit; another charging animal
+   is not.** Fixed two ways, both independently right: they slow to a stalk
+   inside the commit distance, and reach between two animals now allows for the
+   quarry's own bulk (`BODY_ALLOWANCE`) because these are *hip* positions and
+   two 12.5 m animals nine metres apart are already nose to nose.
+3. **They fought to the death.** 84, 68, 52, 36, 20, 4, dead — the retreat was
+   scored *below* the cornered stand, so both animals were facing the
+   Tyrannosaurus bearing down on them while the animal actually killing them
+   chewed away. The retreat now outranks it.
+
+All three were invisible in a position log and obvious in a health one. The
+periodic report prints health **and distance to the nearest of the same
+species** for exactly that reason.
+
+**The scoring order is the design**, and it is where this will break next:
+
+| Score | Act |
+|---|---|
+| 9.0 | charge the hunter, warning given |
+| 8.5 | wounded, and the hunter is placeable — **never breaks off** |
+| 8.0 | hurt below `retreat_health`, break off from an animal |
+| 7.8 | cornered or in a pack, stand and fight something bigger |
+| 7.5 | flee something bigger (the pecking order) |
+| 7.0 | herbivore scatters from a carnivore |
+| 4.5 | square up to an equal |
+| 2.5 | hunt the herd |
+
 ### A mixed roster, which was a refactor and not a feature
 
 Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
@@ -856,26 +916,42 @@ order:
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
 
-**Where to actually start tomorrow:** steps 0 to 7 are done and committed, so
-M2 is closed and M3 is underway — attacks, predation, feeding and a
-two-species island are all in. The next pieces, in the order they unblock each
-other:
+**Where to actually start tomorrow.** M2 is closed and M3 is well underway:
+attacks, predation, feeding, a four-species mixed roster, and carnivores that
+fight and prey on each other. The simulation side of the island is largely
+there. What is left in M3 is mostly the *player's* side of it.
+
+Two things want Andrew before they want code, and both are quick:
+
+- **Listen to the audio.** It has never been heard by anyone. Put speakers on,
+  walk from the sheltered interior up to a ridge. This has been the top of
+  this list for a while and it is the only item in the project that cannot be
+  checked by a test or a screenshot.
+- **Two open questions are his calls, not mine**: whether fighting back when
+  wounded is universal or a ceratopsian trait (open question 9), and whether
+  the Stegosaurus being marginally slower than a sprint is intended (open
+  question 10). Both are one number or one flag.
+
+Then, in the order they unblock each other:
 
 1. **The 500 m herd scatter on attack, and the slow regroup.** Specified since
-   2026-12-03, blocked on attacks existing, now unblocked. The 100 m
-   carnivore-proximity scatter is already built; this is the louder version
-   with a recovery.
+   2026-12-03, blocked on attacks existing, now unblocked and still the oldest
+   unbuilt rule on the list. The 100 m carnivore-proximity scatter is already
+   there; this is the louder version with a recovery.
 2. **Tree climbing**, Andrew 2026-12-03: "a hunter can climb a tree to escape
    but large dinos can shake the tree and make you fall out." Specified, not
    started. It is the trophy hunter's only answer besides terrain, so it is
    worth more than its size.
 3. **Carcass visuals.** A carcass is currently a position and nothing else,
-   which makes the most valuable piece of information in the simulation
-   invisible.
+   which leaves the most valuable piece of information in the simulation
+   invisible — and now that carnivores kill each other there are more of them.
 4. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
    skull and jaw are already separate parts with a joint).
 
-**And one thing wants Andrew rather than code: listen to the audio.**
+**Weapons are the next large piece after that**, and worth noting because two
+built rules are waiting on them: gunfire pulling predators in (which is the
+other half of why two carnivores meet), and the whole trophy/armoury
+progression. Nothing is blocked on design — DESIGN.md specifies all of it.
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
@@ -1212,6 +1288,20 @@ because these are what the next few commits implement:
     wounded rather than fleeing", which is a *per-species* trait, while the
     built wounded rule applies to every animal. The generalisation is mine.
     One flag on `Species` either way; see open question 9.
+36. **Carnivores fight and prey on each other**, 2026-12-03, six rules in one
+    message: cross-species predation, same-species fights, break off at half
+    health, **never** break off from the hunter, "run down if seen" as a third
+    route to a kill, and cannibalism. Plus a pecking order with two
+    situational exceptions — trapped, and in numbers — and one absolute
+    override: nothing stands up to anything bigger than a Tyrannosaurus. All
+    built and verified with `--clash-test`. See DESIGN.md, "Carnivores against
+    carnivores", and the scoring table in section 3.
+
+    The two choices Andrew made that shape the most: **one health pool shared
+    with the player's weapons**, so an animal wounded by anything is wounded
+    for everyone; and **predation kills while a fight does damage**, which is
+    what keeps the feeding loop starting and the island from stripping itself
+    of predators.
 35. **Reference rosters are recorded**, 2026-12-03, at Andrew's request for
     "a couple of URL listing sample creatures that might be expected to be
     seen in the tropical/iceage/citysiege environments." Nine links in

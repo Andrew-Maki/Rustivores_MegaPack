@@ -408,6 +408,22 @@ const BITE_AT_FATAL: f32 = 100.0;
 /// is not, quite.
 const FATAL_BITE_LENGTH: f32 = 11.0;
 
+/// The length breakpoints in DESIGN.md's hits-to-down table, as metres nose to
+/// tail. "Polar bear" and "elephant" are the table's own landmarks; this is
+/// what they are in the units the creatures are actually described in.
+const POLAR_BEAR_LENGTH: f32 = 2.5;
+const ELEPHANT_LENGTH: f32 = 6.0;
+/// The largest creature the game will carry, which is what the table's top end
+/// is pinned to. A Spinosaurus.
+const LARGEST_LENGTH: f32 = 15.0;
+/// Damage one lethal round does.
+///
+/// The conversion between DESIGN.md's hits-to-down table and a health pool in
+/// points, and therefore the single number that ties the player's weapons to
+/// the animals' teeth. 100 so that one round is one "hit" and the table reads
+/// directly as hundreds of health.
+const LETHAL_ROUND: f32 = 100.0;
+
 impl Species {
     /// Total nose-to-tail length, which is what the damage and hit scales both
     /// read.
@@ -441,6 +457,44 @@ impl Species {
             leg_length: self.leg_length,
             foreleg_length: self.foreleg_length,
         }
+    }
+
+    /// How many lethal rounds it takes to put this animal down.
+    ///
+    /// Straight off DESIGN.md's table — 1 below polar-bear size, 2 to
+    /// elephant, linear 2→10 from elephant to the largest — interpolated on
+    /// **body length**, for the reason recorded there: mass scales as the cube
+    /// and would put every huntable animal in one bracket.
+    pub fn hits_to_down(&self) -> f32 {
+        let length = self.total_length();
+        if length < POLAR_BEAR_LENGTH {
+            1.0
+        } else if length <= ELEPHANT_LENGTH {
+            2.0
+        } else {
+            let span = (LARGEST_LENGTH - ELEPHANT_LENGTH).max(0.001);
+            let up = ((length - ELEPHANT_LENGTH) / span).clamp(0.0, 1.0);
+            2.0 + 8.0 * up
+        }
+    }
+
+    /// The animal's health pool, in the same points a bite takes off.
+    ///
+    /// **One pool, shared between the player's weapons and other animals'
+    /// teeth** — Andrew's call, 2026-12-03. That is the whole reason this is
+    /// expressed as hits-to-down × the damage of one round rather than as its
+    /// own number: a Tyrannosaurus softened in a fight is genuinely easier for
+    /// the player to drop, and an animal wounded by anything is wounded for
+    /// everyone. Finding two carnivores fighting becomes an opportunity rather
+    /// than scenery.
+    ///
+    /// The resulting table, which is the thing to check: a 2 m Velociraptor
+    /// has 100 and dies to one Allosaurus bite; a 9 m Stegosaurus has ~450, so
+    /// roughly five; a 9.6 m Allosaurus ~520; a 12.5 m Tyrannosaurus ~780,
+    /// which is seven or eight bites from another Tyrannosaurus and four from
+    /// nothing else on the island. "Several times", as asked for.
+    pub fn max_health(&self) -> f32 {
+        self.hits_to_down() * LETHAL_ROUND
     }
 
     /// Height of the animal's eye above the ground it stands on.
@@ -563,6 +617,39 @@ pub struct Creature {
     pub gait: f32,
     /// Where it is heading, as a compass direction in radians.
     pub heading: f32,
+}
+
+/// What an animal has left, in the same points the player's rifle and another
+/// animal's teeth both take off.
+///
+/// Its own component rather than a field on [`Behaviour`] because it is not
+/// behaviour: the HUD, the radar and eventually the trophy rules all want to
+/// read it, and a wounded animal is a fact about the animal rather than about
+/// what it is doing.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Health {
+    pub current: f32,
+    pub max: f32,
+}
+
+impl Health {
+    pub fn full(species: &Species) -> Self {
+        let max = species.max_health();
+        Self { current: max, max }
+    }
+
+    /// How much is left, 1 untouched to 0 dead.
+    pub fn fraction(&self) -> f32 {
+        if self.max <= 0.0 {
+            0.0
+        } else {
+            (self.current / self.max).clamp(0.0, 1.0)
+        }
+    }
+
+    pub fn alive(&self) -> bool {
+        self.current > 0.0
+    }
 }
 
 /// Bumped by the world builder so the herd knows its entities are gone.
@@ -719,6 +806,7 @@ fn maintain_herd(
                 behaviour::Behaviour::roll(&behaviour_params, spot, index),
                 species.clone(),
                 SpeciesSlot(slot),
+                Health::full(species),
             ));
             herd.live.push(entity);
             index += 1;

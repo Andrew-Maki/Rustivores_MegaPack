@@ -1278,6 +1278,97 @@ fn panel_ui(
                     );
 
                     ui.add_space(4.0);
+                    ui.label(
+                        "carnivore against carnivore. Different species is predation, the \
+                         same species is a fight — attritional, on the same health pool the \
+                         player's rifle draws from. Watch it with --clash-test.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.rival_notice,
+                        10.0..=400.0,
+                        "notices an equal within",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.quarrelsome_share,
+                        0.0..=1.0,
+                        "of individuals will start one",
+                        "",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.retreat_health,
+                        0.0..=1.0,
+                        "breaks off below this much health",
+                        "",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.bully_margin,
+                        1.0..=3.0,
+                        "run rather than fight if this much longer",
+                        "×",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.apex_length,
+                        5.0..=25.0,
+                        "nothing stands up to anything longer than",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.pack_courage,
+                        1..=10,
+                        "this many of one kind will take on something bigger",
+                        "",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.pack_radius,
+                        5.0..=300.0,
+                        "and count as together within",
+                        " m",
+                    );
+                    // The pecking order as the roster currently resolves it,
+                    // because `bully_margin` and `apex_length` are ratios and
+                    // metres and neither can be pictured. This is the line to
+                    // read after moving either of them.
+                    let mut order: Vec<(f32, &str)> = creatures
+                        .params
+                        .roster
+                        .iter()
+                        .filter(|it| {
+                            it.count > 0 && it.species.temperament == Temperament::Dangerous
+                        })
+                        .map(|it| (it.species.total_length(), it.species.name.as_str()))
+                        .collect();
+                    order.sort_by(|a, b| b.0.total_cmp(&a.0));
+                    if order.is_empty() {
+                        ui.label("no carnivores on the roster, so none of this can happen");
+                    } else {
+                        ui.label(format!(
+                            "on this roster, longest first: {}",
+                            order
+                                .iter()
+                                .map(|(length, name)| {
+                                    format!(
+                                        "{name} {length:.1} m{}",
+                                        if *length > acts.apex_length {
+                                            " (apex)"
+                                        } else {
+                                            ""
+                                        },
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                                .join(" · "),
+                        ));
+                    }
+
+                    ui.add_space(4.0);
                     ui.label("prey: flight distance is rolled per animal, not per species");
                     slide(
                         ui,

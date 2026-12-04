@@ -1249,6 +1249,108 @@ The numbers — how long a feed lasts, how many feeds a carcass gives, how long
 a graze lasts — are tunables with no settled values. What matters is that a
 carcass outlasts several visits.
 
+#### Carnivores against carnivores (2026-12-03)
+
+Andrew, extending the predation rules the same day:
+
+> Carnivores may prey on other carnivores if they are different species. Now if
+> two trexes meet each other probably coming together after hearing gunshots or
+> randomly as they transit the island .. they may fight eachother. They may both
+> be wounded during the encounter or one dies after being bitten several times.
+> Once the trex hits 50 percent life it will attempt to flee. Wounded carnivores
+> do not flee the hunter if they can see/smell the hunter. Carnivores will prey
+> on herbivores if they can ambush or run down if seen.
+
+Six rules, and they turn the island from a food chain into a food web.
+
+**Predation and fighting are different things, deliberately.** Predation is
+decisive: the conditions are met and the quarry dies. A fight is attritional:
+bites take health off and either animal may walk away hurt. That asymmetry is
+not realism, it is load-bearing in both directions. Predation has to stay
+decisive or the feeding loop never starts and there are no carcasses; a fight
+between equals has to be survivable or an island strips itself of predators in
+the first few minutes. Which of the two happens is decided by size: another
+species close to your own length, or any animal of your own species, is a
+fight. Anything meaningfully smaller is a meal.
+
+**"Run down if seen" is the new third route to a kill**, beside ambush and the
+wounded, and it is the one that makes the roster's charge speeds decide the
+food web without anyone scripting it. An Allosaurus at 9.5 m/s runs down a
+7.5 m/s Stegosaurus in the open; it cannot catch a 9.8 m/s Triceratops at all
+and has to ambush one; a Tyrannosaurus at 11.0 catches everything that lives
+here. Nobody wrote "Allosaurus eats Stegosaurus" — and moving either number in
+the dev panel rewrites the web live.
+
+It also sharpens what being alert is worth. Before, an alert herbivore was
+safe. Now **an alert herbivore is safe only if it is also fast**, which is the
+honest version: that is what being slow costs, and it is why the armoured slow
+ones have to be unkillable instead.
+
+**One health pool, shared with the player's weapons.** Andrew's call. Animal
+health is DESIGN.md's own hits-to-down table — 1 round below polar-bear size, 2
+to elephant, linear 2→10 to the largest — times the damage of one round, so a
+bite and a bullet draw from the same number. The consequence is the point: a
+Tyrannosaurus softened in a fight is genuinely easier for the player to drop,
+and an animal wounded by anything is wounded for *everyone*. Two carnivores
+fighting becomes an opportunity rather than scenery.
+
+**Half health breaks off a fight — but never breaks off from the player.**
+Those are two of Andrew's sentences in a row and they pull against each other.
+The resolution is the scoring order: a hurt carnivore disengages from every
+other animal, and the wounded-animal rule still outranks it where the hunter is
+concerned. The consequence is the best thing in this whole section — a half-dead
+Allosaurus fixated on the player while a Tyrannosaurus closes on it from
+behind, and the player has to decide whether to run or let it happen.
+
+**Every kill leaves a carcass, cannibalism included.** Andrew's call again, and
+it means a carnivore carcass is a feeding site like any other — the most
+attractive one on the island, and the most dangerous place to stand.
+
+##### The pecking order, and why its exceptions matter more than it does
+
+Asked what a smaller carnivore does when it meets a bigger one, Andrew did not
+give one answer:
+
+> Random due to environment. If the smaller is trapped by environment it will
+> fight until it escapes. If there were a number/pack of velociraptors hunting
+> they may attack a larger carnivore. Whatever is bigger than a trex ..
+> everything flees from it.
+
+So: flight by default, two exceptions, one absolute override. What matters is
+that **both exceptions are situations rather than temperaments**. The same
+Allosaurus runs or fights depending on where it is standing and who is with it,
+which is the difference between an animal and a difficulty setting.
+
+- **Trapped** is read off the terrain, through the same candidate fan the
+  steering already uses to pick a heading. A ridge, a lake shore or a lava
+  field at an animal's back is what makes it turn and fight, and none of it is
+  authored — it is the same heightfield that decides everything else in this
+  game. Terrain has been the answer to every question here: what the player
+  uses to survive a charge, what stops a chase, where the carcasses end up.
+  Now it is also what corners an animal.
+- **Numbers** is a rule waiting for its animals. Nothing on the roster mobs
+  yet — the small fast ones are still to come — but DESIGN.md's Detroit roster
+  already has *Coelophysis* attacking in numbers and *Oviraptor* mobbing, so
+  the rule belongs with the others rather than being retrofitted beside them.
+- **Apex is absolute**, and the reason is readability rather than realism. The
+  player has to be able to trust that when the island empties ahead of
+  something, it is the worst thing on it. An exception to that would make the
+  single most useful piece of information in the game unreliable.
+
+**Whether two equals fight at all is rolled per individual.** "They *may* fight
+eachother" — so a given Tyrannosaurus is or is not the sort that squares up,
+stable for the island, and two of them meeting is sometimes a fight and
+sometimes two animals walking past each other. The player cannot learn a rule
+that says which. Either party being the quarrelsome sort is enough, so that
+both reach the same answer: if only the aggressor knew, the other would stand
+there being bitten, which is an execution rather than a fight.
+
+**Not built: the gunshot half.** "Probably coming together after hearing
+gunshots" needs weapons, which do not exist yet. DESIGN.md already specifies
+gunfire pulling predators thirty metres closer from three hundred metres away,
+so when weapons land this gets it for free — and the fights will cluster where
+the player has been shooting, which is the right place for them.
+
 #### A mixed roster on one island, as built (2026-12-03)
 
 Andrew, first: "Herbivores and carnivores must exist in the same session
