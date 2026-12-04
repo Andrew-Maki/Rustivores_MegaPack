@@ -98,6 +98,8 @@ Local commits on `main`:
 | `55fe462` | Correct the test count and log the attack and predation commits |
 | `5fbafd3` | Two species on one island: Species becomes a per-animal component |
 | `3f52e90` | A mixed roster of four dinosaurs; a list instead of a pair |
+| `875dfa3` | Log the two-species and mixed-roster commits in the resume table |
+| `2a89878` | Carnivores fight and prey on each other, over one shared health pool |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
