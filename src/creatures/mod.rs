@@ -193,6 +193,97 @@ impl Species {
             temperament: behaviour::Temperament::Benign,
         }
     }
+
+    /// **Tyrannosaurus** — DESIGN.md's apex island predator, and the first
+    /// animal on the roster whose bite is simply fatal.
+    ///
+    /// ~12.5 m nose to tail and 4.6 m to the head. That length is not
+    /// decoration: `bite_damage` is derived from it and crosses the player's
+    /// full health at eleven metres, so this is the species that makes "big
+    /// ones kill" true. There is no surviving-a-mauling with this one.
+    ///
+    /// Faster than an Allosaurus, as the roster's difficulty ordering wants —
+    /// and the one place its numbers are *worse* is the turn. A charge you
+    /// cannot outrun but can sidestep is a readable fight; one you can do
+    /// neither against is just a death.
+    pub fn tyrannosaurus() -> Self {
+        Self {
+            name: "Tyrannosaurus".into(),
+            body_length: 4.4,
+            body_radius: 0.95,
+            neck_length: 1.5,
+            head_length: 1.6,
+            tail_length: 5.0,
+            leg_length: 3.0,
+            walk_speed: 1.5,
+            stride_rate: 0.6,
+            stride_swing: 0.40,
+            tail_sway: 0.18,
+            head_bob: 0.08,
+            // Famously vestigial, and the clearest biped on the roster.
+            foreleg_length: 0.7,
+            // Comfortably the fastest thing on the island, and the number
+            // DESIGN.md's "~11 m/s a Tyrannosaur will get" already named.
+            charge_speed: 11.0,
+            strike_reach: 4.2,
+            // Longer than an Allosaurus's, deliberately. A fatal bite needs a
+            // longer telegraph or it is unfair rather than hard, and the
+            // trophy hunter carries no weapon.
+            threaten_seconds: 1.2,
+            strike_cooldown: 2.6,
+            senses: SpeciesSenses::tyrannosaurus(),
+            temperament: behaviour::Temperament::Dangerous,
+        }
+    }
+
+    /// **Triceratops** — DESIGN.md's hard end of the herbivore ordering, and
+    /// the roster's first argument that "benign" is the wrong word.
+    ///
+    /// ~8.5 m nose to tail on a short deep tail, with the bulk forward: a
+    /// silhouette unlike either biped and unlike the Stegosaurus's long low
+    /// taper. Four legs on the ground.
+    ///
+    /// **It is faster than an Allosaurus charges**, which under Andrew's
+    /// predation rule is what makes it genuinely hard to take: the ambush
+    /// route stays open, but "the predator could overtake it" stops being
+    /// automatic. That is the ordering working as numbers rather than as a
+    /// label.
+    ///
+    /// `Benign`, and no third temperament is needed for what DESIGN.md's
+    /// roster says about ceratopsians — "they charge when wounded rather than
+    /// fleeing" — because the wounded rule already makes a hurt animal come
+    /// for you. What is *not* settled is whether that should be this species'
+    /// trait or every animal's, which is how it currently works. See
+    /// RESUME_TOMORROW.md, open question 9.
+    pub fn triceratops() -> Self {
+        Self {
+            name: "Triceratops".into(),
+            body_length: 3.6,
+            body_radius: 1.05,
+            neck_length: 0.7,
+            // The skull is a third of the animal, which is the whole point of
+            // one.
+            head_length: 1.9,
+            tail_length: 2.3,
+            leg_length: 1.7,
+            walk_speed: 1.1,
+            stride_rate: 0.62,
+            stride_swing: 0.32,
+            tail_sway: 0.10,
+            head_bob: 0.04,
+            // Reaching the ground and carrying weight. A quadruped, and more
+            // squarely one than the Stegosaurus.
+            foreleg_length: 1.45,
+            // Over the Allosaurus's 9.5 and under the Tyrannosaur's 11: it
+            // outruns the entry-level carnivore and not the apex one.
+            charge_speed: 9.8,
+            strike_reach: 3.4,
+            threaten_seconds: 0.9,
+            strike_cooldown: 2.8,
+            senses: SpeciesSenses::triceratops(),
+            temperament: behaviour::Temperament::Benign,
+        }
+    }
 }
 
 impl Default for Species {
@@ -209,21 +300,56 @@ impl Default for Species {
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct CreatureParams {
-    pub dangerous: Species,
-    pub benign: Species,
-    pub dangerous_count: usize,
-    pub benign_count: usize,
+    /// Which species the island carries and how many of each, in spawn order.
+    ///
+    /// A **list rather than a dangerous/benign pair**, at Andrew's direction
+    /// on 2026-12-03: "once we add additional animals we can have different
+    /// species of carnivores and herbivores mixed just like a normal
+    /// environment. you might have stegasaours and triceratops plus a couple
+    /// trexes and a few allosauruses. Mix and match."
+    ///
+    /// The pair version was a halfway house that read as a design statement it
+    /// was not — that an island has one predator and one prey. Nothing in the
+    /// behaviour, predation or perception rules ever assumed that; they all
+    /// read each animal's own [`Species`], so a roster of six works today with
+    /// no further change. What the pair *did* assume is that two sliders are
+    /// enough, which stops being true the moment there is a third animal.
+    pub roster: Vec<Population>,
     pub enabled: bool,
+}
+
+/// One entry on the island's roster: a species and how many to place.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Population {
+    pub species: Species,
+    pub count: usize,
 }
 
 impl Default for CreatureParams {
     fn default() -> Self {
+        // Andrew's own example, as close as the four species that exist allow:
+        // "a couple trexes and a few allosauruses" against "stegasaours and
+        // triceratops". 18 animals, which is 3 dangerous and 15 benign and
+        // therefore inside DESIGN.md's settled 2-5 and 10-20.
         Self {
-            dangerous: Species::allosaurus(),
-            benign: Species::stegosaurus(),
-            // The middle of each settled range.
-            dangerous_count: 4,
-            benign_count: 14,
+            roster: vec![
+                Population {
+                    species: Species::allosaurus(),
+                    count: 3,
+                },
+                Population {
+                    species: Species::tyrannosaurus(),
+                    count: 1,
+                },
+                Population {
+                    species: Species::stegosaurus(),
+                    count: 9,
+                },
+                Population {
+                    species: Species::triceratops(),
+                    count: 5,
+                },
+            ],
             enabled: true,
         }
     }
@@ -243,11 +369,12 @@ impl Default for CreatureParams {
 /// the world; this is it applied one level down.
 #[derive(Clone, PartialEq, Debug)]
 pub struct HerdShape {
-    dangerous_count: usize,
-    benign_count: usize,
     enabled: bool,
-    dangerous: SpeciesShape,
-    benign: SpeciesShape,
+    /// One entry per roster slot: how many, and the dimensions baked into
+    /// their meshes. Adding, removing or reordering a species changes this and
+    /// therefore respawns, which is correct — the slots are what
+    /// [`SpeciesSlot`] indexes.
+    slots: Vec<(usize, SpeciesShape)>,
 }
 
 /// One species' mesh-relevant dimensions.
@@ -332,20 +459,39 @@ impl CreatureParams {
     /// What the live herd would have to be rebuilt for.
     pub fn herd_shape(&self) -> HerdShape {
         HerdShape {
-            dangerous_count: self.dangerous_count,
-            benign_count: self.benign_count,
             enabled: self.enabled,
-            dangerous: self.dangerous.shape(),
-            benign: self.benign.shape(),
+            slots: self
+                .roster
+                .iter()
+                .map(|it| (it.count, it.species.shape()))
+                .collect(),
         }
     }
 
-    /// Both species with how many of each to place, in spawn order.
-    pub fn populations(&self) -> [(&Species, usize); 2] {
-        [
-            (&self.dangerous, self.dangerous_count),
-            (&self.benign, self.benign_count),
-        ]
+    /// How many animals the roster asks for in total.
+    pub fn total_count(&self) -> usize {
+        self.roster.iter().map(|it| it.count).sum()
+    }
+
+    /// How many of them hunt.
+    pub fn dangerous_count(&self) -> usize {
+        self.roster
+            .iter()
+            .filter(|it| it.species.temperament == behaviour::Temperament::Dangerous)
+            .map(|it| it.count)
+            .sum()
+    }
+
+    /// A one-line summary of the island's population, for logs and the panel.
+    pub fn summary(&self) -> String {
+        if self.roster.is_empty() {
+            return "no creatures".into();
+        }
+        self.roster
+            .iter()
+            .map(|it| format!("{} {}", it.count, it.species.name))
+            .collect::<Vec<_>>()
+            .join(", ")
     }
 }
 
@@ -531,34 +677,25 @@ fn maintain_herd(
         return;
     }
 
-    // Hide colour per species, which is the cheapest half of telling them
-    // apart at distance. The silhouette does the rest.
-    let hides = [
-        materials.add(StandardMaterial {
-            base_color: Color::srgb(0.30, 0.26, 0.19),
-            perceptual_roughness: 0.88,
-            ..default()
-        }),
-        materials.add(StandardMaterial {
-            base_color: Color::srgb(0.38, 0.40, 0.30),
-            perceptual_roughness: 0.92,
-            ..default()
-        }),
-    ];
-
-    // One mesh set per *species*, shared by every animal of it. Six sides of
-    // tube is cheap, but 25 animals each with their own handles would be 25
-    // times the draw batches for identical geometry.
+    // One mesh set and one hide per *species*, shared by every animal of it.
+    // Six sides of tube is cheap, but 25 animals each with their own handles
+    // would be 25 times the draw batches for identical geometry.
     let mut placed: Vec<Vec2> = Vec::new();
     let mut index = 0u32;
 
-    for (slot, (species, count)) in params.populations().into_iter().enumerate() {
-        if count == 0 {
+    for (slot, population) in params.roster.iter().enumerate() {
+        let species = &population.species;
+        if population.count == 0 {
             continue;
         }
         let parts = Parts::build(&mut meshes, species);
+        let hide = materials.add(StandardMaterial {
+            base_color: hide_colour(species, slot),
+            perceptual_roughness: 0.90,
+            ..default()
+        });
 
-        for _ in 0..count {
+        for _ in 0..population.count {
             let Some(spot) = place(&field, &terrain, drop_zone.0, &placed, index) else {
                 continue;
             };
@@ -569,7 +706,7 @@ fn maintain_herd(
             let entity = spawn_one(
                 &mut commands,
                 &parts,
-                &hides[slot],
+                &hide,
                 species,
                 Vec3::new(spot.x, ground + species.leg_length, spot.y),
                 heading,
@@ -589,15 +726,40 @@ fn maintain_herd(
     }
 
     info!(
-        "Creatures: {} placed — {} {} ({:.1} m long) and {} {} ({:.1} m)",
+        "Creatures: {} placed of {} asked for — {}",
         herd.live.len(),
-        params.dangerous_count,
-        params.dangerous.name,
-        params.dangerous.total_length(),
-        params.benign_count,
-        params.benign.name,
-        params.benign.total_length(),
+        params.total_count(),
+        params.summary(),
     );
+}
+
+/// A species' hide colour.
+///
+/// Browns and olives, because the animals are supposed to be hard to pick out
+/// of vegetation — the silhouette is what the readability requirement rests
+/// on, not the colour. But a mixed island needs the species *distinguishable*
+/// once seen, so the hue is hashed off the name rather than the slot: adding an
+/// animal to the middle of the roster then does not recolour everything after
+/// it, and the same species looks the same from session to session.
+///
+/// The slot is still mixed in, so two species that happened to hash alike are
+/// pulled apart rather than left identical.
+fn hide_colour(species: &Species, slot: usize) -> Color {
+    let seed = species
+        .name
+        .bytes()
+        .fold(0x9E37_79B9u32, |acc, b| acc.rotate_left(5) ^ u32::from(b));
+    // Carnivores darker, herbivores lighter: not a readability mechanism — the
+    // stance is that — but it costs nothing and helps at dusk.
+    let dark = species.temperament == behaviour::Temperament::Dangerous;
+    let warmth = unit(hash3(seed, slot as u32, 0x11));
+    let base = if dark { 0.22 } else { 0.34 };
+    let lift = unit(hash3(seed, slot as u32, 0x22)) * 0.10;
+    Color::srgb(
+        base + lift + warmth * 0.10,
+        base + lift + warmth * 0.04,
+        base + lift * 0.5,
+    )
 }
 
 /// Push dev-panel edits out to the animals that are already standing.
@@ -611,15 +773,14 @@ fn refresh_species(params: Res<CreatureParams>, mut animals: Query<(&SpeciesSlot
     if !params.is_changed() {
         return;
     }
-    let roster = params.populations();
     for (slot, mut species) in &mut animals {
-        let Some((wanted, _)) = roster.get(slot.0) else {
+        let Some(wanted) = params.roster.get(slot.0).map(|it| &it.species) else {
             continue;
         };
         // Guarded, because writing through a `Mut` marks the component changed
         // whether or not the value moved, and 25 animals' worth of false
         // change detection every frame is not free.
-        if species.as_ref() != *wanted {
+        if species.as_ref() != wanted {
             *species = (*wanted).clone();
         }
     }
@@ -1429,6 +1590,189 @@ mod tests {
             gap.abs() < stegosaurus.leg_length * 0.25,
             "the forefoot should reach the ground within a quarter of the hip height, \
              found {gap:.2} m off it",
+        );
+    }
+
+    /// Every species on the roster, checked against the rules that make a
+    /// roster playable rather than just populated.
+    ///
+    /// This is the test that earns its keep as species are added, which is the
+    /// point of the roster being a list: Andrew, 2026-12-03, "you might have
+    /// stegasaours and triceratops plus a couple trexes and a few
+    /// allosauruses. Mix and match." Each new animal is three numbers that can
+    /// quietly break one of these, and none of them would look wrong on
+    /// screen.
+    #[test]
+    fn every_species_is_a_playable_animal() {
+        let sprint = crate::player::PlayerParams::default().sprint_speed;
+        let species = [
+            Species::allosaurus(),
+            Species::tyrannosaurus(),
+            Species::stegosaurus(),
+            Species::triceratops(),
+        ];
+
+        for animal in &species {
+            let name = &animal.name;
+
+            // **A carnivore's charge must beat a sprint.** Andrew chose
+            // "terrain is the answer" over winning a footrace, and this is the
+            // one number that makes that true rather than aspirational.
+            //
+            // A plant-eater is held to a weaker rule on purpose, because the
+            // two cases are not the same question: the carnivore rule is about
+            // whether the player can *escape*, the herbivore one about whether
+            // they can *catch*. A herbivore need not outrun a sprint — the
+            // Stegosaurus, at the easy end of DESIGN.md's ordering, does not,
+            // and being slightly runnable-down is a fair thing for the
+            // easiest animal to be. What it must not be is *trivially* caught,
+            // because then the stalk, the wind and the scatter radius all stop
+            // mattering and a trophy hunt is a footrace. Within a tenth of a
+            // sprint means closing 100 m of flight distance takes minutes.
+            let floor = if animal.temperament == behaviour::Temperament::Dangerous {
+                sprint
+            } else {
+                sprint * 0.9
+            };
+            assert!(
+                animal.charge_speed > floor,
+                "{name} runs at {:.1} against a {sprint:.1} sprint, needing {floor:.1}",
+                animal.charge_speed,
+            );
+            // And a wander must not, or the island reads as permanently
+            // alarmed.
+            assert!(
+                animal.walk_speed < sprint * 0.5,
+                "{name} wanders at {:.1}, which is a sprint",
+                animal.walk_speed,
+            );
+            // It has to bite from outside its own head, or the strike lands
+            // before the animal is in frame.
+            assert!(
+                animal.strike_reach > animal.head_length,
+                "{name} reaches {:.1} m with a {:.1} m head",
+                animal.strike_reach,
+                animal.head_length,
+            );
+            // A fatal bite needs a telegraph, because the trophy hunter
+            // carries no weapon and the warning is the whole of the answer.
+            assert!(
+                animal.threaten_seconds > 0.5,
+                "{name} warns for only {:.1} s",
+                animal.threaten_seconds,
+            );
+        }
+
+        // The roster's difficulty ordering has to be in the numbers, not just
+        // in DESIGN.md's prose. The Tyrannosaur is the apex: faster than the
+        // Allosaurus and the only one whose bite is outright fatal.
+        let health = crate::player::PlayerParams::default().max_health;
+        let (allo, rex) = (&species[0], &species[1]);
+        assert!(
+            allo.bite_damage() < health,
+            "an Allosaurus bite is survivable"
+        );
+        assert!(rex.bite_damage() >= health, "a Tyrannosaur bite is not");
+        assert!(rex.charge_speed > allo.charge_speed, "and it is faster");
+
+        // A Triceratops outruns the entry-level carnivore and not the apex
+        // one, which is what puts it at the hard end of the herbivores
+        // without needing a new rule.
+        let trike = &species[3];
+        assert!(
+            trike.charge_speed > allo.charge_speed,
+            "a Triceratops should outrun an Allosaurus",
+        );
+        assert!(
+            trike.charge_speed < rex.charge_speed,
+            "but not a Tyrannosaur",
+        );
+
+        // **Distinguishable on sight**, pair by pair. This is the readability
+        // requirement applied to the whole roster rather than to one pair, and
+        // it is the one that will break first as species are added, because
+        // the natural thing to do with a new animal is copy the nearest one
+        // and change its name.
+        //
+        // The four criteria are the four things legible at range, in the order
+        // they become legible as you get closer: stance, then gross size, then
+        // height, then **proportion**. Proportion is in the list because the
+        // first version of this test left it out and immediately failed on
+        // Stegosaurus versus Triceratops — both quadrupeds, 8.9 m against
+        // 8.5 m, eye 2.2 m against 2.4 m. That is a correct complaint about a
+        // real pair, and the answer is that what tells those two apart is
+        // exactly what tells them apart in life: a tiny head on a long deep
+        // tail against an enormous head on a short one, 6% of the animal
+        // against 22%.
+        let head_share = |it: &Species| it.head_length / it.total_length();
+        let tail_share = |it: &Species| it.tail_length / it.total_length();
+
+        for (i, a) in species.iter().enumerate() {
+            for b in &species[i + 1..] {
+                let stance = (forelimb_is_planted(a) - forelimb_is_planted(b)).abs() > 0.5;
+                let length = (a.total_length() - b.total_length()).abs()
+                    > a.total_length().min(b.total_length()) * 0.2;
+                let height = (a.eye_height() - b.eye_height()).abs()
+                    > a.eye_height().min(b.eye_height()) * 0.25;
+                let shape = (head_share(a) - head_share(b)).abs() > 0.08
+                    || (tail_share(a) - tail_share(b)).abs() > 0.08;
+                assert!(
+                    stance || length || height || shape,
+                    "{} and {} are the same animal to look at: stance {:.2} vs {:.2}, \
+                     {:.1} m vs {:.1} m long, eye {:.1} m vs {:.1} m, head {:.0}% vs \
+                     {:.0}%, tail {:.0}% vs {:.0}%",
+                    a.name,
+                    b.name,
+                    forelimb_is_planted(a),
+                    forelimb_is_planted(b),
+                    a.total_length(),
+                    b.total_length(),
+                    a.eye_height(),
+                    b.eye_height(),
+                    head_share(a) * 100.0,
+                    head_share(b) * 100.0,
+                    tail_share(a) * 100.0,
+                    tail_share(b) * 100.0,
+                );
+            }
+        }
+    }
+
+    /// The default island has to be the island DESIGN.md specifies: 2-5
+    /// dangerous and 10-20 benign, settled long before there was a roster to
+    /// get it wrong with. Easy to break by adding one more species and not
+    /// rebalancing the counts, and nothing on screen would say so.
+    #[test]
+    fn the_default_roster_is_the_island_design_asks_for() {
+        let params = CreatureParams::default();
+        let dangerous = params.dangerous_count();
+        let benign = params.total_count() - dangerous;
+
+        assert!(
+            (2..=5).contains(&dangerous),
+            "{dangerous} dangerous animals, outside the specified 2-5: {}",
+            params.summary(),
+        );
+        assert!(
+            (10..=20).contains(&benign),
+            "{benign} benign animals, outside the specified 10-20: {}",
+            params.summary(),
+        );
+        // More than one of each kind, or the mix Andrew asked for is not a
+        // mix. This is the assertion that would have failed before the roster
+        // existed.
+        let carnivores = params
+            .roster
+            .iter()
+            .filter(|it| it.species.temperament == behaviour::Temperament::Dangerous)
+            .count();
+        assert!(
+            carnivores >= 2,
+            "a mixed island wants more than one carnivore species"
+        );
+        assert!(
+            params.roster.len() - carnivores >= 2,
+            "and more than one herbivore species",
         );
     }
 }

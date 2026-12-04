@@ -651,24 +651,37 @@ impl Plugin for DevToolsPlugin {
             .and_then(|i| args.get(i + 1))
             .and_then(|value| value.parse::<usize>().ok())
         {
-            // A total, split the way the island is: roughly one predator to
-            // every three or four plant-eaters, and at least one of each as
-            // soon as there are two animals at all — a benchmark run with no
-            // carnivore would quietly stop measuring predation.
-            let defaults = CreatureParams::default();
-            let share = defaults.dangerous_count as f32
-                / (defaults.dangerous_count + defaults.benign_count).max(1) as f32;
-            let dangerous =
-                ((count as f32 * share).round() as usize).clamp(usize::from(count >= 2), count);
+            // A **total**, scaled across the default roster rather than
+            // assigned to one species — so the mix stays the mix and a
+            // benchmark at 40 animals is still measuring four species, not
+            // forty of one.
+            //
+            // Rounding is distributed rather than per-species, because
+            // rounding four small counts independently loses or gains several
+            // animals and the flag's whole job is to place the number asked
+            // for. Every species that was on the roster stays on it, with at
+            // least one, so `--creatures 4` cannot silently drop the carnivore
+            // that `--predation-test` needs.
+            let mut params = CreatureParams::default();
+            let total = params.total_count().max(1);
+            let mut placed = 0usize;
+            let slots = params.roster.len();
+            for (slot, population) in params.roster.iter_mut().enumerate() {
+                let share = population.count as f32 / total as f32;
+                let want = if slot + 1 == slots {
+                    // The last one absorbs the rounding.
+                    count.saturating_sub(placed)
+                } else {
+                    (count as f32 * share).round() as usize
+                };
+                population.count = want.max(1).min(count.saturating_sub(placed).max(1));
+                placed += population.count;
+            }
             info!(
-                "--creatures: placing {count} — {dangerous} carnivores, {} herbivores",
-                count - dangerous,
+                "--creatures: {count} asked for, placing {}",
+                params.summary()
             );
-            app.insert_resource(CreatureParams {
-                dangerous_count: dangerous,
-                benign_count: count - dangerous,
-                ..defaults
-            });
+            app.insert_resource(params);
         }
         if has("--bare") {
             info!("--bare: no trees, ferns, boulders or grass");

@@ -1249,18 +1249,37 @@ The numbers — how long a feed lasts, how many feeds a carcass gives, how long
 a graze lasts — are tunables with no settled values. What matters is that a
 carcass outlasts several visits.
 
-#### Two species on one island, as built (2026-12-03)
+#### A mixed roster on one island, as built (2026-12-03)
 
-Andrew: "Herbivores and carnivores must exist in the same session island.
-Otherwise it doesn't seem realistic. One eats plant, one eats meat."
+Andrew, first: "Herbivores and carnivores must exist in the same session
+island. Otherwise it doesn't seem realistic. One eats plant, one eats meat."
+Then, immediately after: "once we add additional animals we can have different
+species of carnivores and herbivores mixed just like a normal environment. you
+might have stegasaours and triceratops plus a couple trexes and a few
+allosauruses. Mix and match."
 
-So the island carries **4 Allosaurus and 14 Stegosaurus** by default, inside
-the 2-5 and 10-20 settled above. The counts are sliders; the *pairing* is not
-negotiable, because every rule in the two sections above — ambush, grazing,
-relative speed, carcasses — presupposes both kinds being present. Until this
-landed, those rules were only observable through a development switch that made
-a fraction of one species behave as prey, which is not the same thing as
-testing them.
+So the island carries a **roster** — a list of species with a count each — and
+not a dangerous/benign pair. The default is Andrew's own example: **3
+Allosaurus, 1 Tyrannosaurus, 9 Stegosaurus, 5 Triceratops**, which is 18
+animals, 3 dangerous and 15 benign, inside the 2-5 and 10-20 settled above.
+Every count is a slider and species can be added and removed from the panel.
+
+The *mixing* is not negotiable even though the counts are, because every rule
+in the two sections above — ambush, grazing, relative speed, carcasses —
+presupposes both kinds being present. Until this landed, those rules were only
+observable through a development switch that made a fraction of one species
+behave as prey, which is not the same thing as testing them.
+
+**The pair was a halfway house that read as a design statement it was not** —
+that an island has one predator and one prey. Nothing in the behaviour,
+predation or perception rules ever assumed that; they all read each animal's
+own species. What the pair did assume is that two sliders are enough, which
+stops being true at the third animal.
+
+And the mix is what makes the roster's difficulty ordering mean something.
+Four species in, it already does: a Triceratops outruns an Allosaurus and not
+a Tyrannosaurus, so on an island with both, the same animal is safe from one
+predator and not the other. Nobody scripted that — it is two charge speeds.
 
 **The interesting part is what had to change, not that there are two animals.**
 Every behaviour, perception and audio system read a single global
@@ -1271,11 +1290,27 @@ than asking a resource what all animals are. That is the move that makes a
 third species data rather than code, which is what the Species section above
 promised and this is the first point at which it is true.
 
-It also gives the two animals genuinely different senses, which matters more
-than it sounds: the Allosaurus sees 120 m through a 140° arc, and the
-Stegosaurus only 85 m but across 280° and with a better nose and ears. Forward
-eyes and a long nose against near-panoramic vision — predator and prey, as
-anatomy rather than as a flag.
+It also gives the animals genuinely different senses, which matters more than
+it sounds: the Allosaurus sees 120 m through a 140° arc, the Tyrannosaurus
+165 m with twice the nose, and the Stegosaurus only 85 m but across 280° and
+with better ears. Forward eyes and a long nose against near-panoramic vision —
+predator and prey, as anatomy rather than as a flag. The apex predator is not
+a *better shape* of animal than the entry-level one, it is the same shape
+turned up; being harder to hide from is the whole of the difference.
+
+**Four species in, one inconsistency is worth recording.** A Triceratops is
+`Benign`, and the island roster above calls the ceratopsians "the dangerous
+ones — they charge when wounded rather than fleeing." No third temperament is
+needed for that: the wounded rule already makes a hurt animal come for you.
+
+But the roster says it as a *ceratopsian* trait, and the built rule applies it
+to **every** animal — a generalisation of mine, from "there is no such thing as
+a harmless animal once it is bleeding." Both readings are defensible and they
+are not the same game. Universal, a wounded Stegosaurus is as dangerous as a
+wounded Triceratops and the hunter's careless shot is always a mistake.
+Per-species, the ceratopsians are the ones you must not wound and the ordering
+has teeth. **Which it should be is Andrew's call**; it is one flag on
+`Species`, so it is cheap either way.
 
 **The silhouette is the readability requirement, and one number produces it.**
 DESIGN.md asks for a carnivore recognisable on sight at 150 m, and at that
@@ -1290,6 +1325,17 @@ That requirement now has a test, for a specific reason: it would fail silently.
 Raise the Allosaurus's foreleg slider to its hind leg and the island becomes
 twenty-five indistinguishable quadrupeds, with nothing anywhere to report that
 the game's one piece of visual safety information had stopped being conveyed.
+
+The test checks **every pair on the roster**, not just one, and the four things
+it checks are the four that are legible at range, in the order they become
+legible as you approach: stance, gross size, height, then **proportion**. The
+last one is in the list because the first version left it out and immediately
+failed on Stegosaurus against Triceratops — both quadrupeds, 8.9 m against
+8.5 m, eye 2.2 m against 2.4 m. That is a correct complaint about a real pair,
+and the answer is what tells those two apart in life: a tiny head on a long
+deep tail against an enormous head on a short one, 6% of the animal against
+22%. Expect this test to be the first thing a new species breaks, because the
+natural way to add one is to copy the nearest animal and change its name.
 
 #### Prey behaviour around predators
 

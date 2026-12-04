@@ -5,7 +5,7 @@ Working notes for picking this up cold. Design rationale lives in
 
 Last session: **2026-12-03**, and a long one. **M1 and M2 both complete**:
 the island, the dev tuning panel, randomised volcanoes or lakes, lethal
-lava, a procedural Allosaurus **and Stegosaurus**, **wind**, **perception** —
+lava, **four procedural dinosaurs on one island**, **wind**, **perception** —
 all three senses — **behaviour and steering**, so the animals stalk,
 investigate, flee, scatter and hold territory over terrain they steer around —
 and **audio**, which closed M2: surf at the coast, footfalls voiced by the
@@ -14,10 +14,11 @@ takes sound away.
 
 **M3 — the hunt — is underway.** Attacks are built (close, warn, charge,
 bite, and death), predation and feeding are built, and the island now carries
-**two species at once**: 4 Allosaurus and 14 Stegosaurus, per Andrew on
-2026-12-03. That last one was a refactor rather than a feature — `Species` is
-a component now, not a global resource — and section 3 has the two traps it
-left behind.
+a **mixed roster**: 3 Allosaurus, 1 Tyrannosaurus, 9 Stegosaurus and 5
+Triceratops, per Andrew on 2026-12-03. That last one was a refactor rather
+than a feature — a species is a component per animal now, not a global
+resource, and the roster is a list — and section 3 has the traps it left
+behind. A fifth species is data, not code.
 
 **Pick up here:** the **500 m herd scatter on attack with a slow regroup**,
 which was blocked on attacks existing and is now unblocked; **tree climbing**,
@@ -134,8 +135,9 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**69** tests — 9 on island generation and its coast field, 11 on the creature's
-anatomy, proportions, stance and bite scale, 8 on wind, 8 on perception, 12 on
+**71** tests — 9 on island generation and its coast field, 13 on the creature's
+anatomy, proportions, stance, bite scale and the roster's playability, 8 on
+wind, 8 on perception, 12 on
 behaviour and predation, 4 on steering, 3 on the player's gaits, 7 on
 synthesised audio and the mix, and 4 on how the benchmark decides a run passed.
 
@@ -169,7 +171,7 @@ cargo run -- --igpu            # force the Intel UHD, to test the 30 fps floor s
 cargo run -- --quality low     # force a preset, ignoring the save file
 cargo run -- --shot --view-creature --bare       # side-on portrait of one animal
 cargo run -- --shot --view-creature steg --bare  # ... of a named species
-cargo run -- --creatures 25    # the worst-case population, for benchmarking
+cargo run -- --creatures 25    # scale the whole roster to 25, for benchmarking
 cargo run -- --wind 225        # pin the wind, which is otherwise rolled per run
 cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
 cargo run -- --perception-test  # prove the three senses still work, then exit
@@ -544,12 +546,28 @@ being finished.
 real species — see below. They existed only because with one animal there was
 nowhere for a herbivore to differ from a carnivore.
 
-### Two species on one island, which was a refactor and not a feature
+### A mixed roster, which was a refactor and not a feature
 
-Andrew, 2026-12-03: "herbivores and carnivores must exist in the same session
-island. otherwise it doesn't seem realistic. One eats plant one eats meat."
-The island now carries **4 Allosaurus and 14 Stegosaurus** by default, inside
-DESIGN.md's long-settled 2-5 and 10-20.
+Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
+the same session island. otherwise it doesn't seem realistic. One eats plant
+one eats meat" — and then "once we add additional animals we can have
+different species of carnivores and herbivores mixed just like a normal
+environment. you might have stegasaours and triceratops plus a couple trexes
+and a few allosauruses. Mix and match."
+
+So `CreatureParams` holds a **`Vec<Population>`** — a species and a count,
+repeated — and not a dangerous/benign pair. The default is his example: **3
+Allosaurus, 1 Tyrannosaurus, 9 Stegosaurus, 5 Triceratops**. Species can be
+added and removed from the panel; `--creatures N` scales the whole mix rather
+than inflating one animal.
+
+**Four species exist.** Adding a fifth is a `Species::whatever()` constructor,
+a `SpeciesSenses::whatever()`, and a line in the panel's add row — no new
+systems. Two tests will tell you if the numbers are wrong:
+`every_species_is_a_playable_animal` (a carnivore's charge beats a sprint, a
+wander does not, it bites from outside its own head, a fatal bite has a
+telegraph, and every pair is distinguishable on sight) and
+`the_default_roster_is_the_island_design_asks_for`.
 
 The shape of the change matters more than the second animal. Every behaviour,
 perception and audio system used to read one global `CreatureParams`, so an
@@ -566,6 +584,10 @@ Two things it is easy to get wrong when adding to this:
   `refresh_species` pushes changes out to the live animals, matched by a
   `SpeciesSlot` component. Mesh dimensions are the exception: those respawn the
   herd through `Herd::built_with` instead.
+- **`SpeciesSlot` is an index into the roster**, so adding, removing or
+  reordering a species invalidates it. That is why `herd_shape()` includes the
+  slot list: a roster edit respawns, which re-stamps the slots. Do not "fix"
+  that by making the respawn conditional.
 - **`Behaviour::temperament` is gone.** It was per-animal as a dev affordance
   and is now read off `Species`, because two places stating one fact is how
   the forelimb bug happened. Anything that needs to know whether an animal
@@ -1169,14 +1191,25 @@ because these are what the next few commits implement:
       panel's wind map. It also keeps a shipping boundary that is free today:
       the moment the game's own HUD needs egui, egui and
       `bevy-inspector-egui` are in the release build forever.
-34. **Herbivores and carnivores share one island**, 2026-12-03: "herbivores
-    and carnivores must exist in the same session island. otherwise it doesn't
-    seem realistic. One eats plant one eats meat." Built: 4 Allosaurus and 14
-    Stegosaurus by default, inside the long-settled 2-5 and 10-20. This closed
-    the gap between the predation rules and anything that could demonstrate
-    them, and it retired the `--prey-share` development switch. The cost was a
+34. **An island carries a mixed roster, not a dangerous/benign pair.**
+    Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist
+    in the same session island. otherwise it doesn't seem realistic. One eats
+    plant one eats meat" — then "once we add additional animals we can have
+    different species of carnivores and herbivores mixed just like a normal
+    environment. you might have stegasaours and triceratops plus a couple
+    trexes and a few allosauruses. Mix and match." Built as a list of
+    (species, count); the default is his example, **3 Allosaurus, 1
+    Tyrannosaurus, 9 Stegosaurus, 5 Triceratops**, inside the long-settled 2-5
+    and 10-20. This closed the gap between the predation rules and anything
+    that could demonstrate them, and retired `--prey-share`. The cost was a
     refactor — a species is a component per animal now, not a global resource
-    — and that is also the point: a third species is data, not code.
+    — and that is also the point: a fifth species is data, not code.
+
+    **One thing it surfaced, flagged rather than decided:** DESIGN.md's island
+    roster calls the ceratopsians "the dangerous ones — they charge when
+    wounded rather than fleeing", which is a *per-species* trait, while the
+    built wounded rule applies to every animal. The generalisation is mine.
+    One flag on `Species` either way; see open question 9.
 35. **Reference rosters are recorded**, 2026-12-03, at Andrew's request for
     "a couple of URL listing sample creatures that might be expected to be
     seen in the tropical/iceage/citysiege environments." Nine links in
@@ -1241,6 +1274,26 @@ Still genuinely open:
    either option that was on the table: a lake does not stop one, the ocean
    does but carries a 1-in-5 chance of being eaten. See item 25.
 
-So the design questions are **closed**, including the one assumption that was
-outstanding — the ocean roll re-arms on dry land, confirmed. What is open from
-here is implementation detail and tuning.
+9. **Is fighting back when wounded universal, or a ceratopsian trait?**
+   Opened by the Triceratops on 2026-12-03. DESIGN.md's island roster says the
+   ceratopsians "charge when wounded rather than fleeing", as something that
+   distinguishes them; the built rule makes **every** wounded animal come for
+   you, generalising "there is no such thing as a harmless animal once it is
+   bleeding." Both are defensible and they are different games — universal
+   makes any careless shot a mistake, per-species makes the ceratopsians the
+   ones you must not wound and gives the difficulty ordering teeth. One flag
+   on `Species` either way. **Andrew's call.**
+10. **A Stegosaurus is marginally slower than the player's sprint** — 7.5
+    against 8.0 m/s — so it is the one animal that can, in principle, be run
+    down. Found by the roster playability test rather than by playing. It may
+    well be right: it is the easy end of the ordering, and gaining 0.5 m/s
+    means closing 100 m of flight distance takes minutes, so it is not
+    actually a footrace win. Recorded because it is the kind of thing that
+    should be a decision rather than a leftover. The test now holds
+    herbivores to within a tenth of a sprint rather than above it.
+
+So the design questions are **closed** bar those two, both of which are
+numbers Andrew may want to overrule rather than gaps in the spec. The one
+assumption that was outstanding — the ocean roll re-arming on dry land — is
+confirmed. What is otherwise open from here is implementation detail and
+tuning.

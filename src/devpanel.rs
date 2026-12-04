@@ -41,7 +41,7 @@ use crate::audio::synth::Footfall;
 use crate::audio::{AudioParams, audible_predators};
 use crate::creatures::behaviour::{Activity, Behaviour, BehaviourParams, Temperament};
 use crate::creatures::steering::SteeringParams;
-use crate::creatures::{Creature, CreatureParams, Herd};
+use crate::creatures::{Creature, CreatureParams, Herd, Population, Species};
 
 /// The creature section's resources, bundled because panel_ui is at Bevy's
 /// sixteen-parameter ceiling and a SystemParam struct counts as one.
@@ -136,14 +136,14 @@ pub struct DevPanel {
     pub show_inspector: bool,
     /// The wind map, kept between frames. See [`WindMapCache`].
     wind_map: Option<WindMapCache>,
-    /// Which species the Creatures section is editing.
+    /// Which roster slot the Creatures section is editing.
     ///
-    /// Two species now share the island, and they have identical tunables —
-    /// twenty sliders each. Showing both at once would be forty sliders in one
-    /// section, and the pair that matter are always the *same* slider on the
-    /// two animals. A radio pair at the top is how you compare them: flip it
-    /// and watch one number move.
-    editing_benign: bool,
+    /// Several species now share the island, and they have identical tunables —
+    /// twenty sliders each. Showing them all at once would be eighty sliders in
+    /// one section, and the pair that matter are always the *same* slider on
+    /// two animals. A radio row at the top is how you compare them: flip it and
+    /// watch one number move.
+    editing: usize,
 }
 
 /// The wind map as an uploaded texture, with the zone shares measured while it
@@ -638,52 +638,84 @@ fn panel_ui(
             egui::CollapsingHeader::new("Creatures  (live, respawns the herd)").show(ui, |ui| {
                 ui.checkbox(&mut creatures.params.enabled, "creatures");
 
-                // Counts first, because they are what the island's character
-                // is made of, and the pair is the point: a few predators among
-                // many plant-eaters. DESIGN.md's 2-5 and 10-20.
-                slide(
-                    ui,
-                    &mut creatures.params.dangerous_count,
-                    0..=20,
-                    "carnivores",
-                    "",
-                );
-                slide(
-                    ui,
-                    &mut creatures.params.benign_count,
-                    0..=60,
-                    "herbivores",
-                    "",
-                );
+                // The roster first, because it is what the island's character
+                // is made of: a count per species, all of them at once. That
+                // is the one view that answers "is this a reasonable island",
+                // which no amount of per-species detail can.
+                ui.label(format!(
+                    "{} alive of {} on the island  —  {} of them hunt",
+                    creatures.herd.live_count(),
+                    creatures.params.total_count(),
+                    creatures.params.dangerous_count(),
+                ));
+                for slot in 0..creatures.params.roster.len() {
+                    let label = creatures.params.roster[slot].species.name.clone();
+                    slide(
+                        ui,
+                        &mut creatures.params.roster[slot].count,
+                        0..=40,
+                        &label,
+                        "",
+                    );
+                }
+
+                // Adding a species is a roster edit, not a code change, which
+                // is the whole point of the list. Only the four that exist are
+                // offered — an empty `Species::default()` would spawn an
+                // unnamed Allosaurus clone and look like a bug.
+                ui.horizontal(|ui| {
+                    ui.label("add:");
+                    for species in [
+                        Species::allosaurus(),
+                        Species::tyrannosaurus(),
+                        Species::stegosaurus(),
+                        Species::triceratops(),
+                    ] {
+                        let already = creatures
+                            .params
+                            .roster
+                            .iter()
+                            .any(|it| it.species.name == species.name);
+                        if ui
+                            .add_enabled(!already, egui::Button::new(&species.name))
+                            .clicked()
+                        {
+                            creatures
+                                .params
+                                .roster
+                                .push(Population { species, count: 2 });
+                        }
+                    }
+                });
 
                 ui.add_space(4.0);
-                // The two species have the same twenty tunables, so the only
-                // way to compare them is to flip between them and watch one
-                // number move. Forty sliders stacked would hide exactly that.
+                // Every species has the same twenty tunables, so the only way
+                // to compare two is to flip between them and watch one number
+                // move. Four species stacked would be eighty sliders and would
+                // hide exactly that.
+                let names: Vec<String> = creatures
+                    .params
+                    .roster
+                    .iter()
+                    .map(|it| it.species.name.clone())
+                    .collect();
+                if names.is_empty() {
+                    return;
+                }
+                panel.editing = panel.editing.min(names.len() - 1);
                 ui.horizontal(|ui| {
                     ui.label("editing:");
-                    ui.radio_value(
-                        &mut panel.editing_benign,
-                        false,
-                        &creatures.params.dangerous.name,
-                    );
-                    ui.radio_value(
-                        &mut panel.editing_benign,
-                        true,
-                        &creatures.params.benign.name,
-                    );
+                    for (slot, name) in names.iter().enumerate() {
+                        ui.radio_value(&mut panel.editing, slot, name);
+                    }
                 });
-                let editing_benign = panel.editing_benign;
+                let editing = panel.editing;
                 // Read off before the mutable borrow of one species below,
                 // which would otherwise lock the whole resource.
                 let live = creatures.herd.live_count();
-                let planned = creatures.params.dangerous_count + creatures.params.benign_count;
+                let planned = creatures.params.total_count();
                 let creatures = &mut *creatures.params;
-                let species = if editing_benign {
-                    &mut creatures.benign
-                } else {
-                    &mut creatures.dangerous
-                };
+                let species = &mut creatures.roster[editing].species;
 
                 ui.label("body — lengths are gameplay: hits-to-down comes from total length");
                 slide(ui, &mut species.body_length, 0.5..=8.0, "torso", " m");
@@ -1029,28 +1061,27 @@ fn panel_ui(
                          footrace.",
                     );
                     // Same species selector as the Creatures section, and
-                    // deliberately the *same* flag: flipping it in one place
-                    // flips it in both, so you are never editing the
+                    // deliberately the *same* slot: picking a species in one
+                    // place picks it in both, so you are never editing the
                     // Allosaurus's teeth and the Stegosaurus's eyes at once.
+                    let names: Vec<String> = creatures
+                        .params
+                        .roster
+                        .iter()
+                        .map(|it| it.species.name.clone())
+                        .collect();
+                    if names.is_empty() {
+                        return;
+                    }
+                    panel.editing = panel.editing.min(names.len() - 1);
                     ui.horizontal(|ui| {
                         ui.label("editing:");
-                        ui.radio_value(
-                            &mut panel.editing_benign,
-                            false,
-                            &creatures.params.dangerous.name,
-                        );
-                        ui.radio_value(
-                            &mut panel.editing_benign,
-                            true,
-                            &creatures.params.benign.name,
-                        );
+                        for (slot, name) in names.iter().enumerate() {
+                            ui.radio_value(&mut panel.editing, slot, name);
+                        }
                     });
                     let health = movement.params.max_health;
-                    let attack = if panel.editing_benign {
-                        &mut creatures.params.benign
-                    } else {
-                        &mut creatures.params.dangerous
-                    };
+                    let attack = &mut creatures.params.roster[panel.editing].species;
                     let bite = attack.bite_damage();
                     ui.label(format!(
                         "{}: {:.1} m long, so one bite takes {:.0} of {:.0} health — {}",
@@ -1123,12 +1154,8 @@ fn panel_ui(
                     // longer the only way to see the prey rules — it stays
                     // because swapping a species' temperament is still the
                     // fastest way to test one set of rules on both bodies.
-                    for which in [false, true] {
-                        let species = if which {
-                            &mut creatures.params.benign
-                        } else {
-                            &mut creatures.params.dangerous
-                        };
+                    for slot in 0..creatures.params.roster.len() {
+                        let species = &mut creatures.params.roster[slot].species;
                         ui.horizontal(|ui| {
                             ui.label(format!("the {} is", species.name));
                             for temperament in [Temperament::Dangerous, Temperament::Benign] {
@@ -1187,24 +1214,47 @@ fn panel_ui(
                         "",
                     );
                     slide(ui, &mut acts.ambush_seconds, 0.0..=30.0, "head start", " s");
-                    // Real numbers now that two species exist: the predator's
-                    // charge against the prey's. This used to be a guessed
-                    // fraction of the one species' charge speed, which was the
-                    // best that could be said when predator and prey were the
-                    // same animal with a flag flipped. If this goes negative
-                    // the predation rule cannot fire at all, and the label
-                    // below says so by printing a closing distance of zero.
-                    let advantage = (creatures.params.dangerous.charge_speed
-                        - creatures.params.benign.charge_speed)
-                        .max(0.0);
+                    // Real numbers off the roster rather than a guessed
+                    // fraction, which was the best that could be said when
+                    // predator and prey were one animal with a flag flipped.
+                    //
+                    // With several species this is a matrix, and the two ends
+                    // of it are what matter: the fastest carnivore against the
+                    // slowest and the fastest plant-eater. **If the hard end
+                    // is zero, some species is uncatchable** — which may be
+                    // exactly right (that is what being fast is for) but
+                    // should be a decision rather than a surprise.
+                    let fastest = |hunts: bool| {
+                        creatures
+                            .params
+                            .roster
+                            .iter()
+                            .filter(|it| {
+                                it.count > 0
+                                    && (it.species.temperament == Temperament::Dangerous) == hunts
+                            })
+                            .map(|it| it.species.charge_speed)
+                            .fold(f32::NEG_INFINITY, f32::max)
+                    };
+                    let slowest_prey = creatures
+                        .params
+                        .roster
+                        .iter()
+                        .filter(|it| it.count > 0 && it.species.temperament == Temperament::Benign)
+                        .map(|it| it.species.charge_speed)
+                        .fold(f32::INFINITY, f32::min);
+                    let predator = fastest(true);
+                    let easy = (predator - slowest_prey).max(0.0);
+                    let hard = (predator - fastest(false)).max(0.0);
                     ui.label(format!(
                         "so a feeding animal lets a predator reach {:.0} m, and is then run \
-                         down for {:.0} s — which at a {:.1} m/s speed advantage closes \
-                         {:.0} m",
+                         down for {:.0} s. The fastest carnivore on this roster gains \
+                         {easy:.1} m/s on the slowest plant-eater ({:.0} m over that chase) \
+                         and {hard:.1} m/s on the fastest ({:.0} m)",
                         acts.scatter_radius * acts.grazing_alertness,
                         acts.ambush_seconds,
-                        advantage,
-                        acts.ambush_seconds * advantage,
+                        acts.ambush_seconds * easy,
+                        acts.ambush_seconds * hard,
                     ));
 
                     ui.add_space(4.0);

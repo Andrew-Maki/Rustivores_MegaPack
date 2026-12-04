@@ -158,6 +158,37 @@ impl SpeciesSenses {
             hearing_sensitivity: 1.4,
         }
     }
+
+    /// **Tyrannosaurus** — the Allosaurus's senses, further and sharper.
+    ///
+    /// The apex predator should not be a better *shape* of animal than the
+    /// entry-level one, it should be the same shape turned up: the same narrow
+    /// forward arc, a nose that is famously enormous, and the range to start
+    /// hunting you before you know it is on the island. Being harder to hide
+    /// from is the whole of the difference.
+    pub fn tyrannosaurus() -> Self {
+        Self {
+            sight_range: 165.0,
+            sight_cone: 150.0,
+            scent_sensitivity: 2.1,
+            hearing_sensitivity: 1.2,
+        }
+    }
+
+    /// **Triceratops** — a Stegosaurus's arc with better eyes.
+    ///
+    /// DESIGN.md calls the ceratopsians "the dangerous ones" among the
+    /// herbivores, and that is about what they do when they notice you rather
+    /// than about noticing. So the senses are a prey animal's; what makes one
+    /// hard is that it is faster and it fights back.
+    pub fn triceratops() -> Self {
+        Self {
+            sight_range: 110.0,
+            sight_cone: 260.0,
+            scent_sensitivity: 1.2,
+            hearing_sensitivity: 1.3,
+        }
+    }
 }
 
 impl Default for SpeciesSenses {
@@ -276,6 +307,13 @@ impl Plugin for PerceptionPlugin {
 }
 
 /// Work out what the hunter is emitting.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "what the hunter gives away is a product of the player, the wind \
+              where they stand, the ground under them and the sense \
+              thresholds; a struct would only move the list somewhere less \
+              obvious"
+)]
 fn measure_hunter(
     time: Res<Time>,
     mut signals: ResMut<HunterSignals>,
