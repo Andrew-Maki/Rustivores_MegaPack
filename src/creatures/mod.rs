@@ -699,6 +699,7 @@ impl Plugin for CreaturesPlugin {
             .init_resource::<Herd>()
             .init_resource::<behaviour::BehaviourParams>()
             .init_resource::<steering::SteeringParams>()
+            .add_message::<behaviour::Attack>()
             // Chained, and in this order for a reason: the herd has to exist
             // before anything decides what it is doing, deciding has to come
             // before the legs are posed, and all of it reads the senses that
@@ -712,6 +713,7 @@ impl Plugin for CreaturesPlugin {
                     behaviour::decide_and_move,
                     behaviour::strike_the_hunter,
                     behaviour::hunt_the_herd,
+                    behaviour::raise_the_alarm,
                     animate,
                 )
                     .chain()

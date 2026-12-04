@@ -235,6 +235,73 @@ pub fn escape_routes(
     ways
 }
 
+/// Somewhere further from `threat` that can actually be walked to, by a way
+/// [`steer`] could not see.
+///
+/// **The one piece of longer-range planning on the islands**, and it exists
+/// because `--scatter-test` found what DESIGN.md's "Why no navmesh yet" said
+/// local steering would eventually find: a bowl. Four Stegosaurus ninety
+/// metres from an attack, every heading away from it a slope too steep to take
+/// within fourteen metres, and the only flat way out running *back past the
+/// attack* and on down the valley. A fourteen-metre look-ahead cannot see that
+/// exit, so they sprinted along the rim for the full time cap.
+///
+/// So this marches a ray out along each heading of the fan, over ground
+/// steering would accept, until it meets water, lava, a slope or `reach`, and
+/// returns the end of whichever ray finishes furthest from the threat — if it
+/// is meaningfully further than standing still. Called only when an animal has
+/// stopped gaining ground, so it costs a few hundred heightfield samples once
+/// every few seconds for an animal that is stuck, and nothing for one that is
+/// not.
+///
+/// It is the smallest thing that answers the bowl, and it is deliberately not
+/// a pathfinder: a ray is straight, so a dead end that needs two turns to
+/// leave is still a dead end. DESIGN.md's fallback for that — a coarse grid
+/// over the heightfield — is the next step if this ever proves not enough.
+pub fn escape_waypoint(
+    field: &Heightfield,
+    hazard: &LavaHazard,
+    params: &SteeringParams,
+    from: Vec2,
+    threat: Vec2,
+    reach: f32,
+) -> Option<Vec2> {
+    // Half the look-ahead: fine enough not to step over a ridge crest on the
+    // 4 m grid, coarse enough that a 300 m ray is under a hundred samples.
+    let step = (params.look_ahead * 0.5).max(2.0);
+    let candidates = params.candidates.max(3);
+    let standing = from.distance(threat);
+    let mut best: Option<(f32, Vec2)> = None;
+
+    for candidate in 0..candidates {
+        let bearing = candidate as f32 / candidates as f32 * std::f32::consts::TAU;
+        let direction = heading_vector(bearing);
+        let mut end = from;
+        let mut travelled = 0.0;
+        while travelled + step <= reach {
+            let next = end + direction * step;
+            if field.height_at(next.x, next.y) <= SEA_LEVEL
+                || hazard.touches(next)
+                || next.length() > WORLD_SIZE * 0.47
+                || 1.0 - field.normal_at(next.x, next.y).y > params.max_steepness
+            {
+                break;
+            }
+            end = next;
+            travelled += step;
+        }
+        let out = end.distance(threat);
+        if best.is_none_or(|(score, _)| out > score) {
+            best = Some((out, end));
+        }
+    }
+
+    // Worth the detour only if it actually gets it somewhere: a few metres
+    // along a rim is the same bowl.
+    best.filter(|(out, _)| *out > standing + params.look_ahead * 2.0)
+        .map(|(_, end)| end)
+}
+
 /// Turn `heading` towards `target` by at most `rate * dt`, the short way round.
 pub fn turn_towards(heading: f32, target: f32, rate: f32, dt: f32) -> f32 {
     let delta = angle_between(heading, target);
@@ -353,6 +420,61 @@ mod tests {
             angle_between(east, chosen).abs() < 0.3,
             "inside its patch it should carry on, turned {:.2} rad",
             angle_between(east, chosen),
+        );
+    }
+
+    /// A way out of a bowl has to be a real one: walkable all the way, and
+    /// meaningfully further from the threat than standing still. Checked over
+    /// many spots on a generated island rather than one hand-picked bowl, so
+    /// a terrain change cannot quietly turn this into a test of nothing.
+    #[test]
+    fn a_way_out_is_walkable_and_gets_somewhere() {
+        let field = Heightfield::generate(&TerrainParams::default());
+        let hazard = LavaHazard::default();
+        let params = SteeringParams::default();
+        let walkable = |at: Vec2| {
+            field.height_at(at.x, at.y) > SEA_LEVEL
+                && 1.0 - field.normal_at(at.x, at.y).y <= params.max_steepness
+        };
+
+        let mut found = 0;
+        for i in 0..400u32 {
+            let from = Vec2::new(
+                (i % 20) as f32 * 120.0 - 1140.0,
+                (i / 20) as f32 * 120.0 - 1140.0,
+            );
+            if !walkable(from) {
+                continue;
+            }
+            let threat = from + Vec2::new(-40.0, 10.0);
+            let Some(way) = escape_waypoint(&field, &hazard, &params, from, threat, 500.0) else {
+                continue;
+            };
+            found += 1;
+            assert!(
+                way.distance(threat) > from.distance(threat) + params.look_ahead * 2.0,
+                "a way out from {from:?} that gets nowhere: {way:?}",
+            );
+            // Every step of the straight line to it is ground steering takes.
+            let steps = (from.distance(way) / 2.0).ceil() as usize;
+            for s in 1..=steps {
+                let at = from.lerp(way, s as f32 / steps as f32);
+                assert!(
+                    field.height_at(at.x, at.y) > SEA_LEVEL,
+                    "the way out from {from:?} crosses water at {at:?}",
+                );
+            }
+        }
+        assert!(
+            found > 20,
+            "only {found} ways out found over a whole island"
+        );
+
+        // And on an island that is all sea, there is nowhere to go.
+        let flat = Heightfield::default();
+        assert_eq!(
+            escape_waypoint(&flat, &hazard, &params, Vec2::ZERO, Vec2::X, 500.0),
+            None,
         );
     }
 

@@ -22,12 +22,8 @@
 //!   rolled per animal rather than per species.
 //! * **Prey scatters when a carnivore comes within 100 m** — on proximity, not
 //!   on being attacked.
-//!
-//! Not here yet, and both need something that does not exist: the 500 m
-//! scatter on an *attack* and the slow regroup after it need an attack to
-//! happen, which needs weapons (M3); and a wounded animal fighting only while
-//! it can see or smell the hunter needs wounding, same. The perception side of
-//! that rule is already built and tested — `Senses::can_place_hunter`.
+//! * **On an actual attack the herd scatters up to 500 m**, then **regroups
+//!   slowly once the danger has gone** — see [`Scatter`] and [`Attack`].
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -112,6 +108,14 @@ pub enum Act {
     Threaten,
     /// Committed, closing at charge speed. Faster than a sprinting player.
     Charge,
+    /// Walking back to its patch after an attack scattered it — at a walk,
+    /// and stopping to graze on the way, which is what makes it *slow*.
+    ///
+    /// Its own state rather than [`Act::Return`] for two reasons: it is slower
+    /// (Return is a purposeful 1.5× walk; a herd drifting back together is
+    /// not), and the dev panel has to tell "out of position" from "recovering
+    /// from an attack", because only the second says something happened.
+    Regroup,
 }
 
 impl Act {
@@ -127,6 +131,7 @@ impl Act {
             Act::Feed => "feeding",
             Act::Threaten => "threatening",
             Act::Charge => "charging",
+            Act::Regroup => "regrouping",
         }
     }
 
@@ -147,13 +152,176 @@ impl Act {
             // Standing its ground. The whole point of the warning is that it
             // is not closing while it gives it.
             Act::Threaten => 0.0,
-            Act::Idle => species.walk_speed,
+            Act::Idle | Act::Regroup => species.walk_speed,
             Act::Withdraw => species.walk_speed * 1.2,
             Act::Investigate => species.walk_speed * 1.3,
             Act::Return => species.walk_speed * 1.5,
             Act::Stalk => species.walk_speed * 1.8,
             Act::Flee => species.charge_speed * 0.85,
             Act::Charge => species.charge_speed,
+        }
+    }
+}
+
+/// Something was just attacked, here.
+///
+/// A pounce on an unaware animal, a kill, a bite traded between two
+/// carnivores, or a bite on the hunter. All four are violent, loud and close,
+/// and to a grazing herbivore they are the same piece of news: something is
+/// being eaten nearby. That is the trigger for the 500 m scatter, and the
+/// reason it is a message rather than a call: the systems that know an attack
+/// happened ([`hunt_the_herd`], [`strike_the_hunter`]) are not the ones that
+/// should be reaching into every herbivore on the island, and a dev self-test
+/// can raise one without staging a predator.
+///
+/// **Not gunfire.** DESIGN.md gives a gunshot its own, smaller rule — benign
+/// animals within 300 m move 50–75 m away, one step per shot — and keeping
+/// them apart is the point: a shot is a noise, an attack is a death.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Attack {
+    pub at: Vec2,
+}
+
+/// Where a herbivore is in the scatter-and-regroup cycle after an attack.
+///
+/// Andrew, 2026-12-03: herbivores "scatter up to 500 m on an actual attack,
+/// and regroup slowly once the danger has gone." Four phases, because each of
+/// those words is a different behaviour:
+///
+/// | Phase | What it does |
+/// | --- | --- |
+/// | `Settled` | Nothing has happened. Ordinary life. |
+/// | `Running` | Flat out, away from the attack, until this animal's rolled distance or a time cap |
+/// | `Wary` | Stopped wherever it ended up. Grazes, does **not** head home |
+/// | `Regrouping` | Walks home at a walk, grazing on the way |
+///
+/// **"Once the danger has gone" is the `Wary` phase, and it is reset by any
+/// fright.** An animal cannot know from 500 m whether the predator has left
+/// the kill, so it does not try: it waits, and anything that makes it run
+/// again — a carnivore inside 100 m, the hunter in sight — starts the wait
+/// over. The consequence is that a herd whose patch is next to a fresh
+/// carcass, with a predator going back and forth to it, takes a long time to
+/// come home, and comes home in fits, which is the right answer and needed no
+/// rule about carcasses at all.
+///
+/// The free consequences DESIGN.md records are worth repeating, because they
+/// are the reason to build it: **a region emptying is a predator detector**
+/// the player learns to read, and **the regroup is what refills it**, so an
+/// early disturbance on an island that never respawns is a temporary cost and
+/// not a permanent one.
+#[derive(Clone, Copy, PartialEq, Debug, Default)]
+pub enum Scatter {
+    #[default]
+    Settled,
+    /// Running from `from` until it is `distance` away. Two ways to stop
+    /// short, both because the terrain decides how far an animal can actually
+    /// get: `left` is a hard time cap, and `stalled` counts seconds without
+    /// gaining ground on `best`, the furthest it has got.
+    ///
+    /// **The stall is the one that matters.** `--scatter-test` found four
+    /// Stegosaurus in a bowl ninety metres from the attack, every heading away
+    /// from it a slope too steep to take inside fourteen metres, sprinting
+    /// back and forth along the rim for the full ninety-second cap. Local
+    /// steering cannot see the way out of that — DESIGN.md's "Why no navmesh
+    /// yet" names exactly this weakness — so halfway to giving up, the animal
+    /// looks further: [`steering::escape_waypoint`](super::steering::escape_waypoint)
+    /// marches rays out over walkable ground, and if one ends meaningfully
+    /// further from the attack it runs there first, as `via`. Only if there is
+    /// no such way out does it stop, which is what a cornered animal does.
+    Running {
+        from: Vec2,
+        distance: f32,
+        left: f32,
+        best: f32,
+        stalled: f32,
+        via: Option<Vec2>,
+    },
+    /// Stopped, and waiting `left` more seconds before it trusts the island.
+    Wary { left: f32 },
+    /// On its way home.
+    Regrouping,
+}
+
+impl Scatter {
+    /// The next phase. Pure, so the whole cycle is testable without a world.
+    ///
+    /// `frightened` is whether the animal chose to flee *from something else*
+    /// this frame — the thing that says the danger has not gone.
+    pub fn advance(
+        self,
+        here: Vec2,
+        home: Vec2,
+        range: f32,
+        frightened: bool,
+        dt: f32,
+        params: &BehaviourParams,
+    ) -> Self {
+        let wary = Scatter::Wary {
+            left: params.settle_seconds,
+        };
+        match self {
+            Scatter::Settled => Scatter::Settled,
+            Scatter::Running {
+                from,
+                distance,
+                left,
+                best,
+                stalled,
+                via,
+            } => {
+                let out = here.distance(from);
+                let left = left - dt;
+                // A metre of new ground counts as progress; less is jitter
+                // along a rim. While taking a detour there is no stall at all:
+                // the way out of a bowl can run back past the attack before it
+                // gets anywhere, and that is not getting nowhere.
+                let (best, stalled) = if out > best + 1.0 {
+                    (out, 0.0)
+                } else if via.is_some() {
+                    (best, 0.0)
+                } else {
+                    (best, stalled + dt)
+                };
+                if out >= distance || left <= 0.0 || stalled >= params.scatter_stall_seconds {
+                    wary
+                } else {
+                    Scatter::Running {
+                        from,
+                        distance,
+                        left,
+                        best,
+                        stalled,
+                        via,
+                    }
+                }
+            }
+            Scatter::Wary { left } => {
+                if frightened {
+                    wary
+                } else if left - dt <= 0.0 {
+                    Scatter::Regrouping
+                } else {
+                    Scatter::Wary { left: left - dt }
+                }
+            }
+            Scatter::Regrouping => {
+                if frightened {
+                    wary
+                } else if here.distance(home) <= range {
+                    Scatter::Settled
+                } else {
+                    Scatter::Regrouping
+                }
+            }
+        }
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Scatter::Settled => "settled",
+            Scatter::Running { .. } => "scattering",
+            Scatter::Wary { .. } => "wary",
+            Scatter::Regrouping => "regrouping",
         }
     }
 }
@@ -230,6 +398,23 @@ pub struct Behaviour {
     /// Whether this individual picks fights with its equals. Rolled once and
     /// stable for the island. See [`BehaviourParams::quarrelsome_share`].
     pub quarrelsome: bool,
+    /// Where it is in the scatter-and-regroup cycle after an attack.
+    pub scatter: Scatter,
+    /// How far *this* animal runs when an attack scatters it, as a position
+    /// 0–1 in [`BehaviourParams::attack_scatter_min`]..`max`. Rolled per
+    /// animal for the same reason `flee_distance` is — "up to 500 m" means
+    /// some go the whole way and some do not — but kept as a fraction so the
+    /// panel's sliders still move it live.
+    pub scatter_roll: f32,
+    /// What it last fled from, so a flight that outlasts its cause keeps
+    /// running *from that*.
+    ///
+    /// Without it the committed tail of a flight fell back on the hunter's
+    /// last known position — or, with none, on the animal's own, which steers
+    /// nowhere — so a Stegosaurus that bolted from an Allosaurus spent the
+    /// rest of its six seconds running away from wherever the player had last
+    /// been, which could be straight back towards the Allosaurus.
+    pub fled_from: Option<Vec2>,
 }
 
 /// How much of a quarry's own length counts towards a biter's reach.
@@ -324,7 +509,32 @@ impl Behaviour {
             meals_left: 0,
             ambushed_for: 0.0,
             quarrelsome: unit(hash3(0xF1_6117, index, 0xBAD)) < params.quarrelsome_share,
+            scatter: Scatter::Settled,
+            scatter_roll: unit(hash3(0x5CA7_7E12, index, 0x500)),
+            fled_from: None,
         }
+    }
+
+    /// How far this individual runs from an attack, on the current sliders.
+    pub fn attack_scatter_distance(&self, params: &BehaviourParams) -> f32 {
+        let spread = (params.attack_scatter_max - params.attack_scatter_min).max(0.0);
+        params.attack_scatter_min + self.scatter_roll * spread
+    }
+
+    /// Hear an attack at `at`, and break.
+    ///
+    /// A second attack while already running restarts the flight from the
+    /// new place rather than being ignored: two kills in a row is worse news
+    /// than one, and the animal should be getting away from the latest.
+    pub fn alarmed_by(&mut self, at: Vec2, params: &BehaviourParams, here: Vec2) {
+        self.scatter = Scatter::Running {
+            from: at,
+            distance: self.attack_scatter_distance(params),
+            left: params.attack_scatter_seconds,
+            best: here.distance(at),
+            stalled: 0.0,
+            via: None,
+        };
     }
 
     /// Whether this animal is currently unaware of its surroundings.
@@ -467,6 +677,36 @@ pub struct BehaviourParams {
     /// is sometimes a fight and sometimes two animals walking past each other,
     /// and the player cannot learn a rule that says which.
     pub quarrelsome_share: f32,
+
+    // --- The scatter on an attack, and the regroup after it ---
+    /// How far off a herbivore hears an attack and breaks.
+    ///
+    /// Andrew gave the 500 m a herd *runs*, not the distance at which it
+    /// *notices*; this is mine. Twice the 100 m proximity scatter, on the
+    /// grounds that a kill is far louder than a predator walking past — and
+    /// short of the 300 m a gunshot carries, because a rifle is the loudest
+    /// thing on the island by design and nothing an animal does should
+    /// outshout it.
+    pub alarm_radius: f32,
+    /// Shortest and longest distance from the attack that an individual runs
+    /// to. Andrew: "up to 500 m". Rolled per animal, like `flee_distance`.
+    pub attack_scatter_min: f32,
+    pub attack_scatter_max: f32,
+    /// Longest a scatter may last before the animal gives up running. A cap,
+    /// not the mechanism: an animal with the sea at its back cannot get its
+    /// 500 m and must not sprint on the spot for ever. 500 m at a
+    /// Stegosaurus's flight speed is ~80 s.
+    pub attack_scatter_seconds: f32,
+    /// Seconds of running without gaining ground before a scattering animal
+    /// accepts it is boxed in and stops. See [`Scatter::Running`] for the
+    /// bowl that needed it. Long enough that weaving round one obstacle does
+    /// not trip it, short enough that a trapped animal is not seen sprinting
+    /// along a rim for a minute and a half.
+    pub scatter_stall_seconds: f32,
+    /// How long a scattered animal waits, wherever it stopped, before it
+    /// starts back — and it starts this wait over every time something else
+    /// frightens it. That reset is "once the danger has gone", as a rule.
+    pub settle_seconds: f32,
     pub enabled: bool,
 }
 
@@ -517,6 +757,20 @@ impl Default for BehaviourParams {
             // usually a fight — which is what makes the rule observable at all
             // — and low enough that it is not a certainty.
             quarrelsome_share: 0.67,
+            alarm_radius: 200.0,
+            // Half to all of Andrew's 500 m. Every animal that hears it goes
+            // a long way — further than any of the player's senses reach —
+            // which is what makes an emptied region legible.
+            attack_scatter_min: 250.0,
+            attack_scatter_max: 500.0,
+            attack_scatter_seconds: 90.0,
+            scatter_stall_seconds: 6.0,
+            // Most of a minute standing about before it trusts the island.
+            // Plus the walk home at a grazing pace, a 500 m scatter takes the
+            // best part of ten minutes to undo — slow enough that the empty
+            // region is something the player can find and read, quick enough
+            // that one early kill does not strip the island for the session.
+            settle_seconds: 45.0,
             enabled: true,
         }
     }
@@ -678,6 +932,67 @@ pub fn decide_and_move(
         if act == Act::Flee && behaviour.committed_for <= 0.0 {
             behaviour.committed_for = params.flee_seconds;
         }
+        // Remember what it is running from, for the committed tail of the
+        // flight. See `Behaviour::fled_from`.
+        if act == Act::Flee {
+            if let Goal::Avoid(from) = goal {
+                behaviour.fled_from = Some(from);
+            }
+        } else if behaviour.committed_for <= 0.0 {
+            behaviour.fled_from = None;
+        }
+
+        // The scatter cycle. Any flight while waiting or walking home is a
+        // fright, and starts the wait over: the danger has not gone.
+        let was_running = matches!(behaviour.scatter, Scatter::Running { .. });
+        behaviour.scatter = behaviour.scatter.advance(
+            here,
+            behaviour.home,
+            behaviour.range,
+            act == Act::Flee,
+            dt,
+            &params,
+        );
+        if was_running && !matches!(behaviour.scatter, Scatter::Running { .. }) {
+            // It has run its distance. The committed tail of the flight would
+            // otherwise carry it on for up to another `flee_seconds` past the
+            // distance it was supposed to stop at — and count as a fresh
+            // fright the moment it started waiting.
+            behaviour.committed_for = 0.0;
+        }
+        // Boxed in: halfway to giving up, look for a way out that steering's
+        // fourteen metres cannot see. See `Scatter::Running`.
+        if let Scatter::Running {
+            from,
+            ref mut stalled,
+            ref mut via,
+            ref mut best,
+            ..
+        } = behaviour.scatter
+        {
+            if let Some(waypoint) = *via
+                && here.distance(waypoint) < steering.look_ahead
+            {
+                // Through the gap. Progress is measured from here now, so the
+                // ground lost getting round counts against nothing.
+                *via = None;
+                *best = here.distance(from);
+            } else if via.is_none() && *stalled >= params.scatter_stall_seconds * 0.5 {
+                let reach = params.attack_scatter_max;
+                match super::steering::escape_waypoint(
+                    &field, &hazard, &steering, here, from, reach,
+                ) {
+                    Some(waypoint) => {
+                        *via = Some(waypoint);
+                        *stalled = 0.0;
+                    }
+                    // Truly boxed in. Give up now rather than re-plan every
+                    // frame for the rest of the stall: it stops where it is,
+                    // which is what a cornered animal does.
+                    None => *stalled = params.scatter_stall_seconds,
+                }
+            }
+        }
 
         // Steering decides where to point; the creature turns at its own rate.
         let wanted = steer(&field, &hazard, &steering, here, creature.heading, goal);
@@ -728,6 +1043,7 @@ pub fn strike_the_hunter(
     player_params: Res<PlayerParams>,
     signals: Res<HunterSignals>,
     mut vitals: ResMut<PlayerVitals>,
+    mut attacks: MessageWriter<Attack>,
     mut attackers: Query<(&Transform, &mut Behaviour, &Senses, &Species)>,
 ) {
     if !signals.present || vitals.health <= 0.0 {
@@ -751,6 +1067,11 @@ pub fn strike_the_hunter(
         behaviour.strike_in = species.strike_cooldown;
         vitals.health -= bite;
         vitals.last_bite_for = 0.0;
+        // A person being mauled is an attack like any other to the herd
+        // grazing a hundred metres off.
+        attacks.write(Attack {
+            at: signals.eye.xz(),
+        });
 
         if vitals.health > 0.0 {
             warn!(
@@ -823,6 +1144,7 @@ pub fn strike_the_hunter(
 pub fn hunt_the_herd(
     params: Res<BehaviourParams>,
     mut commands: Commands,
+    mut attacks: MessageWriter<Attack>,
     mut animals: Query<(
         Entity,
         &Transform,
@@ -849,6 +1171,10 @@ pub fn hunt_the_herd(
         /// Unaware *or still being run down from a pounce*. The second is what
         /// carries an ambush through the chase.
         caught_napping: bool,
+        /// Already being run down from an earlier pounce, so a pounce this
+        /// frame is not news. Without it every frame of a chase would raise a
+        /// fresh alarm at the quarry's moving position.
+        already_ambushed: bool,
         wounded: bool,
         ready_to_strike: bool,
     }
@@ -867,6 +1193,7 @@ pub fn hunt_the_herd(
             bite: species.bite_damage(),
             charge: species.charge_speed,
             caught_napping: behaviour.unaware() || behaviour.ambushed_for > 0.0,
+            already_ambushed: behaviour.ambushed_for > 0.0,
             wounded: behaviour.wounded(),
             ready_to_strike: behaviour.strike_in <= 0.0,
         })
@@ -901,6 +1228,13 @@ pub fn hunt_the_herd(
             // sprinting and alert, which is why the first two builds of this
             // recorded no kills at all.
             if !same_kind && quarry.caught_napping && range <= params.threaten_distance {
+                // The moment of the pounce is the attack, as far as the herd
+                // is concerned — not the kill, which may never come. A
+                // predator bursting out of cover onto a grazing animal is
+                // what the rest of them hear.
+                if !quarry.already_ambushed && !ambushed.contains(&quarry.entity) {
+                    attacks.write(Attack { at: quarry.at });
+                }
                 ambushed.push(quarry.entity);
             }
 
@@ -939,6 +1273,7 @@ pub fn hunt_the_herd(
 
             killed.push((quarry.entity, quarry.at));
             fed.push((hunter.entity, quarry.at));
+            attacks.write(Attack { at: quarry.at });
             info!(
                 "A predator took {} at {:.0}, {:.0} — {}",
                 if quarry.dangerous {
@@ -981,6 +1316,11 @@ pub fn hunt_the_herd(
             continue;
         };
         health.current -= damage;
+        // Two carnivores tearing at each other is as loud as a kill, and the
+        // herd does not wait to see who wins.
+        attacks.write(Attack {
+            at: at.translation.xz(),
+        });
         // **Wounded, and therefore furious.** The same flag the player's shots
         // set, so a predator mauled by another predator is exactly as
         // dangerous to the hunter as one the hunter shot — which is the point
@@ -1025,6 +1365,66 @@ pub fn hunt_the_herd(
     }
 }
 
+/// Every herbivore that hears an attack breaks and runs.
+///
+/// Reads the [`Attack`]s raised this frame and puts every benign animal
+/// within [`BehaviourParams::alarm_radius`] into [`Scatter::Running`] from the
+/// nearest one. Herbivores only: a predator hearing a kill is hearing a meal
+/// being taken, which is a different rule and not one Andrew has given.
+///
+/// **By radius, not through the senses.** An attack is not a scent drifting
+/// on the wind or a rustle in the brush that a gale can cover — it is the
+/// loudest thing an animal does, close by. Running it through perception
+/// would have meant a herd fifty metres downwind of a kill in a gale grazing
+/// on regardless, which is the wrong answer and also one nobody would ever
+/// notice was happening.
+pub fn raise_the_alarm(
+    params: Res<BehaviourParams>,
+    mut attacks: MessageReader<Attack>,
+    mut animals: Query<(&Transform, &mut Behaviour, &Species)>,
+) {
+    let sites: Vec<Vec2> = attacks.read().map(|attack| attack.at).collect();
+    if sites.is_empty() || !params.enabled {
+        return;
+    }
+
+    let mut scattered = 0usize;
+    for (transform, mut behaviour, species) in &mut animals {
+        if species.temperament != Temperament::Benign {
+            continue;
+        }
+        let here = transform.translation.xz();
+        let Some(site) = sites
+            .iter()
+            .copied()
+            .filter(|site| here.distance(*site) <= params.alarm_radius)
+            .min_by(|a, b| here.distance(*a).total_cmp(&here.distance(*b)))
+        else {
+            continue;
+        };
+        // Not news if it is already running from much the same spot: a fight
+        // is a bite every few seconds from two animals circling one place,
+        // and restarting the cap on each one would let a long fight hold a
+        // herd in flight indefinitely.
+        if let Scatter::Running { from, .. } = behaviour.scatter
+            && from.distance(site) < 20.0
+        {
+            continue;
+        }
+        behaviour.alarmed_by(site, &params, here);
+        scattered += 1;
+    }
+
+    if scattered > 0 {
+        info!(
+            "An attack at {:.0}, {:.0} scattered {scattered} herbivore{}",
+            sites[0].x,
+            sites[0].y,
+            if scattered == 1 { "" } else { "s" },
+        );
+    }
+}
+
 /// Score the options and take the best. The whole of the behaviour rules.
 ///
 /// Returns the act and the goal that serves it. Written as an ordered set of
@@ -1066,8 +1466,17 @@ fn choose(
         .map(|it| it.at)
         .collect();
     let hunter = signals.present.then(|| signals.eye.xz());
+    // Where "home" is for the purpose of idling. Ordinarily its patch — but a
+    // scattered animal that is running or waiting must not be quietly towed
+    // home by the idle goal, which pulls on anything outside its radius: that
+    // would turn "wait until the danger has gone" into "walk straight back to
+    // the kill". So until it starts to regroup, home is wherever it is.
+    let scattered = matches!(
+        behaviour.scatter,
+        Scatter::Running { .. } | Scatter::Wary { .. }
+    );
     let home = Goal::Hold {
-        centre: behaviour.home,
+        centre: if scattered { here } else { behaviour.home },
         radius: behaviour.range,
     };
 
@@ -1118,8 +1527,10 @@ fn choose(
     }
 
     // Too far from home. Weakest of the real options: anything happening now
-    // matters more than being out of position.
-    if here.distance(behaviour.home) > behaviour.range {
+    // matters more than being out of position. Not while scattered: a
+    // scattered animal is out of position on purpose, and goes back by
+    // regrouping, slowly, once it has decided it is safe to.
+    if behaviour.scatter == Scatter::Settled && here.distance(behaviour.home) > behaviour.range {
         consider(1.0, Act::Return, home);
     }
 
@@ -1380,10 +1791,47 @@ fn choose(
             }
         }
         Temperament::Benign => {
-            // Still running from something decided earlier.
+            // Still running from something decided earlier — from *that*,
+            // not from wherever the hunter happens to have been last.
             if behaviour.committed_for > 0.0 {
-                let from = senses.last_known.map(|at| at.xz()).unwrap_or(here);
+                let from = behaviour
+                    .fled_from
+                    .or(senses.last_known.map(|at| at.xz()))
+                    .unwrap_or(here);
                 consider(5.0, Act::Flee, Goal::Avoid(from));
+            }
+
+            // --- The scatter on an attack ---
+            //
+            // Andrew: herbivores "scatter up to 500 m on an actual attack".
+            // Scored above the hunter in sight (6.0) — something is being
+            // eaten, and a human at 30 m is the lesser problem — and just
+            // below a carnivore inside 100 m (7.0), so an animal running from
+            // a kill that meets a second predator on the way swerves round it
+            // rather than through it.
+            match behaviour.scatter {
+                // Boxed in and taking the way out it found: towards that, even
+                // where it runs back past the attack for a while.
+                Scatter::Running { via: Some(gap), .. } => {
+                    consider(6.8, Act::Flee, Goal::Approach(gap));
+                }
+                Scatter::Running { from, distance, .. } if here.distance(from) < distance => {
+                    consider(6.8, Act::Flee, Goal::Avoid(from));
+                }
+                // And back again. Above wandering and going home, below
+                // grazing, so it stops to eat on the way — which is what makes
+                // the regroup *slow* without a separate slowness rule.
+                Scatter::Regrouping => {
+                    consider(
+                        1.2,
+                        Act::Regroup,
+                        Goal::Hold {
+                            centre: behaviour.home,
+                            radius: behaviour.range,
+                        },
+                    );
+                }
+                _ => {}
             }
 
             if let Some(hunter) = hunter {
@@ -1451,6 +1899,7 @@ pub struct Activity {
     pub charging: usize,
     pub grazing: usize,
     pub feeding: usize,
+    pub regrouping: usize,
 }
 
 impl Activity {
@@ -1468,6 +1917,7 @@ impl Activity {
                 Act::Charge => tally.charging += 1,
                 Act::Graze => tally.grazing += 1,
                 Act::Feed => tally.feeding += 1,
+                Act::Regroup => tally.regrouping += 1,
             }
         }
         tally
@@ -1486,6 +1936,7 @@ impl Activity {
             ("charging", self.charging),
             ("grazing", self.grazing),
             ("feeding", self.feeding),
+            ("regrouping", self.regrouping),
         ];
         let active: Vec<String> = counts
             .iter()
@@ -2365,5 +2816,305 @@ mod tests {
             against_animal < BehaviourParams::default().threaten_distance,
             "reach {against_animal:.1} m should be inside the commit distance",
         );
+    }
+
+    /// **An attack empties a region, and further than the player can sense.**
+    /// Andrew: "scatter up to 500 m on an actual attack". Every individual
+    /// that hears one runs a long way, no two the same distance, none past
+    /// 500 m — and the flight outranks a human in plain sight, because
+    /// something is being eaten and the human is the lesser problem.
+    #[test]
+    fn an_attack_scatters_the_herd_a_long_way() {
+        let params = BehaviourParams::default();
+        assert_eq!(params.attack_scatter_max, 500.0, "Andrew's figure");
+        assert!(
+            params.attack_scatter_min > params.scatter_radius * 2.0,
+            "an attack has to send them much further than a passing predator does",
+        );
+
+        let site = Vec2::new(-40.0, 0.0);
+        let mut distances = Vec::new();
+        for index in 0..25 {
+            let mut animal = Behaviour::roll(&params, Vec2::ZERO, index);
+            animal.alarmed_by(site, &params, Vec2::ZERO);
+            let Scatter::Running { from, distance, .. } = animal.scatter else {
+                panic!("an alarmed animal should be running");
+            };
+            assert_eq!(from, site);
+            assert!(
+                (params.attack_scatter_min..=params.attack_scatter_max).contains(&distance),
+                "{distance:.0} m is outside the scatter range",
+            );
+            distances.push(distance);
+        }
+        let spread = distances.iter().copied().fold(f32::MIN, f32::max)
+            - distances.iter().copied().fold(f32::MAX, f32::min);
+        assert!(
+            spread > (params.attack_scatter_max - params.attack_scatter_min) * 0.5,
+            "individuals should not all run the same distance, spread {spread:.0} m",
+        );
+
+        // And it runs, away from the attack, with the hunter in plain view.
+        let mut animal = individual(&params, Vec2::ZERO);
+        animal.alarmed_by(site, &params, Vec2::ZERO);
+        let hunter = Vec2::new(0.0, 30.0);
+        let (act, goal) = decide(
+            &params,
+            Temperament::Benign,
+            Vec2::ZERO,
+            &animal,
+            &senses(false, false, true, hunter),
+            &hunter_at(hunter),
+            &[],
+            &[],
+            120.0,
+        );
+        assert_eq!(act, Act::Flee);
+        assert_eq!(
+            goal,
+            Goal::Avoid(site),
+            "away from the attack, not the hunter"
+        );
+
+        // But a carnivore in its path still comes first: an animal running
+        // from one kill must not run through the next predator.
+        let predator = Vec2::new(60.0, 0.0);
+        let (_, goal) = decide(
+            &params,
+            Temperament::Benign,
+            Vec2::ZERO,
+            &animal,
+            &Senses::default(),
+            &HunterSignals::default(),
+            &[predator],
+            &[],
+            120.0,
+        );
+        assert_eq!(goal, Goal::Avoid(predator));
+    }
+
+    /// **Run, wait, drift home — and any fright starts the wait over.** That
+    /// reset is the whole of "once the danger has gone": an animal cannot know
+    /// from 500 m whether the predator has left the kill, so it waits, and the
+    /// wait only finishes if nothing else frightens it in the meantime.
+    #[test]
+    fn a_scattered_animal_waits_until_nothing_frightens_it_then_drifts_home() {
+        let params = BehaviourParams::default();
+        let settle = params.settle_seconds;
+        let home = Vec2::ZERO;
+        let range = params.territory_radius;
+        let site = Vec2::new(10.0, 0.0);
+        let running = Scatter::Running {
+            from: site,
+            distance: 400.0,
+            left: params.attack_scatter_seconds,
+            best: 0.0,
+            stalled: 0.0,
+            via: None,
+        };
+
+        // Short of its distance and gaining ground: still running.
+        let near = Vec2::new(200.0, 0.0);
+        assert!(matches!(
+            running.advance(near, home, range, true, 0.1, &params),
+            Scatter::Running { .. }
+        ));
+        // Reached it: stops and waits.
+        let far = Vec2::new(420.0, 0.0);
+        let wary = running.advance(far, home, range, true, 0.1, &params);
+        assert_eq!(wary, Scatter::Wary { left: settle });
+        // Or ran out of time, backed against the sea: stops all the same.
+        let out_of_time = Scatter::Running {
+            from: site,
+            distance: 400.0,
+            left: 0.05,
+            best: 0.0,
+            stalled: 0.0,
+            via: None,
+        };
+        assert_eq!(
+            out_of_time.advance(near, home, range, true, 0.1, &params),
+            Scatter::Wary { left: settle },
+        );
+        // Or is boxed in — running hard and getting no further, with no way
+        // out found. (`decide_and_move` looks for one halfway through the
+        // stall; this is the case where there is none, so it stops.)
+        let mut boxed = Scatter::Running {
+            from: site,
+            distance: 400.0,
+            left: params.attack_scatter_seconds,
+            best: near.distance(site),
+            stalled: 0.0,
+            via: None,
+        };
+        let mut seconds = 0.0;
+        while matches!(boxed, Scatter::Running { .. }) && seconds < 60.0 {
+            boxed = boxed.advance(near, home, range, true, 0.1, &params);
+            seconds += 0.1;
+        }
+        assert_eq!(boxed, Scatter::Wary { left: settle });
+        assert!(
+            seconds <= params.scatter_stall_seconds + 0.2,
+            "a boxed-in animal should give up after {:.0} s, took {seconds:.0}",
+            params.scatter_stall_seconds,
+        );
+        // But one taking a detour out of a bowl is not stalled, even while
+        // the way out runs back past the attack and it is losing ground.
+        let mut detour = Scatter::Running {
+            from: site,
+            distance: 400.0,
+            left: params.attack_scatter_seconds,
+            best: near.distance(site) + 50.0,
+            stalled: 0.0,
+            via: Some(Vec2::new(0.0, 300.0)),
+        };
+        for _ in 0..(params.scatter_stall_seconds * 3.0 / 0.1) as usize {
+            detour = detour.advance(near, home, range, true, 0.1, &params);
+        }
+        assert!(
+            matches!(detour, Scatter::Running { .. }),
+            "a detour must not count as getting nowhere",
+        );
+
+        // A fright while waiting starts the wait over; quiet lets it finish.
+        let partway = Scatter::Wary { left: 5.0 };
+        assert_eq!(
+            partway.advance(far, home, range, true, 1.0, &params),
+            Scatter::Wary { left: settle },
+            "the danger has not gone",
+        );
+        assert_eq!(
+            Scatter::Wary { left: 0.5 }.advance(far, home, range, false, 1.0, &params),
+            Scatter::Regrouping,
+        );
+
+        // Regrouping: frightened again, back to waiting; home, settled.
+        assert_eq!(
+            Scatter::Regrouping.advance(far, home, range, true, 0.1, &params),
+            Scatter::Wary { left: settle },
+        );
+        assert_eq!(
+            Scatter::Regrouping.advance(far, home, range, false, 0.1, &params),
+            Scatter::Regrouping,
+        );
+        assert_eq!(
+            Scatter::Regrouping.advance(
+                Vec2::new(range - 1.0, 0.0),
+                home,
+                range,
+                false,
+                0.1,
+                &params
+            ),
+            Scatter::Settled,
+        );
+    }
+
+    /// While it waits, nothing tows it home — and when it does go, it goes
+    /// slowly. Both are easy to lose: the idle goal pulls on anything outside
+    /// its patch, so without care "wait until the danger has gone" silently
+    /// becomes "walk straight back to the kill".
+    #[test]
+    fn the_regroup_is_slow_and_does_not_start_early() {
+        let params = BehaviourParams::default();
+        let mut animal = individual(&params, Vec2::ZERO);
+        let out = Vec2::new(480.0, 0.0);
+
+        // Waiting, 480 m from home with nothing else on: not going back.
+        animal.scatter = Scatter::Wary { left: 10.0 };
+        animal.hungry_in = 10.0;
+        let (act, goal) = decide(
+            &params,
+            Temperament::Benign,
+            out,
+            &animal,
+            &Senses::default(),
+            &HunterSignals::default(),
+            &[],
+            &[],
+            120.0,
+        );
+        assert_ne!(act, Act::Return, "a waiting animal is not going home yet");
+        assert_eq!(
+            goal,
+            Goal::Hold {
+                centre: out,
+                radius: animal.range,
+            },
+            "and the idle goal must not pull it there either",
+        );
+
+        // Done waiting: it regroups, towards home.
+        animal.scatter = Scatter::Regrouping;
+        let (act, goal) = decide(
+            &params,
+            Temperament::Benign,
+            out,
+            &animal,
+            &Senses::default(),
+            &HunterSignals::default(),
+            &[],
+            &[],
+            120.0,
+        );
+        assert_eq!(act, Act::Regroup);
+        assert_eq!(
+            goal,
+            Goal::Hold {
+                centre: Vec2::ZERO,
+                radius: animal.range,
+            },
+        );
+
+        // Slowly: a walk, slower than going home for any other reason, and it
+        // stops to eat on the way.
+        let steg = Species::stegosaurus();
+        assert!(Act::Regroup.speed(&steg) < Act::Return.speed(&steg));
+        animal.hungry_in = 0.0;
+        let (act, _) = decide(
+            &params,
+            Temperament::Benign,
+            out,
+            &animal,
+            &Senses::default(),
+            &HunterSignals::default(),
+            &[],
+            &[],
+            120.0,
+        );
+        assert_eq!(act, Act::Graze, "a hungry animal grazes on the way back");
+    }
+
+    /// The tail of a flight runs from what started it. The first version fell
+    /// back on the hunter's last known position, so a herbivore that bolted
+    /// from a predator could spend its last few committed seconds running
+    /// straight back towards it.
+    #[test]
+    fn a_committed_flight_keeps_running_from_what_started_it() {
+        let params = BehaviourParams::default();
+        let mut animal = individual(&params, Vec2::ZERO);
+        let predator_was = Vec2::new(0.0, -80.0);
+        animal.committed_for = 3.0;
+        animal.fled_from = Some(predator_was);
+
+        // The hunter was last known somewhere else entirely.
+        let lost = Senses {
+            last_known: Some(Vec3::new(0.0, 0.0, 200.0)),
+            since_detection: Some(4.0),
+            ..Senses::default()
+        };
+        let (act, goal) = decide(
+            &params,
+            Temperament::Benign,
+            Vec2::ZERO,
+            &animal,
+            &lost,
+            &HunterSignals::default(),
+            &[],
+            &[],
+            120.0,
+        );
+        assert_eq!(act, Act::Flee);
+        assert_eq!(goal, Goal::Avoid(predator_was));
     }
 }

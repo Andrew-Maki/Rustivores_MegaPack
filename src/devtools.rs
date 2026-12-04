@@ -30,7 +30,9 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor};
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use crate::creatures::behaviour::{Act, Activity, Behaviour, BehaviourParams, Temperament};
+use crate::creatures::behaviour::{
+    Act, Activity, Attack, Behaviour, BehaviourParams, Scatter, Temperament,
+};
 use crate::creatures::{Creature, CreatureParams, Health, Population, Species};
 use crate::perception::{PerceptionParams, Senses};
 use crate::player::{Player, PlayerParams, PlayerVitals};
@@ -315,6 +317,10 @@ struct PredationTest {
     /// Highest number of animals seen eating at once, which is the other half
     /// of what this checks: grazing has to actually happen.
     most_eating: usize,
+    /// Highest number of animals seen scattering from an attack at once. The
+    /// half of the scatter rule `--scatter-test` stages rather than checks:
+    /// that a *real* pounce or kill raises the alarm at all.
+    most_scattered: usize,
 }
 
 /// Long enough for a predator to cross sixty metres, catch something and work
@@ -355,6 +361,69 @@ struct ClashTest {
 /// bites at a two-and-a-half-second cooldown, and for the loser to get clear.
 const CLASH_TEST_SECONDS: f32 = 60.0;
 
+/// `--scatter-test`: an attack in the middle of a herd, and the regroup after.
+///
+/// Andrew's rule, 2026-12-03: herbivores "scatter up to 500 m on an actual
+/// attack, and regroup slowly once the danger has gone." Nothing about that
+/// can be seen in a screenshot, and on a real island it is rare enough —
+/// one kill, somewhere, every few minutes — that waiting for one is not a
+/// test. So this gathers the herbivores, stages an [`Attack`] in the middle
+/// of them, and follows every animal through the cycle: run, wait, drift
+/// home.
+///
+/// **Herbivores only, and the attack is staged rather than made.** A predator
+/// on the island would hunt the scattered animals and every one it chased
+/// would be fleeing for a reason the test cannot tell apart from the scatter.
+/// That the real attacks raise the alarm is checked by `--predation-test`
+/// instead, which now reports how many animals an attack scattered.
+///
+/// The wait is shortened, because 45 s of standing still proves nothing that
+/// 8 s does not; the distances are the real ones, because the 500 m is the
+/// thing Andrew specified and the terrain is what might stop an animal
+/// getting it.
+#[derive(Resource, Default)]
+struct ScatterTest {
+    gathered: bool,
+    attacked: bool,
+    started: f32,
+    reported: f32,
+    site: Vec2,
+    tracks: Vec<ScatterTrack>,
+}
+
+/// One animal's progress through the cycle.
+struct ScatterTrack {
+    entity: Entity,
+    name: String,
+    /// Inside the alarm radius when the attack happened, so it should run.
+    within: bool,
+    ran: bool,
+    /// The distance this individual was rolled to run to.
+    rolled: f32,
+    furthest: f32,
+    waited: bool,
+    /// Distance from home when it started back, and the closest since.
+    regroup_from: Option<f32>,
+    closest_home: f32,
+    regrouping_for: f32,
+    home_again: bool,
+    /// The last frame of its run, kept so that the moment it stops can be
+    /// reported with *why*: distance reached, time cap, or boxed in.
+    last_run: Option<Scatter>,
+    /// Stopped by the time cap while still short — running on the spot. The
+    /// one failure the cap hides, and the one `--scatter-test` first found.
+    ran_out_the_clock: bool,
+}
+
+/// The wait, for this test only. See [`ScatterTest`].
+const SCATTER_TEST_SETTLE: f32 = 8.0;
+/// How long to watch an animal walking home before calling the regroup
+/// proven. At a Stegosaurus's 0.9 m/s, stopping to graze, that is ten to
+/// twenty metres — enough to see the direction is right.
+const SCATTER_TEST_REGROUP_SECONDS: f32 = 30.0;
+/// Give up after this, whatever has happened.
+const SCATTER_TEST_SECONDS: f32 = 200.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -376,6 +445,7 @@ pub fn is_automated() -> bool {
         "--attack-test",
         "--predation-test",
         "--clash-test",
+        "--scatter-test",
     ]
     .iter()
     .any(|flag| has_flag(flag))
@@ -790,6 +860,7 @@ impl Plugin for DevToolsPlugin {
                 kills: 0,
                 alive: 0,
                 most_eating: 0,
+                most_scattered: 0,
             })
             .add_systems(Update, predation_test.after(crate::creatures::Deciding));
         }
@@ -821,6 +892,24 @@ impl Plugin for DevToolsPlugin {
                 saw_the_pecking_order: false,
             })
             .add_systems(Update, clash_test.after(crate::creatures::Deciding));
+        }
+        if has("--scatter-test") {
+            // The island's herbivores and nothing else — see `ScatterTest`.
+            let roster = CreatureParams::default()
+                .roster
+                .into_iter()
+                .filter(|it| it.species.temperament == Temperament::Benign)
+                .collect();
+            app.insert_resource(CreatureParams {
+                roster,
+                enabled: true,
+            })
+            .insert_resource(BehaviourParams {
+                settle_seconds: SCATTER_TEST_SETTLE,
+                ..default()
+            })
+            .init_resource::<ScatterTest>()
+            .add_systems(Update, scatter_test.after(crate::creatures::Deciding));
         }
         if has("--attack-test") {
             app.insert_resource(AttackTest {
@@ -1487,6 +1576,261 @@ fn clash_test(
     exit.write(AppExit::Success);
 }
 
+/// Gather the herbivores, attack the middle of them, and follow the scatter.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "staging an attack needs the herd to move, the terrain to stand it \
+              on, the hunter to send away, the rule's own numbers to judge it \
+              by, and a way to raise the attack and to exit"
+)]
+fn scatter_test(
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    params: Res<BehaviourParams>,
+    mut state: ResMut<ScatterTest>,
+    mut attacks: MessageWriter<Attack>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: Query<(Entity, &mut Transform, &mut Behaviour, &Species), With<Creature>>,
+    player: Single<&mut Transform, (With<Player>, Without<Creature>)>,
+) {
+    let now = time.elapsed_secs();
+    if now < 1.0 {
+        return;
+    }
+
+    if !state.gathered {
+        // The hunter to the far corner, so nothing is running from *them*.
+        let mut hunter = player.into_inner();
+        hunter.translation = Vec3::new(1300.0, 400.0, 1300.0);
+
+        // The herd round the first animal: most of them inside the alarm
+        // radius at a spread of distances, and the last two **outside** it,
+        // because a radius that scatters everything on the island would pass
+        // every other check here.
+        let Some(anchor) = animals.iter().next().map(|(_, at, ..)| at.translation.xz()) else {
+            return;
+        };
+        let count = animals.iter().count();
+        for (index, (_, mut at, mut behaviour, species)) in animals.iter_mut().enumerate() {
+            let outside = index + 2 >= count;
+            let reach = if outside {
+                params.alarm_radius + 60.0
+            } else {
+                20.0 + (index as f32 / count.max(1) as f32) * (params.alarm_radius - 40.0)
+            };
+            let spot = anchor + Vec2::from_angle(index as f32 * 2.4) * reach;
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + species.leg_length,
+                spot.y,
+            );
+            // This is their patch now: a herd is somewhere, and that is where
+            // the regroup has to bring them back to.
+            behaviour.home = spot;
+        }
+        state.gathered = true;
+        state.site = anchor;
+        state.started = now;
+        info!(
+            "--scatter-test: {count} herbivores gathered round {:.0}, {:.0}, the last two \
+             outside the {:.0} m alarm radius. Attacking the middle of them in a moment.",
+            anchor.x, anchor.y, params.alarm_radius,
+        );
+        return;
+    }
+
+    if !state.attacked {
+        if now - state.started < 0.5 {
+            return;
+        }
+        let site = state.site;
+        attacks.write(Attack { at: site });
+        state.tracks = animals
+            .iter()
+            .map(|(entity, at, behaviour, species)| ScatterTrack {
+                entity,
+                name: species.name.clone(),
+                within: at.translation.xz().distance(site) <= params.alarm_radius,
+                ran: false,
+                rolled: behaviour.attack_scatter_distance(&params),
+                furthest: at.translation.xz().distance(site),
+                waited: false,
+                regroup_from: None,
+                closest_home: f32::MAX,
+                regrouping_for: 0.0,
+                home_again: false,
+                last_run: None,
+                ran_out_the_clock: false,
+            })
+            .collect();
+        state.attacked = true;
+        state.started = now;
+        return;
+    }
+
+    let dt = time.delta_secs();
+    let site = state.site;
+    for track in &mut state.tracks {
+        let Ok((_, at, behaviour, _)) = animals.get(track.entity) else {
+            continue;
+        };
+        let here = at.translation.xz();
+        let home = here.distance(behaviour.home);
+        // The frame it stops running, say why.
+        if let Some(Scatter::Running {
+            distance,
+            left,
+            best,
+            stalled,
+            via,
+            ..
+        }) = track.last_run
+            && !matches!(behaviour.scatter, Scatter::Running { .. })
+        {
+            info!(
+                "--scatter-test: a {} stopped {:.0} m out of {distance:.0} after {:.0} s, \
+                 best {best:.0} m, stalled {stalled:.1} s{}",
+                track.name,
+                here.distance(site),
+                params.attack_scatter_seconds - left,
+                via.map_or(String::new(), |gap| format!(", was making for {gap:.0}")),
+            );
+            if left <= dt && here.distance(site) < distance {
+                track.ran_out_the_clock = true;
+            }
+        }
+        track.last_run =
+            matches!(behaviour.scatter, Scatter::Running { .. }).then_some(behaviour.scatter);
+        match behaviour.scatter {
+            Scatter::Running { .. } => track.ran = true,
+            Scatter::Wary { .. } => track.waited = true,
+            Scatter::Regrouping => {
+                track.regroup_from.get_or_insert(home);
+                track.closest_home = track.closest_home.min(home);
+                track.regrouping_for += dt;
+            }
+            Scatter::Settled => {
+                if track.waited {
+                    track.home_again = true;
+                }
+            }
+        }
+        // Furthest from the attack at any point after it broke, not only
+        // while running: drifting on outwards once it has stopped would be
+        // something towing it, and the overshoot check should catch that too.
+        if track.ran {
+            track.furthest = track.furthest.max(here.distance(site));
+        }
+    }
+
+    let elapsed = now - state.started;
+    if elapsed > state.reported + 10.0 {
+        state.reported += 10.0;
+        let roll: Vec<String> = state
+            .tracks
+            .iter()
+            .filter_map(|track| {
+                let (_, at, behaviour, _) = animals.get(track.entity).ok()?;
+                Some(format!(
+                    "{} {}/{} {:.0} m out",
+                    track.name.chars().take(5).collect::<String>(),
+                    behaviour.scatter.name(),
+                    behaviour.act.name(),
+                    at.translation.xz().distance(site),
+                ))
+            })
+            .collect();
+        info!("--scatter-test: t+{elapsed:.0}s  {}", roll.join("  ·  "));
+    }
+
+    // Done when every animal that should have run has been watched walking
+    // home for long enough, or is already there.
+    let finished = state
+        .tracks
+        .iter()
+        .filter(|it| it.within)
+        .all(|it| it.home_again || it.regrouping_for >= SCATTER_TEST_REGROUP_SECONDS);
+    if !finished && elapsed < SCATTER_TEST_SECONDS {
+        return;
+    }
+
+    let mut failures: Vec<String> = Vec::new();
+    for track in &state.tracks {
+        let who = &track.name;
+        if !track.within {
+            if track.ran {
+                failures.push(format!("a {who} outside the alarm radius scattered"));
+            }
+            continue;
+        }
+        if !track.ran {
+            failures.push(format!("a {who} inside the alarm radius never ran"));
+            continue;
+        }
+        if track.furthest > params.attack_scatter_max + 40.0 {
+            failures.push(format!(
+                "a {who} ran to {:.0} m, past the {:.0} m maximum",
+                track.furthest, params.attack_scatter_max,
+            ));
+        }
+        if !track.waited {
+            failures.push(format!("a {who} never stopped to wait"));
+        }
+        let closed = track
+            .regroup_from
+            .map_or(0.0, |from| from - track.closest_home);
+        if !track.home_again && closed < 8.0 {
+            failures.push(format!(
+                "a {who} did not come back: {closed:.0} m closer to home in {:.0} s of \
+                 regrouping",
+                track.regrouping_for,
+            ));
+        }
+    }
+
+    // Reaching the rolled distance is **reported, not judged.** The terrain
+    // decides it: on the default seed four Stegosaurus sit in a bowl whose
+    // every way out is too steep, and stop at ~80 m — local steering's known
+    // limit, recorded in DESIGN.md's "Why no navmesh yet". What *is* judged
+    // is the bug that found: an animal running on the spot until the time
+    // cap, rather than noticing it is boxed in and stopping.
+    let scattered: Vec<&ScatterTrack> = state.tracks.iter().filter(|it| it.ran).collect();
+    let reached = scattered
+        .iter()
+        .filter(|it| it.furthest + 5.0 >= it.rolled)
+        .count();
+    for track in scattered.iter().filter(|it| it.ran_out_the_clock) {
+        failures.push(format!(
+            "a {} ran for the whole {:.0} s cap without getting clear",
+            track.name, params.attack_scatter_seconds,
+        ));
+    }
+    if reached < scattered.len() {
+        info!(
+            "--scatter-test: {} of {} stopped short of their rolled distance, boxed in by \
+             terrain — see the 'stopped' lines above",
+            scattered.len() - reached,
+            scattered.len(),
+        );
+    }
+    let furthest = scattered.iter().map(|it| it.furthest).fold(0.0, f32::max);
+
+    if failures.is_empty() {
+        info!(
+            "--scatter-test: PASS — {} of {} scattered, {reached} reached their rolled \
+             distance (furthest {furthest:.0} m), all waited and started home; the two \
+             outside the radius grazed on. {elapsed:.0} s.",
+            scattered.len(),
+            state.tracks.len(),
+        );
+    } else {
+        for failure in &failures {
+            warn!("--scatter-test: FAIL — {failure}");
+        }
+    }
+    exit.write(AppExit::Success);
+}
+
 /// Gather the herd, then report the predation loop as it runs.
 fn predation_test(
     time: Res<Time>,
@@ -1554,6 +1898,11 @@ fn predation_test(
         .count();
     let eating = animals.iter().filter(|(_, b, _)| b.unaware()).count();
     state.most_eating = state.most_eating.max(eating);
+    let scattering = animals
+        .iter()
+        .filter(|(_, b, _)| matches!(b.scatter, Scatter::Running { .. }))
+        .count();
+    state.most_scattered = state.most_scattered.max(scattering);
 
     // A kill is an animal that is no longer there. Counted by watching the
     // population rather than by plumbing an event through, because the
@@ -1605,6 +1954,16 @@ fn predation_test(
             );
         } else {
             info!("--predation-test: {} taken. The loop works.", state.kills);
+        }
+        // An attack with prey forty-five metres off has to have sent some of
+        // them running. Judged only when something was actually attacked.
+        if state.kills > 0 && state.most_scattered == 0 {
+            warn!("--predation-test: FAIL — animals were taken and nothing scattered from it.");
+        } else {
+            info!(
+                "--predation-test: up to {} herbivores were scattering from an attack at once.",
+                state.most_scattered,
+            );
         }
         exit.write(AppExit::Success);
     }

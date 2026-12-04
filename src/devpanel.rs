@@ -39,7 +39,7 @@ use bevy::ecs::system::SystemParam;
 
 use crate::audio::synth::Footfall;
 use crate::audio::{AudioParams, audible_predators};
-use crate::creatures::behaviour::{Activity, Behaviour, BehaviourParams, Temperament};
+use crate::creatures::behaviour::{Activity, Behaviour, BehaviourParams, Scatter, Temperament};
 use crate::creatures::steering::SteeringParams;
 use crate::creatures::{Creature, CreatureParams, Herd, Population, Species};
 
@@ -1398,6 +1398,77 @@ fn panel_ui(
                         "stays committed",
                         " s",
                     );
+
+                    ui.add_space(4.0);
+                    ui.label(
+                        "on an attack — a pounce, a kill, a fight, a bite on you — every \
+                         herbivore in earshot scatters a long way, waits, then drifts home. \
+                         Any fresh fright while waiting or walking back starts the wait over.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.alarm_radius,
+                        10.0..=600.0,
+                        "hears an attack within",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.attack_scatter_min,
+                        10.0..=1000.0,
+                        "and runs to at least",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.attack_scatter_max,
+                        10.0..=1000.0,
+                        "and at most",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.attack_scatter_seconds,
+                        5.0..=300.0,
+                        "gives up running after",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.scatter_stall_seconds,
+                        0.5..=60.0,
+                        "or after this long boxed in, gaining no ground",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.settle_seconds,
+                        0.0..=600.0,
+                        "waits before regrouping",
+                        " s",
+                    );
+                    // Where the island's herbivores are in that cycle, because
+                    // a region emptying for ten minutes after one kill is the
+                    // intended result and is indistinguishable from a bug
+                    // without it.
+                    let mut phases = [0usize; 4];
+                    for behaviour in doing.acts.iter() {
+                        let index = match behaviour.scatter {
+                            Scatter::Settled => 0,
+                            Scatter::Running { .. } => 1,
+                            Scatter::Wary { .. } => 2,
+                            Scatter::Regrouping => 3,
+                        };
+                        phases[index] += 1;
+                    }
+                    if phases[1] + phases[2] + phases[3] == 0 {
+                        ui.label("no attack has scattered anything");
+                    } else {
+                        ui.label(format!(
+                            "{} scattering  ·  {} wary  ·  {} regrouping",
+                            phases[1], phases[2], phases[3],
+                        ));
+                    }
 
                     ui.add_space(4.0);
                     ui.label(
