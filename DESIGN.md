@@ -184,6 +184,81 @@ Each species is a data file, not code: body dimensions, mass, locomotion
 speeds, senses (visual acuity and arc, scent sensitivity, hearing range),
 temperament thresholds and herd behaviour.
 
+### Reference rosters: where to find more animals
+
+Andrew, 2026-12-03, asked for "a couple of URLs listing sample creatures that
+might be expected to be seen in the tropical / Ice Age / city siege
+environments." These are the pick-lists. They are references for *which
+animals exist*, not asset sources — every model is ours, per the licensing
+section. All were fetched and checked to be free, list-shaped and currently
+live; the caveats are the ones that would otherwise cost someone an afternoon.
+
+**Tropical / Mesozoic island**
+
+- [NHM London — Dino Directory, all dinosaurs A-Z](https://www.nhm.ac.uk/discover/dino-directory/name/name-az-all.html)
+  — 300+ species, each with size, diet, period and country. The
+  designer-friendly one: curated and illustrated. **Use this deep link**, not
+  the Dino Directory landing page, whose browse widgets are JavaScript and
+  return nothing to a plain fetch. The only link here with real five-year
+  risk, since museums reorganise; `nhm.ac.uk/discover/dino-directory.html` is
+  the parent to re-navigate from if it rots.
+- [Wikipedia — List of dinosaur genera](https://en.wikipedia.org/wiki/List_of_dinosaur_genera)
+  — ~1,424 valid genera with validity annotations. Too wide to use raw, but it
+  is the authority for "is this name real."
+- [Wikipedia — List of pterosaur genera](https://en.wikipedia.org/wiki/List_of_pterosaur_genera)
+  and [list of mosasaur genera](https://en.wikipedia.org/wiki/List_of_mosasaur_genera)
+  — the flyers, and the marine reptiles the ocean rule needs: the 1-in-5
+  chance of being taken while swimming wants a period-correct animal to be
+  taken *by*.
+
+**Ice Age / glacier island**
+
+- [Wikipedia — Mammoth steppe](https://en.wikipedia.org/wiki/Mammoth_steppe)
+  — the best of the three, because it is a single coherent **biome** roster
+  rather than a taxonomic list: which herbivores, carnivores and birds belong
+  together in one place. That is the question a level needs answered.
+- [Wikipedia — Late Pleistocene extinctions](https://en.wikipedia.org/wiki/Late_Pleistocene_extinctions)
+  — organised by biogeographic realm, with binomials. Covers every animal on
+  the glacier roster below and suggests plausible additions.
+- [Wikipedia — Fossil species in the La Brea Tar Pits](https://en.wikipedia.org/wiki/List_of_fossil_species_in_the_La_Brea_Tar_Pits)
+  — a species list **with individual counts**: 4,000+ dire wolves, 2,000+
+  *Smilodon*, ~300 *Bos antiquus*. Those abundances are a free and defensible
+  starting point for spawn weights and predator-to-prey ratios, which is
+  otherwise a number someone has to invent.
+
+**City siege**
+
+This era needs two different lists, because it has two player roles — and the
+dinosaur rosters above already serve the dinosaur half. What it actually lacks
+is a way to *filter* them to urban-threat scale, and a pool of things that
+would plausibly still be living in the city.
+
+- [Wikipedia — Dinosaur size](https://en.wikipedia.org/wiki/Dinosaur_size)
+  — the "big enough to fight a city" filter over the lists above, and the
+  size tiers for a playable dinosaur. **Carries a maintenance banner for
+  unreliable overestimates**: fine for relative ranking, do not carry the
+  tonnages into tuning.
+- [Wikipedia — Urban wildlife](https://en.wikipedia.org/wiki/Urban_wildlife)
+  — 100+ species across mammals, birds and reptiles, with regional
+  breakdowns. The strongest source for what a city already holds.
+- [Wikipedia — Invasive species in North America](https://en.wikipedia.org/wiki/List_of_invasive_species_in_North_America)
+  — specifically the feral and escaped fauna that would persist in an
+  abandoned city: feral pig, nutria, feral cat and horse, Burmese python,
+  green iguana, Nile monitor. An ambient-creature and minor-threat pool.
+  **Banner: needs more citations**; some entries unsourced.
+
+For formation-accurate rosters rather than global lists, the
+[Paleobiology Database](https://paleobiodb.org/classic/displaySearchColls)
+will filter by taxon, country, formation, interval and palaeoenvironment — but
+it is a query tool, so there is nothing to paste from it without running a
+search first.
+
+Deliberately **not** listed: `List_of_prehistoric_mammals` (its own banners say
+the classification is outdated and it may contain original research) and
+`Synanthrope` (tagged a stub). Wikimedia Commons categories turned out not to
+be dependable here — several plausible ones 404 — so the picks above are
+Wikipedia and NHM only.
+
 #### Trophies count, but they are not worth points
 
 Andrew, 2026-12-03: "no trophy value other than successfully capturing/culling
@@ -1173,6 +1248,48 @@ code, and the reason is that **a carcass is a place the player can learn**:
 The numbers — how long a feed lasts, how many feeds a carcass gives, how long
 a graze lasts — are tunables with no settled values. What matters is that a
 carcass outlasts several visits.
+
+#### Two species on one island, as built (2026-12-03)
+
+Andrew: "Herbivores and carnivores must exist in the same session island.
+Otherwise it doesn't seem realistic. One eats plant, one eats meat."
+
+So the island carries **4 Allosaurus and 14 Stegosaurus** by default, inside
+the 2-5 and 10-20 settled above. The counts are sliders; the *pairing* is not
+negotiable, because every rule in the two sections above — ambush, grazing,
+relative speed, carcasses — presupposes both kinds being present. Until this
+landed, those rules were only observable through a development switch that made
+a fraction of one species behave as prey, which is not the same thing as
+testing them.
+
+**The interesting part is what had to change, not that there are two animals.**
+Every behaviour, perception and audio system read a single global
+`CreatureParams`, so an island was *necessarily* all one animal: there was
+nowhere for a herbivore to differ from a carnivore. A species is now a
+**component on each animal**, so a system asks the animal in front of it rather
+than asking a resource what all animals are. That is the move that makes a
+third species data rather than code, which is what the Species section above
+promised and this is the first point at which it is true.
+
+It also gives the two animals genuinely different senses, which matters more
+than it sounds: the Allosaurus sees 120 m through a 140° arc, and the
+Stegosaurus only 85 m but across 280° and with a better nose and ears. Forward
+eyes and a long nose against near-panoramic vision — predator and prey, as
+anatomy rather than as a flag.
+
+**The silhouette is the readability requirement, and one number produces it.**
+DESIGN.md asks for a carnivore recognisable on sight at 150 m, and at that
+range nothing is legible except the stance: two legs or four. So the forelimb
+is a species dimension in its own right rather than a fraction of the hind leg.
+A Stegosaurus's forelegs are most of its hind leg, reach the ground and carry
+weight; an Allosaurus's are a third of it and held clear. The rest angle falls
+out of the ratio, so nothing else in the renderer or the skeleton has to know
+which kind of animal it is drawing.
+
+That requirement now has a test, for a specific reason: it would fail silently.
+Raise the Allosaurus's foreleg slider to its hind leg and the island becomes
+twenty-five indistinguishable quadrupeds, with nothing anywhere to report that
+the game's one piece of visual safety information had stopped being conveyed.
 
 #### Prey behaviour around predators
 

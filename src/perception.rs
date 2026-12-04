@@ -31,7 +31,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::creatures::{Creature, CreatureParams};
+use crate::creatures::{Creature, Species};
 use crate::player::Player;
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams};
 use crate::world::wind::{Wind, WindParams, heading_vector};
@@ -128,14 +128,41 @@ pub struct SpeciesSenses {
     pub hearing_sensitivity: f32,
 }
 
-impl Default for SpeciesSenses {
-    fn default() -> Self {
+impl SpeciesSenses {
+    /// A predator's: forward-facing eyes, so a narrow arc, and nothing
+    /// exceptional. The Allosaurus is the entry-level carnivore and the
+    /// Tyrannosaur is the one with "extreme senses"; there is no point putting
+    /// the first animal at the top of the scale.
+    pub fn allosaurus() -> Self {
         Self {
             sight_range: 120.0,
             sight_cone: 140.0,
             scent_sensitivity: 1.0,
             hearing_sensitivity: 1.0,
         }
+    }
+
+    /// A prey animal's: **eyes on the sides of the head, so a far wider arc**,
+    /// and better ears. It sees less far but is much harder to flank, which is
+    /// the trade real herbivores make and the one that makes stalking one a
+    /// different problem from stalking a carnivore.
+    ///
+    /// This is where being hunted shows up in the numbers rather than in the
+    /// behaviour: a Stegosaurus is not braver than an Allosaurus, it is
+    /// harder to approach.
+    pub fn stegosaurus() -> Self {
+        Self {
+            sight_range: 85.0,
+            sight_cone: 280.0,
+            scent_sensitivity: 1.3,
+            hearing_sensitivity: 1.4,
+        }
+    }
+}
+
+impl Default for SpeciesSenses {
+    fn default() -> Self {
+        Self::allosaurus()
     }
 }
 
@@ -253,6 +280,7 @@ fn measure_hunter(
     time: Res<Time>,
     mut signals: ResMut<HunterSignals>,
     perception: Res<PerceptionParams>,
+    player_params: Res<crate::player::PlayerParams>,
     wind: Res<WindParams>,
     field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
@@ -269,7 +297,17 @@ fn measure_hunter(
     // it actually did. Horizontal only — falling is not a gait.
     let dt = time.delta_secs().max(f32::EPSILON);
     let travelled = (eye.xz() - signals.last_eye.xz()).length();
-    let speed = if signals.present { travelled / dt } else { 0.0 };
+    let mut speed = if signals.present { travelled / dt } else { 0.0 };
+
+    // **A teleport is not a gait.** Anything faster than a sprint did not come
+    // from legs, so it makes no sound: the dev camera views and the
+    // self-tests place the player directly, and the measurement read
+    // 2226 m/s, which made the hunter audible across the entire island and
+    // disturbed the very animal `--view-creature` exists to look at. Noclip
+    // flying is the same case and should also be silent.
+    if speed > player_params.sprint_speed * 1.5 {
+        speed = 0.0;
+    }
 
     let wind_speed = wind.speed_at(&field, eye.x, eye.z);
     let surface = field.surface_at_world(eye.x, eye.z, &terrain);
@@ -341,21 +379,25 @@ fn sense_hunter(
     time: Res<Time>,
     signals: Res<HunterSignals>,
     perception: Res<PerceptionParams>,
-    creature_params: Res<CreatureParams>,
     wind: Res<Wind>,
     field: Res<Heightfield>,
-    mut creatures: Query<(&Transform, &Creature, &mut Senses)>,
+    mut creatures: Query<(&Transform, &Creature, &Species, &mut Senses)>,
 ) {
     let dt = time.delta_secs();
-    let senses = &creature_params.senses;
     let flow = wind.flow();
     let plume_cosine = perception.plume_half_angle.to_radians().cos();
-    let cone_cosine = (senses.sight_cone * 0.5).to_radians().cos();
-    // The animal's eye, as a height above the ground it stands on. Its root
-    // transform already sits `leg_length` up, so only the neck is added.
-    let eye_above_root = creature_params.eye_height() - creature_params.leg_length;
 
-    for (transform, creature, mut sensed) in &mut creatures {
+    for (transform, creature, species, mut sensed) in &mut creatures {
+        // Per animal, because a carnivore and a plant-eater are supposed to
+        // sense differently: forward-facing eyes and a long nose against
+        // near-panoramic vision and better ears.
+        let senses = &species.senses;
+        let cone_cosine = (senses.sight_cone * 0.5).to_radians().cos();
+        // The animal.s eye, as a height above the ground it stands on. Its
+        // root transform already sits `leg_length` up, so only the neck is
+        // added.
+        let eye_above_root = species.eye_height() - species.leg_length;
+
         if !signals.present {
             *sensed = Senses::default();
             continue;

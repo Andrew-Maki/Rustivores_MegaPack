@@ -34,19 +34,22 @@ use crate::world::WorldEntity;
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
 
-/// Shape, gait and population of the island's creatures.
+/// One species: its body, its gait, its senses and what it does to you.
 ///
-/// One species for now — Allosaurus, the entry-level carnivore, and the one the
-/// design says spawns whether or not you are hunting it. Lengths are metres and
-/// are not decoration: DESIGN.md derives hits-to-down from body length, so
-/// these numbers are gameplay.
-#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+/// **Also a component.** Every creature carries a copy of its own species, so
+/// a system asks the animal in front of it rather than a global resource. That
+/// is what makes two species on one island possible at all: before this, every
+/// behaviour, perception and audio system read a single `CreatureParams`, so
+/// there was nowhere for a herbivore to differ from a carnivore and an island
+/// was necessarily all one animal.
+///
+/// Lengths are metres and are not decoration: DESIGN.md derives hits-to-down
+/// and bite damage from body length, so these numbers are gameplay.
+#[derive(Component, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
-pub struct CreatureParams {
-    /// How many to place. The settled populations are 2-5 dangerous and 10-20
-    /// benign, so 25 is the worst case a map ever has to carry; the slider goes
-    /// past it on purpose, to find where the frame budget actually breaks.
-    pub count: usize,
+pub struct Species {
+    /// What it is, for logs and the dev panel.
+    pub name: String,
     /// Torso length, hip to shoulder.
     pub body_length: f32,
     /// Torso radius at the ribcage.
@@ -70,7 +73,14 @@ pub struct CreatureParams {
     pub tail_sway: f32,
     /// How much the head rises and falls over a stride, in radians.
     pub head_bob: f32,
-    pub enabled: bool,
+    /// Length of the forelimbs.
+    ///
+    /// This is the one number that decides biped or quadruped, and therefore
+    /// most of the silhouette. A carnivore's are short and held clear of the
+    /// ground; a herbivore's reach it and carry weight. DESIGN.md wants a
+    /// carnivore recognisable at 150 m, and the stance does more of that work
+    /// than any amount of detail.
+    pub foreleg_length: f32,
     /// What this species can see, smell and hear. Nested rather than flattened
     /// because it is the unit that becomes per-species data when there is more
     /// than one species — the same shape `VolcanoParams` has inside
@@ -106,13 +116,16 @@ pub struct CreatureParams {
     pub temperament: behaviour::Temperament,
 }
 
-impl Default for CreatureParams {
-    fn default() -> Self {
+impl Species {
+    /// **Allosaurus** — DESIGN.md's entry-level carnivore, and the one that
+    /// spawns whether or not you are hunting it.
+    ///
+    /// ~9.6 m nose to tail and 3.5 m to the head, which is a real Allosaurus
+    /// and nearly twice the player's eye height. Judged against the player and
+    /// against the palms, not in isolation.
+    pub fn allosaurus() -> Self {
         Self {
-            count: 6,
-            // ~9.5 m nose to tail-tip and 3.2 m to the head, which is a real
-            // Allosaurus and nearly twice the player's eye height. Judged
-            // against the player and against the palms, not in isolation.
+            name: "Allosaurus".into(),
             body_length: 3.2,
             body_radius: 0.62,
             neck_length: 1.5,
@@ -124,7 +137,8 @@ impl Default for CreatureParams {
             stride_swing: 0.42,
             tail_sway: 0.20,
             head_bob: 0.09,
-            enabled: true,
+            // Short, held clear of the ground. A biped.
+            foreleg_length: 0.75,
             // Comfortably over the player's 8 m/s sprint, and under the
             // ~11 m/s a Tyrannosaur will get: the entry-level carnivore should
             // catch you in the open but not instantly.
@@ -133,8 +147,84 @@ impl Default for CreatureParams {
             strike_reach: 3.2,
             threaten_seconds: 0.8,
             strike_cooldown: 2.2,
-            senses: SpeciesSenses::default(),
+            senses: SpeciesSenses::allosaurus(),
             temperament: behaviour::Temperament::Dangerous,
+        }
+    }
+
+    /// **Stegosaurus** — first of DESIGN.md's herbivores, which lists them
+    /// "roughly in order of difficulty" with this one at the easy end.
+    ///
+    /// Chosen as the first plant-eater for a reason beyond that ordering: it
+    /// is the least like an Allosaurus to look at. Long and low, four legs on
+    /// the ground, a tiny head on a short neck, a deep tail. DESIGN.md wants a
+    /// carnivore recognisable on sight at 150 m, and a silhouette this
+    /// different is what makes that test meaningful rather than theoretical.
+    ///
+    /// Slower than an Allosaurus charges, which by Andrew's predation rule
+    /// makes it genuinely catchable — "the predator could overtake it". The
+    /// fast herbivores that escape by outrunning things come later.
+    pub fn stegosaurus() -> Self {
+        Self {
+            name: "Stegosaurus".into(),
+            // ~9 m nose to tail, and barely 2 m to the head: nearly as long as
+            // the Allosaurus and half its height, which is the whole
+            // silhouette difference.
+            body_length: 4.0,
+            body_radius: 0.95,
+            neck_length: 0.9,
+            head_length: 0.55,
+            tail_length: 3.4,
+            leg_length: 1.35,
+            walk_speed: 0.9,
+            stride_rate: 0.55,
+            stride_swing: 0.30,
+            tail_sway: 0.12,
+            head_bob: 0.05,
+            // Reaching the ground and carrying weight. A quadruped.
+            foreleg_length: 1.05,
+            // Slower than the Allosaurus's 9.5, so it can be run down. It is
+            // the armour that is supposed to save a Stegosaurus, not speed.
+            charge_speed: 7.5,
+            strike_reach: 2.6,
+            threaten_seconds: 1.1,
+            strike_cooldown: 3.0,
+            senses: SpeciesSenses::stegosaurus(),
+            temperament: behaviour::Temperament::Benign,
+        }
+    }
+}
+
+impl Default for Species {
+    fn default() -> Self {
+        Self::allosaurus()
+    }
+}
+
+/// The island's population: which species, and how many of each.
+///
+/// The counts are DESIGN.md's, settled long before this: **2-5 dangerous and
+/// 10-20 benign**, so 25 is the worst case a map ever carries. The sliders go
+/// past it on purpose, to find where the frame budget actually breaks.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct CreatureParams {
+    pub dangerous: Species,
+    pub benign: Species,
+    pub dangerous_count: usize,
+    pub benign_count: usize,
+    pub enabled: bool,
+}
+
+impl Default for CreatureParams {
+    fn default() -> Self {
+        Self {
+            dangerous: Species::allosaurus(),
+            benign: Species::stegosaurus(),
+            // The middle of each settled range.
+            dangerous_count: 4,
+            benign_count: 14,
+            enabled: true,
         }
     }
 }
@@ -153,14 +243,23 @@ impl Default for CreatureParams {
 /// the world; this is it applied one level down.
 #[derive(Clone, PartialEq, Debug)]
 pub struct HerdShape {
-    count: usize,
+    dangerous_count: usize,
+    benign_count: usize,
     enabled: bool,
+    dangerous: SpeciesShape,
+    benign: SpeciesShape,
+}
+
+/// One species' mesh-relevant dimensions.
+#[derive(Clone, PartialEq, Debug)]
+struct SpeciesShape {
     body_length: f32,
     body_radius: f32,
     neck_length: f32,
     head_length: f32,
     tail_length: f32,
     leg_length: f32,
+    foreleg_length: f32,
 }
 
 /// Damage a bite does at the shortest body length that bites at all, and at
@@ -182,7 +281,7 @@ const BITE_AT_FATAL: f32 = 100.0;
 /// is not, quite.
 const FATAL_BITE_LENGTH: f32 = 11.0;
 
-impl CreatureParams {
+impl Species {
     /// Total nose-to-tail length, which is what the damage and hit scales both
     /// read.
     pub fn total_length(&self) -> f32 {
@@ -204,17 +303,16 @@ impl CreatureParams {
         BITE_AT_SHORTEST + (BITE_AT_FATAL - BITE_AT_SHORTEST) * reach * reach
     }
 
-    /// What the live herd would have to be rebuilt for.
-    pub fn herd_shape(&self) -> HerdShape {
-        HerdShape {
-            count: self.count,
-            enabled: self.enabled,
+    /// The parts of this species that are baked into meshes.
+    fn shape(&self) -> SpeciesShape {
+        SpeciesShape {
             body_length: self.body_length,
             body_radius: self.body_radius,
             neck_length: self.neck_length,
             head_length: self.head_length,
             tail_length: self.tail_length,
             leg_length: self.leg_length,
+            foreleg_length: self.foreleg_length,
         }
     }
 
@@ -227,6 +325,27 @@ impl CreatureParams {
     /// frame, so it cannot afford to walk the pose to find out.
     pub fn eye_height(&self) -> f32 {
         self.leg_length + self.neck_length
+    }
+}
+
+impl CreatureParams {
+    /// What the live herd would have to be rebuilt for.
+    pub fn herd_shape(&self) -> HerdShape {
+        HerdShape {
+            dangerous_count: self.dangerous_count,
+            benign_count: self.benign_count,
+            enabled: self.enabled,
+            dangerous: self.dangerous.shape(),
+            benign: self.benign.shape(),
+        }
+    }
+
+    /// Both species with how many of each to place, in spawn order.
+    pub fn populations(&self) -> [(&Species, usize); 2] {
+        [
+            (&self.dangerous, self.dangerous_count),
+            (&self.benign, self.benign_count),
+        ]
     }
 }
 
@@ -327,6 +446,17 @@ impl Herd {
 #[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Deciding;
 
+/// Which of the island's two populations an animal was spawned from.
+///
+/// Exists so a dev-panel edit can find its way back to the right animals.
+/// Making [`Species`] a component is what lets a carnivore and a herbivore
+/// coexist, but it also makes a *copy* of the tunables per animal — so without
+/// this the panel's sliders would move `CreatureParams` and nothing on the
+/// island would notice until the next respawn, which is exactly the
+/// hand-editing-to-tune failure the working agreements rule out.
+#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+pub struct SpeciesSlot(pub usize);
+
 pub struct CreaturesPlugin;
 
 impl Plugin for CreaturesPlugin {
@@ -345,6 +475,7 @@ impl Plugin for CreaturesPlugin {
                 Update,
                 (
                     maintain_herd,
+                    refresh_species,
                     behaviour::decide_and_move,
                     behaviour::strike_the_hunter,
                     behaviour::hunt_the_herd,
@@ -396,57 +527,102 @@ fn maintain_herd(
     }
     herd.built_with = Some(shape);
 
-    if !params.enabled || params.count == 0 {
+    if !params.enabled {
         return;
     }
 
-    let hide = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.30, 0.26, 0.19),
-        perceptual_roughness: 0.88,
-        ..default()
-    });
+    // Hide colour per species, which is the cheapest half of telling them
+    // apart at distance. The silhouette does the rest.
+    let hides = [
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.30, 0.26, 0.19),
+            perceptual_roughness: 0.88,
+            ..default()
+        }),
+        materials.add(StandardMaterial {
+            base_color: Color::srgb(0.38, 0.40, 0.30),
+            perceptual_roughness: 0.92,
+            ..default()
+        }),
+    ];
 
-    // One set of meshes shared by every creature. Six sides of tube is cheap,
-    // but 25 animals each with their own handles would be 25 times the draw
-    // batches for identical geometry.
-    let parts = Parts::build(&mut meshes, &params);
-
+    // One mesh set per *species*, shared by every animal of it. Six sides of
+    // tube is cheap, but 25 animals each with their own handles would be 25
+    // times the draw batches for identical geometry.
     let mut placed: Vec<Vec2> = Vec::new();
-    for index in 0..params.count {
-        let Some(spot) = place(&field, &terrain, drop_zone.0, &placed, index as u32) else {
-            continue;
-        };
-        placed.push(spot);
+    let mut index = 0u32;
 
-        let heading = unit(hash3(0xBEA5_0001, index as u32, 7)) * TAU;
-        let ground = field.height_at(spot.x, spot.y);
-        let entity = spawn_one(
-            &mut commands,
-            &parts,
-            &hide,
-            &params,
-            Vec3::new(spot.x, ground + params.leg_length, spot.y),
-            heading,
-        );
-        // Where it was placed becomes the middle of its territory, which is
-        // how predators end up spread across the island without a spawn rule
-        // that has to arrange it: placement already keeps them apart, and
-        // being territorial keeps them there.
-        commands.entity(entity).insert(behaviour::Behaviour::roll(
-            &behaviour_params,
-            params.temperament,
-            spot,
-            index as u32,
-        ));
-        herd.live.push(entity);
+    for (slot, (species, count)) in params.populations().into_iter().enumerate() {
+        if count == 0 {
+            continue;
+        }
+        let parts = Parts::build(&mut meshes, species);
+
+        for _ in 0..count {
+            let Some(spot) = place(&field, &terrain, drop_zone.0, &placed, index) else {
+                continue;
+            };
+            placed.push(spot);
+
+            let heading = unit(hash3(0xBEA5_0001, index, 7)) * TAU;
+            let ground = field.height_at(spot.x, spot.y);
+            let entity = spawn_one(
+                &mut commands,
+                &parts,
+                &hides[slot],
+                species,
+                Vec3::new(spot.x, ground + species.leg_length, spot.y),
+                heading,
+            );
+            // Where it was placed becomes the middle of its territory, which
+            // is how predators end up spread across the island without a
+            // spawn rule that has to arrange it: placement already keeps them
+            // apart, and being territorial keeps them there.
+            commands.entity(entity).insert((
+                behaviour::Behaviour::roll(&behaviour_params, spot, index),
+                species.clone(),
+                SpeciesSlot(slot),
+            ));
+            herd.live.push(entity);
+            index += 1;
+        }
     }
 
     info!(
-        "Creatures: {} Allosaurus placed, {:.1} m long, {:.1} m to the head",
+        "Creatures: {} placed — {} {} ({:.1} m long) and {} {} ({:.1} m)",
         herd.live.len(),
-        params.tail_length + params.body_length + params.neck_length + params.head_length,
-        params.leg_length + params.body_radius + params.neck_length * 0.6,
+        params.dangerous_count,
+        params.dangerous.name,
+        params.dangerous.total_length(),
+        params.benign_count,
+        params.benign.name,
+        params.benign.total_length(),
     );
+}
+
+/// Push dev-panel edits out to the animals that are already standing.
+///
+/// Only the tunables that are *read live* need this — the mesh dimensions are
+/// baked at spawn and a change to one of those respawns the herd through
+/// [`Herd::built_with`] instead. Copying the whole species anyway is simpler
+/// than splitting it again, and the respawn has already happened by the time
+/// this runs, so the two never disagree.
+fn refresh_species(params: Res<CreatureParams>, mut animals: Query<(&SpeciesSlot, &mut Species)>) {
+    if !params.is_changed() {
+        return;
+    }
+    let roster = params.populations();
+    for (slot, mut species) in &mut animals {
+        let Some((wanted, _)) = roster.get(slot.0) else {
+            continue;
+        };
+        // Guarded, because writing through a `Mut` marks the component changed
+        // whether or not the value moved, and 25 animals' worth of false
+        // change detection every frame is not free.
+        if species.as_ref() != *wanted {
+            *species = (*wanted).clone();
+        }
+    }
 }
 
 /// Meshes for one species, built once and shared.
@@ -462,14 +638,14 @@ struct Parts {
 }
 
 impl Parts {
-    fn build(meshes: &mut Assets<Mesh>, params: &CreatureParams) -> Self {
-        let tail_piece = params.tail_length / 3.0;
-        let r = params.body_radius;
+    fn build(meshes: &mut Assets<Mesh>, species: &Species) -> Self {
+        let tail_piece = species.tail_length / 3.0;
+        let r = species.body_radius;
 
         Self {
-            torso: meshes.add(body::torso(params.body_length, r)),
-            neck: meshes.add(body::neck(params.neck_length, r * 0.52)),
-            head: meshes.add(body::head(params.head_length, r * 0.40)),
+            torso: meshes.add(body::torso(species.body_length, r)),
+            neck: meshes.add(body::neck(species.neck_length, r * 0.52)),
+            head: meshes.add(body::head(species.head_length, r * 0.40)),
             // Tapering down the tail, so it comes to a point rather than
             // stopping like a cut rope.
             tail: [
@@ -478,18 +654,18 @@ impl Parts {
                 meshes.add(body::tail_segment(tail_piece, r * 0.30, r * 0.06)),
             ],
             thigh: meshes.add(body::limb_segment(
-                params.leg_length * THIGH_OF_LEG,
+                species.leg_length * THIGH_OF_LEG,
                 r * 0.40,
                 r * 0.28,
             )),
             shin: meshes.add(body::limb_segment(
-                params.leg_length * SHIN_OF_LEG,
+                species.leg_length * SHIN_OF_LEG,
                 r * 0.26,
                 r * 0.17,
             )),
             foot: meshes.add(body::foot(r * 0.58, r * 0.17)),
             arm: meshes.add(body::limb_segment(
-                params.leg_length * ARM_OF_LEG,
+                species.foreleg_length,
                 r * 0.20,
                 r * 0.12,
             )),
@@ -507,9 +683,22 @@ impl Parts {
 /// 0.26 and the skeleton said 0.42, and the shorter of the two is what you see.
 const THIGH_OF_LEG: f32 = 0.52;
 const SHIN_OF_LEG: f32 = 0.48;
-/// An Allosaurus forelimb is roughly a metre on a 9 m animal — short, but a
-/// limb with a visible upper arm, not a bump on the chest.
-const ARM_OF_LEG: f32 = 0.52;
+/// The forelimb is **not** a fraction of the hind leg: it is
+/// [`Species::foreleg_length`] directly, because it is the one number that
+/// decides biped or quadruped and a fraction cannot express both. An
+/// Allosaurus's is a third of its hind leg and held clear of the ground; a
+/// Stegosaurus's is most of it and carries weight.
+///
+/// Where the ratio *is* used: the rest angle, below. A forelimb that reaches
+/// the ground hangs straight down; a short one is tucked up and forward.
+/// Nothing else has to know which kind of animal it is.
+fn forelimb_is_planted(species: &Species) -> f32 {
+    crate::util::smoothstep(
+        0.5,
+        0.8,
+        species.foreleg_length / species.leg_length.max(0.01),
+    )
+}
 
 /// One bone of the skeleton: what it is, what it hangs off, where it sits in
 /// its parent's space, and its rest pose.
@@ -554,11 +743,11 @@ enum Part {
 ///
 /// Local +Z is forward and the root sits at the hips, so the torso runs forward
 /// from the origin and the tail runs back from it.
-fn skeleton(params: &CreatureParams) -> Vec<Bone> {
-    let r = params.body_radius;
-    let piece = params.tail_length / 3.0;
-    let thigh = params.leg_length * THIGH_OF_LEG;
-    let shin = params.leg_length * SHIN_OF_LEG;
+fn skeleton(species: &Species) -> Vec<Bone> {
+    let r = species.body_radius;
+    let piece = species.tail_length / 3.0;
+    let thigh = species.leg_length * THIGH_OF_LEG;
+    let shin = species.leg_length * SHIN_OF_LEG;
 
     let mut bones = vec![
         Bone {
@@ -566,7 +755,7 @@ fn skeleton(params: &CreatureParams) -> Vec<Bone> {
             parent: None,
             translation: Vec3::ZERO,
             rest: Quat::IDENTITY,
-            tip: Vec3::new(0.0, 0.0, params.body_length),
+            tip: Vec3::new(0.0, 0.0, species.body_length),
             part: Part::Torso,
         },
         // Neck, rising from the shoulder at the forward end of the torso.
@@ -579,9 +768,9 @@ fn skeleton(params: &CreatureParams) -> Vec<Bone> {
         Bone {
             limb: Limb::Neck,
             parent: Some(0),
-            translation: Vec3::new(0.0, r * 0.22, params.body_length),
+            translation: Vec3::new(0.0, r * 0.22, species.body_length),
             rest: Quat::from_rotation_x(-0.42),
-            tip: Vec3::new(0.0, 0.0, params.neck_length),
+            tip: Vec3::new(0.0, 0.0, species.neck_length),
             part: Part::Neck,
         },
         // Head, levelled back off the neck's rise so it looks ahead rather
@@ -589,9 +778,9 @@ fn skeleton(params: &CreatureParams) -> Vec<Bone> {
         Bone {
             limb: Limb::Head,
             parent: Some(1),
-            translation: Vec3::new(0.0, 0.0, params.neck_length),
+            translation: Vec3::new(0.0, 0.0, species.neck_length),
             rest: Quat::from_rotation_x(0.30),
-            tip: Vec3::new(0.0, 0.0, params.head_length),
+            tip: Vec3::new(0.0, 0.0, species.head_length),
             part: Part::Head,
         },
     ];
@@ -635,7 +824,7 @@ fn skeleton(params: &CreatureParams) -> Vec<Bone> {
         bones.push(Bone {
             limb: Limb::Thigh(side),
             parent: Some(0),
-            translation: Vec3::new(hip_x, -r * 0.20, params.body_length * 0.18),
+            translation: Vec3::new(hip_x, -r * 0.20, species.body_length * 0.18),
             rest: Quat::from_rotation_x(0.22),
             tip: Vec3::new(0.0, -thigh, 0.0),
             part: Part::Thigh,
@@ -664,9 +853,10 @@ fn skeleton(params: &CreatureParams) -> Vec<Bone> {
         bones.push(Bone {
             limb: Limb::Arm(side),
             parent: Some(0),
-            translation: Vec3::new(arm_x, -r * 0.08, params.body_length * shoulder_t),
-            rest: Quat::from_rotation_x(-0.55),
-            tip: Vec3::new(0.0, -params.leg_length * ARM_OF_LEG, 0.0),
+            translation: Vec3::new(arm_x, -r * 0.08, species.body_length * shoulder_t),
+            // Tucked forward on a biped, straight down on a quadruped.
+            rest: Quat::from_rotation_x(-0.55 * (1.0 - forelimb_is_planted(species))),
+            tip: Vec3::new(0.0, -species.foreleg_length, 0.0),
             part: Part::Arm,
         });
     }
@@ -683,11 +873,11 @@ fn spawn_one(
     commands: &mut Commands,
     parts: &Parts,
     hide: &Handle<StandardMaterial>,
-    params: &CreatureParams,
+    species: &Species,
     position: Vec3,
     heading: f32,
 ) -> Entity {
-    let bones = skeleton(params);
+    let bones = skeleton(species);
     let mut entities: Vec<Entity> = Vec::with_capacity(bones.len());
 
     for bone in &bones {
@@ -801,15 +991,14 @@ fn place(
 /// disjoint and panic at startup.
 fn animate(
     time: Res<Time>,
-    params: Res<CreatureParams>,
-    creatures: Query<&Creature>,
+    creatures: Query<(&Creature, &Species)>,
     mut joints: Query<(&mut Transform, &Joint, &JointOf)>,
 ) {
     // Idle motion runs on wall-clock time; gait runs on distance travelled.
     let idle = time.elapsed_secs_wrapped();
 
     for (mut transform, joint, owner) in &mut joints {
-        let Ok(creature) = creatures.get(owner.0) else {
+        let Ok((creature, species)) = creatures.get(owner.0) else {
             continue;
         };
 
@@ -821,7 +1010,7 @@ fn animate(
                 // Breathing while still, a slow nod in time with the stride
                 // while walking.
                 let breath = (idle * 0.7).sin() * 0.02;
-                Quat::from_rotation_x(breath + (stride * 2.0).sin() * params.head_bob * gait)
+                Quat::from_rotation_x(breath + (stride * 2.0).sin() * species.head_bob * gait)
             }
             Limb::Head => {
                 // Counter-rotates the neck's nod, so the head stays level
@@ -829,29 +1018,29 @@ fn animate(
                 // animals do and what makes the motion read as deliberate.
                 let look = (idle * 0.31).sin() * 0.10;
                 Quat::from_rotation_y(look)
-                    * Quat::from_rotation_x(-(stride * 2.0).sin() * params.head_bob * 0.7 * gait)
+                    * Quat::from_rotation_x(-(stride * 2.0).sin() * species.head_bob * 0.7 * gait)
             }
             Limb::Tail(segment) => {
                 // The sway runs down the tail as a travelling wave rather than
                 // every segment moving together, which is the difference
                 // between a tail and a windscreen wiper.
                 let lag = segment as f32 * 0.9;
-                let amplitude = params.tail_sway * (0.6 + 0.4 * gait);
+                let amplitude = species.tail_sway * (0.6 + 0.4 * gait);
                 Quat::from_rotation_y(((idle * 1.1 + stride) - lag).sin() * amplitude)
             }
             Limb::Thigh(side) => {
                 let swing = (stride + side.phase_offset() * TAU).sin();
-                Quat::from_rotation_x(swing * params.stride_swing * gait)
+                Quat::from_rotation_x(swing * species.stride_swing * gait)
             }
             Limb::Shin(side) => {
                 // Quarter-stride behind the thigh: the knee bends as the leg
                 // comes forward and straightens as it takes weight.
                 let bend = (stride + side.phase_offset() * TAU - 1.3).sin().max(0.0);
-                Quat::from_rotation_x(bend * params.stride_swing * 1.1 * gait)
+                Quat::from_rotation_x(bend * species.stride_swing * 1.1 * gait)
             }
             Limb::Foot(side) => {
                 let lift = (stride + side.phase_offset() * TAU - 2.0).sin();
-                Quat::from_rotation_x(-lift * params.stride_swing * 0.5 * gait)
+                Quat::from_rotation_x(-lift * species.stride_swing * 0.5 * gait)
             }
             Limb::Arm(side) => {
                 let swing = (stride + side.phase_offset() * TAU).cos();
@@ -869,8 +1058,8 @@ mod tests {
 
     /// Where every bone's origin and far end end up, relative to the hips, with
     /// only the rest pose applied.
-    fn rest_pose(params: &CreatureParams) -> Vec<(Limb, Part, Vec3, Vec3)> {
-        let bones = skeleton(params);
+    fn rest_pose(species: &Species) -> Vec<(Limb, Part, Vec3, Vec3)> {
+        let bones = skeleton(species);
         let mut global: Vec<(Vec3, Quat)> = Vec::with_capacity(bones.len());
         let mut out = Vec::with_capacity(bones.len());
 
@@ -906,14 +1095,14 @@ mod tests {
     /// happened on the first attempt at this.
     #[test]
     fn the_skeleton_is_assembled_the_right_way_round() {
-        let params = CreatureParams::default();
-        let pose = rest_pose(&params);
+        let species = Species::allosaurus();
+        let pose = rest_pose(&species);
 
         let (_, nose) = find(&pose, Part::Head);
         let (_, tail_tip) = find(&pose, Part::Tail(2));
 
         assert!(
-            nose.z > params.body_length,
+            nose.z > species.body_length,
             "the head should be forward of the shoulder, found z = {:.2} m",
             nose.z,
         );
@@ -923,7 +1112,7 @@ mod tests {
             nose.y,
         );
         assert!(
-            tail_tip.z < -params.tail_length * 0.7,
+            tail_tip.z < -species.tail_length * 0.7,
             "the tail should trail well behind the hips, found z = {:.2} m",
             tail_tip.z,
         );
@@ -935,16 +1124,16 @@ mod tests {
     /// placement is wrong", which sends you looking in the wrong file.
     #[test]
     fn the_feet_reach_the_ground() {
-        let params = CreatureParams::default();
-        let pose = rest_pose(&params);
+        let species = Species::allosaurus();
+        let pose = rest_pose(&species);
 
         let (_, foot) = find(&pose, Part::Foot);
         let drop = -foot.y;
 
         assert!(
-            (drop - params.leg_length).abs() < params.leg_length * 0.2,
+            (drop - species.leg_length).abs() < species.leg_length * 0.2,
             "feet should land within 20% of the hip height {:.2} m, found {:.2} m",
-            params.leg_length,
+            species.leg_length,
             drop,
         );
     }
@@ -955,15 +1144,15 @@ mod tests {
     /// would be scored as something it is not.
     #[test]
     fn the_animal_is_the_length_the_params_claim() {
-        let params = CreatureParams::default();
-        let pose = rest_pose(&params);
+        let species = Species::allosaurus();
+        let pose = rest_pose(&species);
 
         let (_, nose) = find(&pose, Part::Head);
         let (_, tail_tip) = find(&pose, Part::Tail(2));
         let nose_to_tail = nose.z - tail_tip.z;
 
         let claimed =
-            params.body_length + params.neck_length + params.head_length + params.tail_length;
+            species.body_length + species.neck_length + species.head_length + species.tail_length;
 
         // Not exact: the neck rises and the tail droops, so the horizontal
         // extent is a little shorter than the sum of the parts. Within 15% is
@@ -983,13 +1172,13 @@ mod tests {
     /// line. An Allosaurus should look you down.
     #[test]
     fn the_head_is_at_the_height_the_species_should_be() {
-        let params = CreatureParams::default();
-        let pose = rest_pose(&params);
+        let species = Species::allosaurus();
+        let pose = rest_pose(&species);
         let (_, nose) = find(&pose, Part::Head);
 
         // The root sits `leg_length` above the ground, so ground-relative
         // height is the hip height plus however far the head rises above it.
-        let above_ground = params.leg_length + nose.y;
+        let above_ground = species.leg_length + nose.y;
 
         assert!(
             (2.4..4.0).contains(&above_ground),
@@ -1010,9 +1199,9 @@ mod tests {
         let bite = |length: f32| {
             // Length is distributed across the parts; only the total matters
             // to the scale, so pile it onto the tail.
-            CreatureParams {
+            Species {
                 tail_length: length - 3.2 - 1.5 - 1.05,
-                ..CreatureParams::default()
+                ..Species::allosaurus()
             }
             .bite_damage()
         };
@@ -1025,7 +1214,7 @@ mod tests {
         );
 
         // The 9.6 m Allosaurus: survive one, die to the second.
-        let allosaurus = CreatureParams::default().bite_damage();
+        let allosaurus = Species::allosaurus().bite_damage();
         assert!(
             allosaurus < health,
             "one Allosaurus bite should be survivable, got {allosaurus}",
@@ -1063,7 +1252,7 @@ mod tests {
     /// stops mattering — silently, because nothing would look wrong.
     #[test]
     fn a_charge_outruns_a_sprinting_player() {
-        let animal = CreatureParams::default();
+        let animal = Species::allosaurus();
         let player = crate::player::PlayerParams::default();
 
         assert!(
@@ -1088,36 +1277,40 @@ mod tests {
     /// behind, or be blinded by ground it is standing on.
     #[test]
     fn the_eye_height_shortcut_agrees_with_the_posed_skeleton() {
-        for params in [
-            CreatureParams::default(),
-            CreatureParams {
+        for species in [
+            Species::allosaurus(),
+            // Both shipping species, plus two invented extremes: the tall
+            // long-necked thing the later herbivores will be, and something
+            // squat and short-necked.
+            Species::stegosaurus(),
+            Species {
                 leg_length: 3.4,
                 neck_length: 2.8,
                 head_length: 1.6,
-                ..CreatureParams::default()
+                ..Species::allosaurus()
             },
-            CreatureParams {
+            Species {
                 leg_length: 0.8,
                 neck_length: 0.5,
-                ..CreatureParams::default()
+                ..Species::allosaurus()
             },
         ] {
-            let pose = rest_pose(&params);
+            let pose = rest_pose(&species);
             let (_, nose) = find(&pose, Part::Head);
-            let posed = params.leg_length + nose.y;
-            let shortcut = params.eye_height();
+            let posed = species.leg_length + nose.y;
+            let shortcut = species.eye_height();
 
             assert!(
-                (posed - shortcut).abs() < params.neck_length * 0.5,
+                (posed - shortcut).abs() < species.neck_length * 0.5,
                 "eye height {shortcut:.2} m should be within half a neck of the posed head at \
                  {posed:.2} m (legs {:.2}, neck {:.2})",
-                params.leg_length,
-                params.neck_length,
+                species.leg_length,
+                species.neck_length,
             );
             assert!(
-                shortcut > params.leg_length,
+                shortcut > species.leg_length,
                 "the eye must be above the hip, got {shortcut:.2} m over {:.2} m",
-                params.leg_length,
+                species.leg_length,
             );
         }
     }
@@ -1128,24 +1321,26 @@ mod tests {
     /// is, and this is what keeps them agreeing.
     #[test]
     fn the_limbs_emerge_from_the_body() {
-        let params = CreatureParams::default();
-        let bones = skeleton(&params);
+        // Both species, because the Stegosaurus is nearly twice as thick
+        // through the ribs and its limbs have to clear that too.
+        for species in [Species::allosaurus(), Species::stegosaurus()] {
+            for bone in &skeleton(&species) {
+                let (fraction, name) = match bone.part {
+                    Part::Thigh => (bone.translation.z / species.body_length, "thigh"),
+                    Part::Arm => (bone.translation.z / species.body_length, "forelimb"),
+                    _ => continue,
+                };
 
-        for bone in &bones {
-            let (fraction, name) = match bone.part {
-                Part::Thigh => (bone.translation.z / params.body_length, "thigh"),
-                Part::Arm => (bone.translation.z / params.body_length, "forelimb"),
-                _ => continue,
-            };
+                let flank = body::torso_radius(species.body_radius, fraction);
+                let out = bone.translation.x.abs();
 
-            let flank = body::torso_radius(params.body_radius, fraction);
-            let out = bone.translation.x.abs();
-
-            assert!(
-                out > flank * 0.75,
-                "the {name} attaches {out:.2} m from the axis but the body is \
-                 {flank:.2} m thick there, so it would be buried inside it",
-            );
+                assert!(
+                    out > flank * 0.75,
+                    "the {} {name} attaches {out:.2} m from the axis but the body is \
+                     {flank:.2} m thick there, so it would be buried inside it",
+                    species.name,
+                );
+            }
         }
     }
 
@@ -1158,29 +1353,29 @@ mod tests {
     /// there.
     #[test]
     fn a_limb_is_drawn_the_length_its_bone_claims() {
-        let params = CreatureParams::default();
-        let bones = skeleton(&params);
-
-        // The lengths `Parts::build` hands to `body::limb_segment`, keyed by
-        // the part that wears the mesh.
-        let drawn = |part: Part| match part {
-            Part::Thigh => Some(params.leg_length * THIGH_OF_LEG),
-            Part::Shin => Some(params.leg_length * SHIN_OF_LEG),
-            Part::Arm => Some(params.leg_length * ARM_OF_LEG),
-            _ => None,
-        };
-
-        for bone in &bones {
-            let Some(mesh_length) = drawn(bone.part) else {
-                continue;
+        for species in [Species::allosaurus(), Species::stegosaurus()] {
+            // The lengths `Parts::build` hands to `body::limb_segment`, keyed
+            // by the part that wears the mesh.
+            let drawn = |part: Part| match part {
+                Part::Thigh => Some(species.leg_length * THIGH_OF_LEG),
+                Part::Shin => Some(species.leg_length * SHIN_OF_LEG),
+                Part::Arm => Some(species.foreleg_length),
+                _ => None,
             };
-            let bone_length = bone.tip.length();
 
-            assert!(
-                (mesh_length - bone_length).abs() < 1e-4,
-                "a limb's mesh is {mesh_length:.2} m long but its bone claims \
-                 {bone_length:.2} m, so it will be drawn the wrong size",
-            );
+            for bone in &skeleton(&species) {
+                let Some(mesh_length) = drawn(bone.part) else {
+                    continue;
+                };
+                let bone_length = bone.tip.length();
+
+                assert!(
+                    (mesh_length - bone_length).abs() < 1e-4,
+                    "a {} limb's mesh is {mesh_length:.2} m long but its bone claims \
+                     {bone_length:.2} m, so it will be drawn the wrong size",
+                    species.name,
+                );
+            }
         }
     }
 
@@ -1189,17 +1384,51 @@ mod tests {
     /// was present, attached and outside the flank, and still read as missing.
     #[test]
     fn the_forelimb_is_long_enough_to_read_as_a_limb() {
-        let params = CreatureParams::default();
-        let arm = params.leg_length * ARM_OF_LEG;
-        let flank = body::torso_radius(params.body_radius, 0.86);
+        for species in [Species::allosaurus(), Species::stegosaurus()] {
+            let arm = species.foreleg_length;
+            let flank = body::torso_radius(species.body_radius, 0.86);
+
+            assert!(
+                arm > flank * 0.75,
+                "a {arm:.2} m forelimb on {}'s {flank:.2} m flank reads as a bump",
+                species.name,
+            );
+        }
+    }
+
+    /// **The silhouette is the readability requirement.** DESIGN.md asks for a
+    /// carnivore recognisable on sight at 150 m, and at that range the only
+    /// thing legible is the stance — two legs or four. One number produces it,
+    /// so one number can quietly stop producing it: set the Allosaurus's
+    /// foreleg to its hind leg in the dev panel and the island becomes
+    /// twenty-five indistinguishable quadrupeds with nothing to warn you.
+    #[test]
+    fn a_carnivore_stands_on_two_legs_and_a_herbivore_on_four() {
+        let allosaurus = Species::allosaurus();
+        let stegosaurus = Species::stegosaurus();
 
         assert!(
-            arm > flank * 1.5,
-            "a {arm:.2} m forelimb on a {flank:.2} m flank reads as a bump",
+            forelimb_is_planted(&allosaurus) < 0.1,
+            "an Allosaurus should be a biped, got {:.2}",
+            forelimb_is_planted(&allosaurus),
         );
         assert!(
-            (0.8..1.4).contains(&arm),
-            "an Allosaurus forelimb is about a metre, found {arm:.2} m",
+            forelimb_is_planted(&stegosaurus) > 0.8,
+            "a Stegosaurus should be a quadruped, got {:.2}",
+            forelimb_is_planted(&stegosaurus),
+        );
+
+        // And the quadruped's forefoot has to actually arrive at the ground,
+        // or it is a quadruped that walks on tiptoe through the air. Measured
+        // off the posed skeleton, which is the only thing that knows where the
+        // shoulder ended up.
+        let pose = rest_pose(&stegosaurus);
+        let (_, hand) = find(&pose, Part::Arm);
+        let gap = stegosaurus.leg_length + hand.y;
+        assert!(
+            gap.abs() < stegosaurus.leg_length * 0.25,
+            "the forefoot should reach the ground within a quarter of the hip height, \
+             found {gap:.2} m off it",
         );
     }
 }

@@ -30,7 +30,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::creatures::behaviour::Temperament;
-use crate::creatures::{Creature, CreatureParams};
+use crate::creatures::{Creature, Species};
 use crate::perception::HunterSignals;
 use crate::player::{Gait, Player};
 use crate::util::{hash3, unit};
@@ -470,19 +470,23 @@ fn voice_the_animals(
     time: Res<Time>,
     audio: Res<AudioParams>,
     sounds: Res<Sounds>,
-    params: Res<CreatureParams>,
     signals: Res<HunterSignals>,
     wind_params: Res<WindParams>,
     field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
-    mut animals: Query<(Entity, &Transform, &Creature, Option<&mut CreatureVoice>)>,
+    mut animals: Query<(
+        Entity,
+        &Transform,
+        &Creature,
+        &Species,
+        Option<&mut CreatureVoice>,
+    )>,
 ) {
     let dt = time.delta_secs();
     let bus = audio.sfx();
     let masking = wind_params.noise_masking(signals.wind_speed);
-    let dangerous = params.temperament == Temperament::Dangerous;
 
-    for (entity, transform, creature, voice) in &mut animals {
+    for (entity, transform, creature, species, voice) in &mut animals {
         let Some(mut voice) = voice else {
             // First sight of this animal: roll its first call so the herd does
             // not chorus on the frame it spawned.
@@ -548,7 +552,9 @@ fn voice_the_animals(
 
         // Only the dangerous call. Andrew's rule is about warning the player
         // off a predator; prey bleating is atmosphere for a later pass.
-        if !dangerous || distance > audio.call_distance {
+        // Per animal: only the carnivores call. A grazing Stegosaurus is not
+        // what the warning is for.
+        if species.temperament != Temperament::Dangerous || distance > audio.call_distance {
             continue;
         }
 

@@ -31,7 +31,7 @@ use bevy::window::{Monitor, OnMonitor, PrimaryMonitor};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::creatures::behaviour::{Act, Activity, Behaviour, Temperament};
-use crate::creatures::{Creature, CreatureParams};
+use crate::creatures::{Creature, CreatureParams, Species};
 use crate::perception::{PerceptionParams, Senses};
 use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::WorldRebuild;
@@ -66,7 +66,23 @@ struct FrameLake {
 
 #[derive(Resource)]
 struct FrameCreature {
-    done: bool,
+    /// The animal being watched, once one has been chosen.
+    ///
+    /// Held as an entity and re-read every frame rather than latched once as a
+    /// position, because the camera was being aimed at a place the animal had
+    /// left. Two things move it: the island finishes building and the herd is
+    /// respawned wholesale, and the animal simply walks. The symptom was a
+    /// Stegosaurus "15 m away" that rendered as a speck a hundred metres off,
+    /// which reads as a broken camera and is a stale target.
+    subject: Option<Entity>,
+    /// Which species to look at, lower-cased, or empty for whichever animal
+    /// stands on the flattest ground.
+    ///
+    /// Needed from the moment two species shared an island: the flattest-ground
+    /// rule has no idea what it is picking, and fourteen Stegosaurus against
+    /// four Allosaurus means it mostly picks a Stegosaurus — so checking a
+    /// change to the carnivore meant re-rolling seeds until one turned up.
+    wanted: String,
 }
 
 #[derive(Resource)]
@@ -361,31 +377,6 @@ pub fn forced_quality() -> Option<crate::settings::Quality> {
     }
 }
 
-/// `--prey-share <0..1>` makes a share of the herd behave as prey.
-///
-/// Predation needs a predator and prey on the same island, and there is one
-/// species — so without this the rule the behaviour layer now turns on cannot
-/// be watched at all. `--prey-share 0.6 --creatures 25` gives ten predators
-/// and fifteen herbivores to hunt them.
-///
-/// A development affordance, like the panel slider it drives, and it goes away
-/// when species become data.
-pub fn forced_prey_share() -> Option<f32> {
-    let args: Vec<String> = std::env::args().collect();
-    let index = args.iter().position(|arg| arg == "--prey-share")?;
-
-    match args
-        .get(index + 1)
-        .and_then(|value| value.parse::<f32>().ok())
-    {
-        Some(share) => Some(share.clamp(0.0, 1.0)),
-        None => {
-            warn!("--prey-share wants a fraction, e.g. --prey-share 0.5");
-            None
-        }
-    }
-}
-
 /// `--wind <degrees>` pins the bearing the wind blows from, which is otherwise
 /// rolled from the clock and different every run.
 ///
@@ -660,8 +651,24 @@ impl Plugin for DevToolsPlugin {
             .and_then(|i| args.get(i + 1))
             .and_then(|value| value.parse::<usize>().ok())
         {
-            info!("--creatures: placing {count}");
-            app.insert_resource(CreatureParams { count, ..default() });
+            // A total, split the way the island is: roughly one predator to
+            // every three or four plant-eaters, and at least one of each as
+            // soon as there are two animals at all — a benchmark run with no
+            // carnivore would quietly stop measuring predation.
+            let defaults = CreatureParams::default();
+            let share = defaults.dangerous_count as f32
+                / (defaults.dangerous_count + defaults.benign_count).max(1) as f32;
+            let dangerous =
+                ((count as f32 * share).round() as usize).clamp(usize::from(count >= 2), count);
+            info!(
+                "--creatures: placing {count} — {dangerous} carnivores, {} herbivores",
+                count - dangerous,
+            );
+            app.insert_resource(CreatureParams {
+                dangerous_count: dangerous,
+                benign_count: count - dangerous,
+                ..defaults
+            });
         }
         if has("--bare") {
             info!("--bare: no trees, ferns, boulders or grass");
@@ -683,8 +690,23 @@ impl Plugin for DevToolsPlugin {
             });
         }
         if has("--view-creature") {
-            app.insert_resource(FrameCreature { done: false })
-                .add_systems(Update, frame_creature);
+            // `--view-creature steg` is enough: matched as a case-insensitive
+            // substring of the species name, so you never have to spell
+            // "Stegosaurus" to look at one.
+            let wanted = args
+                .iter()
+                .position(|arg| arg == "--view-creature")
+                .and_then(|i| args.get(i + 1))
+                .filter(|next| !next.starts_with("--"))
+                .map(|name| name.to_lowercase())
+                .unwrap_or_default();
+            app.insert_resource(FrameCreature {
+                subject: None,
+                wanted,
+            })
+            // After the herd, so a respawn is seen the frame it happens rather
+            // than the frame after.
+            .add_systems(Update, frame_creature.after(crate::creatures::Deciding));
         }
         if has("--aerial") {
             app.insert_resource(FrameIsland { done: false })
@@ -1019,12 +1041,11 @@ fn perception_test(
     time: Res<Time>,
     field: Res<Heightfield>,
     player_params: Res<PlayerParams>,
-    creature_params: Res<CreatureParams>,
     perception: Res<PerceptionParams>,
     wind: Res<Wind>,
     mut state: ResMut<PerceptionTest>,
     mut exit: MessageWriter<AppExit>,
-    creatures: Query<(Entity, &Transform, &Creature, &Senses)>,
+    creatures: Query<(Entity, &Transform, &Creature, &Senses, &Species)>,
     // `Without<Creature>` is load-bearing: both queries touch `Transform`, and
     // Bevy rejects a system holding one mutably and one immutably unless it
     // can prove they cannot overlap. It panics at startup rather than at the
@@ -1052,7 +1073,7 @@ fn perception_test(
         }
     };
 
-    let Ok((_, animal, creature, senses)) = creatures.get(target) else {
+    let Ok((_, animal, creature, senses, species)) = creatures.get(target) else {
         warn!("--perception-test: the animal under test is gone");
         exit.write(AppExit::Success);
         return;
@@ -1101,7 +1122,7 @@ fn perception_test(
     // Judge it. Reported with the geometry that produced it, because a failure
     // here is nearly always the terrain or the animal's heading rather than
     // the rule under test.
-    let eye_above_root = creature_params.eye_height() - creature_params.leg_length;
+    let eye_above_root = species.eye_height() - species.leg_length;
     let clear = crate::perception::line_of_sight_clear(
         &field,
         animal.translation + Vec3::Y * eye_above_root,
@@ -1136,20 +1157,20 @@ fn perception_test(
 /// guaranteed rather than left to where the animal happens to be looking —
 /// what is under test here is the *decision*, and `--perception-test` already
 /// covers whether the cone and the plume work.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a decision is only checkable beside what produced it: the \
-              animal, its senses, the hunter's position, the terrain under \
-              both, and the species settings being flipped mid-run"
-)]
 fn behaviour_test(
     time: Res<Time>,
     field: Res<Heightfield>,
     player_params: Res<PlayerParams>,
-    mut creature_params: ResMut<CreatureParams>,
     mut state: ResMut<BehaviourTest>,
     mut exit: MessageWriter<AppExit>,
-    creatures: Query<(Entity, &Transform, &Creature, &Behaviour, &Senses)>,
+    mut creatures: Query<(
+        Entity,
+        &Transform,
+        &Creature,
+        &Behaviour,
+        &Senses,
+        &mut Species,
+    )>,
     player: Single<(&mut Player, &mut Transform), Without<Creature>>,
 ) {
     let now = time.elapsed_secs();
@@ -1171,7 +1192,8 @@ fn behaviour_test(
         }
     };
 
-    let Ok((_, animal, creature, behaviour, senses)) = creatures.get(target) else {
+    let Ok((_, animal, creature, behaviour, senses, mut species)) = creatures.get_mut(target)
+    else {
         warn!("--behaviour-test: the animal under test is gone");
         exit.write(AppExit::Success);
         return;
@@ -1190,9 +1212,12 @@ fn behaviour_test(
         return;
     };
 
-    // Flipping the species mid-run is the point: one animal has to stand in
-    // for both halves of every rule until there is a herbivore.
-    creature_params.temperament = case.temperament;
+    // Flipping this one animal.s temperament mid-run is the point: the
+    // roster has both temperaments on it now, but a rule is only checkable
+    // against a fixed animal in a known place, and that means one animal
+    // standing in for both halves. Written to the component rather than to
+    // `CreatureParams`, so it stays local to the animal under test.
+    species.temperament = case.temperament;
 
     let here = animal.translation.xz();
     let stand = match case.hunter_ahead {
@@ -1239,10 +1264,9 @@ fn behaviour_test(
 fn predation_test(
     time: Res<Time>,
     field: Res<Heightfield>,
-    params: Res<CreatureParams>,
     mut state: ResMut<PredationTest>,
     mut exit: MessageWriter<AppExit>,
-    mut animals: Query<(&mut Transform, &Behaviour), With<Creature>>,
+    mut animals: Query<(&mut Transform, &Behaviour, &Species), With<Creature>>,
     player: Single<&mut Transform, (With<Player>, Without<Creature>)>,
 ) {
     let now = time.elapsed_secs();
@@ -1262,28 +1286,25 @@ fn predation_test(
         // Where the predators are, then the prey moved in among them.
         let dens: Vec<Vec3> = animals
             .iter()
-            .filter(|(_, b)| b.temperament == Temperament::Dangerous)
-            .map(|(at, _)| at.translation)
+            .filter(|(_, _, s)| s.temperament == Temperament::Dangerous)
+            .map(|(at, ..)| at.translation)
             .collect();
         if dens.is_empty() {
-            warn!("--predation-test: no predators — pass --prey-share below 1.0");
+            warn!("--predation-test: no predators — pass --creatures 4 or more");
             exit.write(AppExit::Success);
             return;
         }
 
         let mut moved = 0usize;
-        for (index, (mut at, behaviour)) in animals.iter_mut().enumerate() {
-            if behaviour.temperament != Temperament::Benign {
+        for (index, (mut at, _, species)) in animals.iter_mut().enumerate() {
+            if species.temperament != Temperament::Benign {
                 continue;
             }
+            let hip = species.leg_length;
             let den = dens[index % dens.len()];
             let offset = Vec2::from_angle(index as f32 * 1.7) * 45.0;
             let spot = den.xz() + offset;
-            at.translation = Vec3::new(
-                spot.x,
-                field.height_at(spot.x, spot.y) + params.leg_length,
-                spot.y,
-            );
+            at.translation = Vec3::new(spot.x, field.height_at(spot.x, spot.y) + hip, spot.y);
             moved += 1;
         }
 
@@ -1302,9 +1323,9 @@ fn predation_test(
     let alive = animals.iter().count();
     let prey = animals
         .iter()
-        .filter(|(_, b)| b.temperament == Temperament::Benign)
+        .filter(|(_, _, s)| s.temperament == Temperament::Benign)
         .count();
-    let eating = animals.iter().filter(|(_, b)| b.unaware()).count();
+    let eating = animals.iter().filter(|(_, b, _)| b.unaware()).count();
     state.most_eating = state.most_eating.max(eating);
 
     // A kill is an animal that is no longer there. Counted by watching the
@@ -1323,11 +1344,11 @@ fn predation_test(
         state.reported += 10.0;
 
         let mut closest = f32::MAX;
-        for (hunter, predator) in animals.iter() {
+        for (hunter, _, predator) in animals.iter() {
             if predator.temperament != Temperament::Dangerous {
                 continue;
             }
-            for (target, quarry) in animals.iter() {
+            for (target, _, quarry) in animals.iter() {
                 if quarry.temperament == Temperament::Benign {
                     closest = closest.min(hunter.translation.distance(target.translation));
                 }
@@ -1337,7 +1358,7 @@ fn predation_test(
         info!(
             "--predation-test: t+{:.0}s  {}  ·  closest predator to prey {:.1} m",
             now - state.started,
-            Activity::tally(animals.iter().map(|(_, b)| b)).summary(),
+            Activity::tally(animals.iter().map(|(_, b, _)| b)).summary(),
             closest,
         );
     }
@@ -1373,11 +1394,10 @@ fn attack_test(
     time: Res<Time>,
     field: Res<Heightfield>,
     player_params: Res<PlayerParams>,
-    params: Res<CreatureParams>,
     vitals: Res<PlayerVitals>,
     mut state: ResMut<AttackTest>,
     mut exit: MessageWriter<AppExit>,
-    creatures: Query<(&Transform, &Creature, &Behaviour, &Senses)>,
+    creatures: Query<(&Transform, &Creature, &Behaviour, &Senses, &Species)>,
     player: Single<(&mut Player, &mut Transform), Without<Creature>>,
 ) {
     let now = time.elapsed_secs();
@@ -1385,8 +1405,14 @@ fn attack_test(
         return;
     }
 
-    let Some((animal, creature, behaviour, senses)) = creatures.iter().next() else {
-        warn!("--attack-test: no creatures on this island");
+    // The first *carnivore*, not the first animal: the island now carries
+    // fourteen Stegosaurus that would never charge anything, and standing in
+    // front of one and reporting no bite would be a pass dressed as a failure.
+    let Some((animal, creature, behaviour, senses, species)) = creatures
+        .iter()
+        .find(|(.., species)| species.temperament == Temperament::Dangerous)
+    else {
+        warn!("--attack-test: no carnivore on this island");
         exit.write(AppExit::Success);
         return;
     };
@@ -1410,7 +1436,7 @@ fn attack_test(
         state.started = now;
         state.health = vitals.health;
 
-        let ahead = params.strike_reach + 10.0;
+        let ahead = species.strike_reach + 10.0;
         let stand = animal.translation.xz() + heading_vector(creature.heading) * ahead;
         transform.translation = Vec3::new(
             stand.x,
@@ -1419,10 +1445,11 @@ fn attack_test(
         );
 
         info!(
-            "--attack-test: standing {ahead:.0} m in front of a {:.1} m animal whose bite \
+            "--attack-test: standing {ahead:.0} m in front of a {:.1} m {} whose bite \
              does {:.0}, against {:.0} health. Not moving.",
-            params.total_length(),
-            params.bite_damage(),
+            species.total_length(),
+            species.name,
+            species.bite_damage(),
             player_params.max_health,
         );
     }
@@ -1603,79 +1630,113 @@ fn frame_lake(
 /// Stand off a creature at a few body-lengths and look at it, lit from behind
 /// the camera.
 ///
-/// Waits for the herd to exist rather than latching on the first frame: the
-/// creatures are spawned by an `Update` system, so on frame one there is
-/// nothing to look at. The `--shot` capture fires at 2.5 s, which is plenty.
-///
 /// Three things had to be got right before this view said anything useful. It
 /// picks the animal standing on the flattest ground, because a creature on a
 /// slope is half-buried in it. It stands on the sun's side, because the first
 /// attempt put the camera between the sun and the subject and produced a
 /// featureless black silhouette. And it looks slightly down from above head
 /// height, because from below the body hides the legs.
+///
+/// It also **keeps following** its subject rather than latching a position on
+/// the frame the herd first exists — see [`FrameCreature::subject`].
 fn frame_creature(
     mut state: ResMut<FrameCreature>,
     field: Res<Heightfield>,
     params: Res<PlayerParams>,
     sky: Res<SkyParams>,
-    creatures: Query<&Transform, With<Creature>>,
+    creatures: Query<(Entity, &Transform, &Species), With<Creature>>,
     player: Single<(&mut Player, &mut Transform), Without<Creature>>,
 ) {
-    if state.done {
-        return;
+    const STAND_OFF: f32 = 15.0;
+
+    let matches = |species: &Species| {
+        state.wanted.is_empty() || species.name.to_lowercase().contains(&state.wanted)
+    };
+
+    // Pick a subject if there is not already a live one. Flattest surroundings
+    // wins, sampled at exactly the distance the camera will stand off — the
+    // first version sampled 14 m and stood at 15, one metre outside everything
+    // it had checked.
+    if !state.subject.is_some_and(|it| creatures.contains(it)) {
+        let mut best: Option<(f32, Entity)> = None;
+        for (entity, at, species) in &creatures {
+            if !matches(species) {
+                continue;
+            }
+            let here = at.translation.xz();
+            let (mut low, mut high) = (f32::MAX, f32::MIN);
+            for s in 0..12 {
+                let probe =
+                    here + Vec2::from_angle(s as f32 / 12.0 * std::f32::consts::TAU) * STAND_OFF;
+                let h = field.height_at(probe.x, probe.y);
+                low = low.min(h);
+                high = high.max(h);
+            }
+            let spread = high - low;
+            if best.is_none_or(|(b, _)| spread < b) {
+                best = Some((spread, entity));
+            }
+        }
+        // Nothing spawned yet, or nothing matching. Try again next frame.
+        let Some((spread, entity)) = best else {
+            return;
+        };
+        state.subject = Some(entity);
+        let name = creatures.get(entity).map(|(_, _, s)| s.name.as_str());
+        info!(
+            "--view-creature: watching a {}, ground spread {spread:.1} m over {STAND_OFF:.0} m",
+            name.unwrap_or("creature"),
+        );
     }
 
-    // Flattest surroundings wins: sample a ring around each animal and keep the
-    // one with the least spread in ground height.
-    let mut best: Option<(f32, Vec3, Quat)> = None;
-    for creature in &creatures {
-        let at = creature.translation.xz();
-        let (mut low, mut high) = (f32::MAX, f32::MIN);
-        for s in 0..8 {
-            let probe = at + Vec2::from_angle(s as f32 / 8.0 * std::f32::consts::TAU) * 14.0;
-            let h = field.height_at(probe.x, probe.y);
-            low = low.min(h);
-            high = high.max(h);
-        }
-        let spread = high - low;
-        if best.is_none_or(|(b, _, _)| spread < b) {
-            best = Some((spread, creature.translation, creature.rotation));
-        }
-    }
-
-    let Some((spread, subject, subject_rotation)) = best else {
-        // Nothing spawned yet. Try again next frame.
+    let Ok((_, at, species)) = creatures.get(state.subject.expect("just chosen")) else {
         return;
     };
-    state.done = true;
+    let subject = at.translation;
 
-    // Stand side-on to the animal, because a creature seen from behind is a
-    // vertical stack of foreshortened parts that tells you nothing about
-    // whether its body is level or its legs are under it — which is exactly
-    // how the first version of this read, and it looked like a bug in the mesh
-    // rather than a bug in the camera. Of the two perpendiculars, take whichever
-    // faces more towards the sun, so the animal is lit rather than silhouetted.
-    let facing = subject_rotation.to_euler(EulerRot::YXZ).0;
+    // Stand side-on, because a creature seen end-on is a vertical stack of
+    // foreshortened parts that says nothing about whether its body is level or
+    // its legs are under it.
+    let facing = at.rotation.to_euler(EulerRot::YXZ).0;
+    let across = Vec2::new(facing.cos(), -facing.sin());
+    // Sunlit side first: the first version of this put the camera between the
+    // sun and the subject and produced a featureless black silhouette.
     let bearing = sky.sun_bearing.to_radians();
     let toward_sun = Vec2::new(bearing.sin(), bearing.cos());
-    let across = Vec2::new(facing.cos(), -facing.sin());
-    let side = if across.dot(toward_sun) >= 0.0 {
-        across
+    let sides = if across.dot(toward_sun) >= 0.0 {
+        [across, -across]
     } else {
-        -across
+        [-across, across]
     };
 
-    let stand = subject.xz() + side * 15.0;
-    let eye = Vec3::new(stand.x, field.height_at(stand.x, stand.y) + 3.4, stand.y);
+    // Just above the near foot: the feet rather than the body, because that is
+    // the part the ground takes away, and a legless animal reads as a bug in
+    // the mesh when it is a bug in the camera.
+    let feet = subject - Vec3::Y * species.leg_length * 0.9;
+    let mut vantage = None;
+    'search: for side in sides {
+        let stand = subject.xz() + side * STAND_OFF;
+        let ground = field.height_at(stand.x, stand.y);
+        // Eye level first, then from above the animal's own back. The second
+        // is what rescues a subject standing on higher ground, which on these
+        // islands is most of them.
+        for height in [ground + 3.4, subject.y.max(ground) + 6.0] {
+            let eye = Vec3::new(stand.x, height, stand.y);
+            if crate::perception::line_of_sight_clear(&field, eye, feet, 1.0) {
+                vantage = Some(eye);
+                break 'search;
+            }
+        }
+    }
+
+    // Nothing clear on either side: look down from above rather than produce
+    // no picture at all.
+    let eye = vantage.unwrap_or_else(|| {
+        let stand = subject.xz() + sides[0] * STAND_OFF;
+        Vec3::new(stand.x, subject.y + 10.0, stand.y)
+    });
 
     place_camera(player, params.stand_eye_height, eye, subject);
-    info!(
-        "--view-creature: watching from {:.0}, {:.0} at {:.0} m, ground spread {:.1} m",
-        stand.x,
-        stand.y,
-        stand.distance(subject.xz()),
-        spread
-    );
 }
 
 fn frame_volcano(

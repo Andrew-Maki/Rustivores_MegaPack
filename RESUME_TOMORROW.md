@@ -5,19 +5,25 @@ Working notes for picking this up cold. Design rationale lives in
 
 Last session: **2026-12-03**, and a long one. **M1 and M2 both complete**:
 the island, the dev tuning panel, randomised volcanoes or lakes, lethal
-lava, a procedural Allosaurus, **wind**, **perception** — all three senses —
-**behaviour and steering**, so the animals stalk, investigate, flee, scatter
-and hold territory over terrain they steer around — and **audio**, which
-closed M2: synthesised wind that rises with the wind field, surf at the coast,
-footfalls voiced by the ground, and predators that call.
+lava, a procedural Allosaurus **and Stegosaurus**, **wind**, **perception** —
+all three senses — **behaviour and steering**, so the animals stalk,
+investigate, flee, scatter and hold territory over terrain they steer around —
+and **audio**, which closed M2: surf at the coast, footfalls voiced by the
+ground, predators that call, and a wind that makes no sound of its own and only
+takes sound away.
 
-**Pick up here: M3 — the hunt**, and its first job is an **attack**, because
-two settled rules are waiting on nothing else: the 500 m scatter when a herd is
-attacked with its slow regroup, and a wounded animal fighting only while it can
-see or smell you. Both are specified, the perception half of the second is
-already built and tested, and neither can be written until something can be
-hurt. After that: weapons and the tranquiliser, the corner minimap and the
-radar assist, extraction.
+**M3 — the hunt — is underway.** Attacks are built (close, warn, charge,
+bite, and death), predation and feeding are built, and the island now carries
+**two species at once**: 4 Allosaurus and 14 Stegosaurus, per Andrew on
+2026-12-03. That last one was a refactor rather than a feature — `Species` is
+a component now, not a global resource — and section 3 has the two traps it
+left behind.
+
+**Pick up here:** the **500 m herd scatter on attack with a slow regroup**,
+which was blocked on attacks existing and is now unblocked; **tree climbing**,
+specified and not built (large dinos shake you out); carcass visuals, which
+are currently just a position. After that: weapons and the tranquiliser, the
+corner minimap and the radar assist, extraction.
 
 **One thing wants your ears before anything else, though.** The audio has
 never been heard — see section 3. Put speakers on, walk from the sheltered
@@ -87,6 +93,7 @@ Local commits on `main`:
 | `3832499` | The wind has no sound at all; it only takes sound away |
 | `79236b9` | Attacks: close, warn, charge, bite — and death means something |
 | `159c7e9` | Predation, grazing and carcasses; the wounded rule |
+| `55fe462` | Correct the test count and log the attack and predation commits |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -127,8 +134,8 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**68** tests — 9 on island generation and its coast field, 10 on the creature's
-anatomy, proportions and bite scale, 8 on wind, 8 on perception, 12 on
+**69** tests — 9 on island generation and its coast field, 11 on the creature's
+anatomy, proportions, stance and bite scale, 8 on wind, 8 on perception, 12 on
 behaviour and predation, 4 on steering, 3 on the player's gaits, 7 on
 synthesised audio and the mix, and 4 on how the benchmark decides a run passed.
 
@@ -160,14 +167,15 @@ cargo run -- --shot --view-lake # the lake on a volcano-free island (2, 3, 6, 11
 cargo run -- --benchmark       # fly a fixed path, report frame times, then exits
 cargo run -- --igpu            # force the Intel UHD, to test the 30 fps floor spec
 cargo run -- --quality low     # force a preset, ignoring the save file
-cargo run -- --shot --view-creature --bare   # side-on portrait of one Allosaurus
+cargo run -- --shot --view-creature --bare       # side-on portrait of one animal
+cargo run -- --shot --view-creature steg --bare  # ... of a named species
 cargo run -- --creatures 25    # the worst-case population, for benchmarking
 cargo run -- --wind 225        # pin the wind, which is otherwise rolled per run
 cargo run -- --shot --dev-panel --seed 3   # the wind map over a crescent island
 cargo run -- --perception-test  # prove the three senses still work, then exit
 cargo run -- --behaviour-test   # prove predators close and prey leaves, then exit
 cargo run -- --attack-test     # close, warn, charge, bite, until dead
-cargo run -- --predation-test --creatures 25 --prey-share 0.5  # the kill loop
+cargo run -- --predation-test  # the kill loop: carnivores against the herd
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -189,6 +197,21 @@ view in which a wrong joint is obvious. `--bare` strips foliage and grass,
 because an animal standing in long grass hides exactly the bugs you are
 looking for: the first pass shipped with its forelimbs buried inside its own
 torso and a screenshot under a palm did not show it.
+
+It takes an optional species name — `--view-creature steg` — matched as a
+case-insensitive substring. Needed from the moment two species shared an
+island: fourteen Stegosaurus against four Allosaurus means the flattest-ground
+rule mostly picks a Stegosaurus, so checking the carnivore meant re-rolling
+seeds until one turned up.
+
+**It also follows its subject rather than latching a position**, which is a
+bug worth knowing about because of how it reads. The first version aimed the
+camera once, at the first frame the herd existed — and the herd is respawned
+wholesale when the island finishes building, and animals walk. The result was
+a log line saying "a Stegosaurus at 15 m" over a picture of a speck a hundred
+metres away, which looks exactly like a broken camera transform and is a stale
+target. If a dev view ever disagrees with its own log, suspect this shape of
+bug first.
 
 `--benchmark --igpu` is the floor-spec check, and it should report **holds 60
 fps in play**. Judge it by the `missed` column, never the average: Windows
@@ -306,8 +329,9 @@ src/
   player/mod.rs        first-person controller, heightfield collision, noclip,
                        UiFocus (what the UI has taken), PlayerVitals, lava burns
   creatures/
-    mod.rs             CreatureParams and SpeciesSenses, the skeleton as data,
-                       herd maintenance, placement, joint animation
+    mod.rs             Species as a per-animal component, the two populations,
+                       the skeleton as data, herd maintenance, placement,
+                       joint animation
     behaviour.rs       named states scored over perception: stalk, investigate,
                        flee, withdraw, hold a territory
     steering.rs        the scored fan of candidate headings; the one seam a
@@ -516,11 +540,45 @@ outlasting several visits. A carcass is deliberately longer-lived than the
 70 s test window, so the test checks kills and feeding rather than a carcass
 being finished.
 
-`--prey-share <0..1>` and the panel's prey-share slider are **development
-affordances** that make a fraction of the herd behave as prey. With one
-species there is otherwise no way to have predator and prey on the same
-island, so none of this would be observable. Both default to 0 and both go
-away when species become data.
+`--prey-share` and its panel slider are **gone**, replaced the same day by two
+real species — see below. They existed only because with one animal there was
+nowhere for a herbivore to differ from a carnivore.
+
+### Two species on one island, which was a refactor and not a feature
+
+Andrew, 2026-12-03: "herbivores and carnivores must exist in the same session
+island. otherwise it doesn't seem realistic. One eats plant one eats meat."
+The island now carries **4 Allosaurus and 14 Stegosaurus** by default, inside
+DESIGN.md's long-settled 2-5 and 10-20.
+
+The shape of the change matters more than the second animal. Every behaviour,
+perception and audio system used to read one global `CreatureParams`, so an
+island was *necessarily* all one animal — there was no place for a herbivore
+to differ. `Species` is now a **component**, so a system asks the animal in
+front of it rather than a resource. `CreatureParams` holds two of them plus a
+count each. That one move is what makes a third species data rather than code.
+
+Two things it is easy to get wrong when adding to this:
+
+- **A component is a copy.** Dev-panel sliders write `CreatureParams`, and
+  nothing on the island would notice until the next respawn — which is exactly
+  the hand-editing-to-tune failure the working agreements rule out.
+  `refresh_species` pushes changes out to the live animals, matched by a
+  `SpeciesSlot` component. Mesh dimensions are the exception: those respawn the
+  herd through `Herd::built_with` instead.
+- **`Behaviour::temperament` is gone.** It was per-animal as a dev affordance
+  and is now read off `Species`, because two places stating one fact is how
+  the forelimb bug happened. Anything that needs to know whether an animal
+  hunts or is hunted queries `&Species`.
+
+`foreleg_length` is also now load-bearing rather than decorative: it is the
+one number that decides biped or quadruped, and `forelimb_is_planted` turns it
+into the rest angle. A Stegosaurus's forelegs reach the ground and carry
+weight; an Allosaurus's are a third of its hind leg and held clear. **That is
+the whole of DESIGN.md's "recognisable at 150 m" requirement** — at that range
+nothing but the stance is legible — so it has a test, because setting the
+Allosaurus's foreleg to its hind leg in the panel would quietly turn the island
+into twenty-five indistinguishable quadrupeds with nothing to warn you.
 
 ### Audio, and the one thing no test can check
 
@@ -648,8 +706,8 @@ not as a queue to work through:
    at distance, thin up close. No steam where it meets the sea. It is lethal
    to stand in, but there is no visual or audio feedback for burning beyond a
    HUD line.
-6. **No audio at all yet** — including the SFX/music buses and their toggles,
-   which are a stated requirement.
+6. ~~**No audio at all yet.**~~ Built 2026-12-03, buses included — but
+   **nobody has heard it**. See section 3.
 
 Dev panel limitations, all deliberate:
 
@@ -774,16 +832,26 @@ order:
 Every new tunable goes in a `Resource` with a `Default` and gets a
 `devpanel.rs` section; mind the live-versus-structural split.
 
-**Where to actually start tomorrow:** steps 0 to 6 are done and committed, so
-the next piece of work is **audio** (step 7) — the other half of the sound
-mechanic plus the SFX and music buses, which are a stated requirement and the
-last thing standing between here and M2 being finished. The footstep radius is
-built, tuned and tested, and nothing in the game makes a sound.
+**Where to actually start tomorrow:** steps 0 to 7 are done and committed, so
+M2 is closed and M3 is underway — attacks, predation, feeding and a
+two-species island are all in. The next pieces, in the order they unblock each
+other:
 
-Worth doing alongside it, both small and both queued for a while: the
-**carnivore's permanent toothed jaw** (item 22 — readability, and the skull and
-jaw are already separate parts with a joint), and **an attack**, which is the
-one thing blocking the last two behaviour rules.
+1. **The 500 m herd scatter on attack, and the slow regroup.** Specified since
+   2026-12-03, blocked on attacks existing, now unblocked. The 100 m
+   carnivore-proximity scatter is already built; this is the louder version
+   with a recovery.
+2. **Tree climbing**, Andrew 2026-12-03: "a hunter can climb a tree to escape
+   but large dinos can shake the tree and make you fall out." Specified, not
+   started. It is the trophy hunter's only answer besides terrain, so it is
+   worth more than its size.
+3. **Carcass visuals.** A carcass is currently a position and nothing else,
+   which makes the most valuable piece of information in the simulation
+   invisible.
+4. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
+   skull and jaw are already separate parts with a joint).
+
+**And one thing wants Andrew rather than code: listen to the audio.**
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
@@ -1101,6 +1169,24 @@ because these are what the next few commits implement:
       panel's wind map. It also keeps a shipping boundary that is free today:
       the moment the game's own HUD needs egui, egui and
       `bevy-inspector-egui` are in the release build forever.
+34. **Herbivores and carnivores share one island**, 2026-12-03: "herbivores
+    and carnivores must exist in the same session island. otherwise it doesn't
+    seem realistic. One eats plant one eats meat." Built: 4 Allosaurus and 14
+    Stegosaurus by default, inside the long-settled 2-5 and 10-20. This closed
+    the gap between the predation rules and anything that could demonstrate
+    them, and it retired the `--prey-share` development switch. The cost was a
+    refactor — a species is a component per animal now, not a global resource
+    — and that is also the point: a third species is data, not code.
+35. **Reference rosters are recorded**, 2026-12-03, at Andrew's request for
+    "a couple of URL listing sample creatures that might be expected to be
+    seen in the tropical/iceage/citysiege environments." Nine links in
+    DESIGN.md, "Reference rosters", all fetched and checked. Two worth knowing
+    about: the La Brea fossil list carries **individual counts**, which are a
+    free starting point for spawn weights rather than invented ones; and the
+    Mammoth steppe page is a **biome** roster, which answers "what belongs
+    together in one level" rather than "what existed." Three of the nine carry
+    Wikipedia maintenance banners and are flagged in place — fine for species
+    names, not for numbers.
 
 Still genuinely open:
 

@@ -136,6 +136,14 @@ pub struct DevPanel {
     pub show_inspector: bool,
     /// The wind map, kept between frames. See [`WindMapCache`].
     wind_map: Option<WindMapCache>,
+    /// Which species the Creatures section is editing.
+    ///
+    /// Two species now share the island, and they have identical tunables —
+    /// twenty sliders each. Showing both at once would be forty sliders in one
+    /// section, and the pair that matter are always the *same* slider on the
+    /// two animals. A radio pair at the top is how you compare them: flip it
+    /// and watch one number move.
+    editing_benign: bool,
 }
 
 /// The wind map as an uploaded texture, with the zone shares measured while it
@@ -629,104 +637,107 @@ fn panel_ui(
             // is needed, but the herd does jump back to fresh positions.
             egui::CollapsingHeader::new("Creatures  (live, respawns the herd)").show(ui, |ui| {
                 ui.checkbox(&mut creatures.params.enabled, "creatures");
-                slide(ui, &mut creatures.params.count, 0..=60, "count", "");
 
-                ui.label("body — lengths are gameplay: hits-to-down comes from total length");
+                // Counts first, because they are what the island's character
+                // is made of, and the pair is the point: a few predators among
+                // many plant-eaters. DESIGN.md's 2-5 and 10-20.
                 slide(
                     ui,
-                    &mut creatures.params.body_length,
-                    0.5..=8.0,
-                    "torso",
-                    " m",
+                    &mut creatures.params.dangerous_count,
+                    0..=20,
+                    "carnivores",
+                    "",
                 );
                 slide(
                     ui,
-                    &mut creatures.params.body_radius,
+                    &mut creatures.params.benign_count,
+                    0..=60,
+                    "herbivores",
+                    "",
+                );
+
+                ui.add_space(4.0);
+                // The two species have the same twenty tunables, so the only
+                // way to compare them is to flip between them and watch one
+                // number move. Forty sliders stacked would hide exactly that.
+                ui.horizontal(|ui| {
+                    ui.label("editing:");
+                    ui.radio_value(
+                        &mut panel.editing_benign,
+                        false,
+                        &creatures.params.dangerous.name,
+                    );
+                    ui.radio_value(
+                        &mut panel.editing_benign,
+                        true,
+                        &creatures.params.benign.name,
+                    );
+                });
+                let editing_benign = panel.editing_benign;
+                // Read off before the mutable borrow of one species below,
+                // which would otherwise lock the whole resource.
+                let live = creatures.herd.live_count();
+                let planned = creatures.params.dangerous_count + creatures.params.benign_count;
+                let creatures = &mut *creatures.params;
+                let species = if editing_benign {
+                    &mut creatures.benign
+                } else {
+                    &mut creatures.dangerous
+                };
+
+                ui.label("body — lengths are gameplay: hits-to-down comes from total length");
+                slide(ui, &mut species.body_length, 0.5..=8.0, "torso", " m");
+                slide(
+                    ui,
+                    &mut species.body_radius,
                     0.1..=2.0,
                     "torso radius",
                     " m",
                 );
-                slide(
-                    ui,
-                    &mut creatures.params.neck_length,
-                    0.2..=5.0,
-                    "neck",
-                    " m",
-                );
-                slide(
-                    ui,
-                    &mut creatures.params.head_length,
-                    0.2..=3.0,
-                    "head",
-                    " m",
-                );
-                slide(
-                    ui,
-                    &mut creatures.params.tail_length,
-                    0.5..=12.0,
-                    "tail",
-                    " m",
-                );
-                slide(
-                    ui,
-                    &mut creatures.params.leg_length,
-                    0.3..=6.0,
-                    "hip height",
-                    " m",
-                );
+                slide(ui, &mut species.neck_length, 0.2..=5.0, "neck", " m");
+                slide(ui, &mut species.head_length, 0.2..=3.0, "head", " m");
+                slide(ui, &mut species.tail_length, 0.5..=12.0, "tail", " m");
+                slide(ui, &mut species.leg_length, 0.3..=6.0, "hip height", " m");
 
                 ui.label("gait");
                 slide(
                     ui,
-                    &mut creatures.params.walk_speed,
+                    &mut species.walk_speed,
                     0.0..=12.0,
                     "walk speed",
                     " m/s",
                 );
+                slide(ui, &mut species.stride_rate, 0.1..=4.0, "strides", "/s");
                 slide(
                     ui,
-                    &mut creatures.params.stride_rate,
-                    0.1..=4.0,
-                    "strides",
-                    "/s",
-                );
-                slide(
-                    ui,
-                    &mut creatures.params.stride_swing,
+                    &mut species.stride_swing,
                     0.0..=1.2,
                     "leg swing",
                     " rad",
                 );
-                slide(
-                    ui,
-                    &mut creatures.params.tail_sway,
-                    0.0..=1.0,
-                    "tail sway",
-                    " rad",
-                );
-                slide(
-                    ui,
-                    &mut creatures.params.head_bob,
-                    0.0..=0.5,
-                    "head bob",
-                    " rad",
-                );
+                slide(ui, &mut species.tail_sway, 0.0..=1.0, "tail sway", " rad");
+                slide(ui, &mut species.head_bob, 0.0..=0.5, "head bob", " rad");
 
                 // Total length is what the lethal hit scale reads, so show it
-                // rather than making anyone add up five sliders.
-                let total = creatures.params.tail_length
-                    + creatures.params.body_length
-                    + creatures.params.neck_length
-                    + creatures.params.head_length;
+                // rather than making anyone add up five sliders. Stance beside
+                // it, because `foreleg_length` is the one number that decides
+                // biped or quadruped and the word is clearer than the metres.
                 ui.label(format!(
-                    "{} alive  —  {:.1} m nose to tail, {} entities",
-                    creatures.herd.live_count(),
-                    total,
-                    creatures.herd.live_count() * 14,
+                    "{}: {:.1} m nose to tail, {} — {} alive of {} on the island",
+                    species.name,
+                    species.total_length(),
+                    if species.foreleg_length >= species.leg_length * 0.7 {
+                        "walks on four legs"
+                    } else {
+                        "walks on two"
+                    },
+                    live,
+                    planned,
                 ));
+                slide(ui, &mut species.foreleg_length, 0.1..=6.0, "foreleg", " m");
 
                 if ui.button("reset section").clicked() {
-                    *creatures.params = CreatureParams::default();
+                    *creatures = CreatureParams::default();
                 }
             });
 
@@ -1017,11 +1028,34 @@ fn panel_ui(
                          faster than their sprint on purpose — terrain is the answer, not a \
                          footrace.",
                     );
-                    let bite = creatures.params.bite_damage();
+                    // Same species selector as the Creatures section, and
+                    // deliberately the *same* flag: flipping it in one place
+                    // flips it in both, so you are never editing the
+                    // Allosaurus's teeth and the Stegosaurus's eyes at once.
+                    ui.horizontal(|ui| {
+                        ui.label("editing:");
+                        ui.radio_value(
+                            &mut panel.editing_benign,
+                            false,
+                            &creatures.params.dangerous.name,
+                        );
+                        ui.radio_value(
+                            &mut panel.editing_benign,
+                            true,
+                            &creatures.params.benign.name,
+                        );
+                    });
                     let health = movement.params.max_health;
+                    let attack = if panel.editing_benign {
+                        &mut creatures.params.benign
+                    } else {
+                        &mut creatures.params.dangerous
+                    };
+                    let bite = attack.bite_damage();
                     ui.label(format!(
-                        "{:.1} m long, so one bite takes {:.0} of {:.0} health — {}",
-                        creatures.params.total_length(),
+                        "{}: {:.1} m long, so one bite takes {:.0} of {:.0} health — {}",
+                        attack.name,
+                        attack.total_length(),
                         bite,
                         health,
                         if bite >= health {
@@ -1033,7 +1067,6 @@ fn panel_ui(
                             )
                         },
                     ));
-                    let attack = &mut *creatures.params;
                     slide(ui, &mut attack.charge_speed, 1.0..=20.0, "charge", " m/s");
                     slide(
                         ui,
@@ -1058,8 +1091,12 @@ fn panel_ui(
                     );
 
                     ui.add_space(4.0);
-                    ui.label("this species' senses — one species today, per-species data later");
-                    let eyes = &mut creatures.params.senses;
+                    // A carnivore and a plant-eater are supposed to sense
+                    // differently — forward-facing eyes and a long nose on one,
+                    // near-panoramic vision and better ears on the other — so
+                    // these are per-species and the selector above applies.
+                    ui.label(format!("{}'s senses", attack.name));
+                    let eyes = &mut attack.senses;
                     slide(ui, &mut eyes.sight_range, 5.0..=600.0, "sight range", " m");
                     slide(ui, &mut eyes.sight_cone, 10.0..=360.0, "field of view", "°");
                     slide(ui, &mut eyes.scent_sensitivity, 0.0..=4.0, "nose", "×");
@@ -1079,26 +1116,34 @@ fn panel_ui(
                     ui.checkbox(&mut doing.params.enabled, "behaviour");
                     ui.label(Activity::tally(doing.acts.iter()).summary());
 
-                    ui.horizontal(|ui| {
-                        ui.label("this species is");
-                        for temperament in [Temperament::Dangerous, Temperament::Benign] {
-                            if ui
-                                .selectable_label(
-                                    creatures.params.temperament == temperament,
-                                    temperament.name(),
-                                )
-                                .clicked()
-                            {
-                                creatures.params.temperament = temperament;
+                    // Both temperaments now live on the island at once, which
+                    // is what Andrew asked for on 2026-12-03: "herbivores and
+                    // carnivores must exist in the same session island.
+                    // otherwise it doesn't seem realistic." So this is no
+                    // longer the only way to see the prey rules — it stays
+                    // because swapping a species' temperament is still the
+                    // fastest way to test one set of rules on both bodies.
+                    for which in [false, true] {
+                        let species = if which {
+                            &mut creatures.params.benign
+                        } else {
+                            &mut creatures.params.dangerous
+                        };
+                        ui.horizontal(|ui| {
+                            ui.label(format!("the {} is", species.name));
+                            for temperament in [Temperament::Dangerous, Temperament::Benign] {
+                                if ui
+                                    .selectable_label(
+                                        species.temperament == temperament,
+                                        temperament.name(),
+                                    )
+                                    .clicked()
+                                {
+                                    species.temperament = temperament;
+                                }
                             }
-                        }
-                    });
-                    ui.label(
-                        "the Allosaurus is a predator and ships as dangerous; flipping it to \
-                         benign is the only way to watch the prey rules — flee on sight, \
-                         withdraw from scent, scatter from carnivores — before there is a \
-                         herbivore to watch them on",
-                    );
+                        });
+                    }
 
                     ui.add_space(4.0);
                     let acts = &mut *doing.params;
@@ -1142,14 +1187,24 @@ fn panel_ui(
                         "",
                     );
                     slide(ui, &mut acts.ambush_seconds, 0.0..=30.0, "head start", " s");
+                    // Real numbers now that two species exist: the predator's
+                    // charge against the prey's. This used to be a guessed
+                    // fraction of the one species' charge speed, which was the
+                    // best that could be said when predator and prey were the
+                    // same animal with a flag flipped. If this goes negative
+                    // the predation rule cannot fire at all, and the label
+                    // below says so by printing a closing distance of zero.
+                    let advantage = (creatures.params.dangerous.charge_speed
+                        - creatures.params.benign.charge_speed)
+                        .max(0.0);
                     ui.label(format!(
                         "so a feeding animal lets a predator reach {:.0} m, and is then run \
                          down for {:.0} s — which at a {:.1} m/s speed advantage closes \
                          {:.0} m",
                         acts.scatter_radius * acts.grazing_alertness,
                         acts.ambush_seconds,
-                        creatures.params.charge_speed * 0.15,
-                        acts.ambush_seconds * creatures.params.charge_speed * 0.15,
+                        advantage,
+                        acts.ambush_seconds * advantage,
                     ));
 
                     ui.add_space(4.0);
@@ -1169,21 +1224,6 @@ fn panel_ui(
                         &mut acts.wounded_speed,
                         0.05..=1.0,
                         "keeps this much speed",
-                        "",
-                    );
-
-                    ui.add_space(4.0);
-                    ui.label(
-                        "DEV ONLY: with one species there is no way to have a predator and \
-                         prey on the same island, so predation cannot be watched. This makes \
-                         a share of the herd behave as prey. It goes away when species \
-                         become data.",
-                    );
-                    slide(
-                        ui,
-                        &mut acts.prey_share,
-                        0.0..=1.0,
-                        "of the herd is prey",
                         "",
                     );
 

@@ -33,7 +33,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::steering::{Goal, SteeringParams, steer, turn_towards};
-use super::{Creature, CreatureParams};
+use super::{Creature, Species};
 use crate::perception::{HunterSignals, Senses};
 use crate::player::{PlayerParams, PlayerVitals};
 use crate::util::{hash3, unit};
@@ -138,7 +138,7 @@ impl Act {
     /// expressing that as a multiple of a 1.3 m/s wandering pace would have
     /// meant a factor of seven, which is a number nobody can reason about and
     /// which silently changes meaning every time the wander speed is tuned.
-    pub fn speed(self, params: &CreatureParams) -> f32 {
+    pub fn speed(self, species: &Species) -> f32 {
         match self {
             // Head down and stationary. The stillness is the whole mechanic:
             // it is what makes one animal ambushable and the other
@@ -147,13 +147,13 @@ impl Act {
             // Standing its ground. The whole point of the warning is that it
             // is not closing while it gives it.
             Act::Threaten => 0.0,
-            Act::Idle => params.walk_speed,
-            Act::Withdraw => params.walk_speed * 1.2,
-            Act::Investigate => params.walk_speed * 1.3,
-            Act::Return => params.walk_speed * 1.5,
-            Act::Stalk => params.walk_speed * 1.8,
-            Act::Flee => params.charge_speed * 0.85,
-            Act::Charge => params.charge_speed,
+            Act::Idle => species.walk_speed,
+            Act::Withdraw => species.walk_speed * 1.2,
+            Act::Investigate => species.walk_speed * 1.3,
+            Act::Return => species.walk_speed * 1.5,
+            Act::Stalk => species.walk_speed * 1.8,
+            Act::Flee => species.charge_speed * 0.85,
+            Act::Charge => species.charge_speed,
         }
     }
 }
@@ -227,23 +227,12 @@ pub struct Behaviour {
     /// which is where relative speed decides the outcome, and why the roster
     /// writes its own results.
     pub ambushed_for: f32,
-    /// Whether **this animal** hunts or is hunted.
-    ///
-    /// Per animal rather than per species, which is a **development
-    /// affordance** and not the shipping model: temperament is a property of a
-    /// species and will live in species data. It is here because with one
-    /// species there is otherwise no way to have a predator and prey on the
-    /// same island, so predation — the rule this whole file now turns on —
-    /// would be unobservable until a second species exists. See
-    /// `BehaviourParams::prey_share`, which is 0 by default, so shipping
-    /// behaviour is the species temperament and nothing else.
-    pub temperament: Temperament,
 }
 
 impl Behaviour {
     /// Roll an individual. `index` is the animal's place in the herd, which is
     /// stable for a given island.
-    pub fn roll(params: &BehaviourParams, species: Temperament, home: Vec2, index: u32) -> Self {
+    pub fn roll(params: &BehaviourParams, home: Vec2, index: u32) -> Self {
         let spread = params.flee_distance_max - params.flee_distance_min;
         Self {
             act: Act::Idle,
@@ -264,11 +253,6 @@ impl Behaviour {
             carcass: None,
             meals_left: 0,
             ambushed_for: 0.0,
-            temperament: if unit(hash3(0xB1A5_0001, index, 0x9F)) < params.prey_share {
-                Temperament::Benign
-            } else {
-                species
-            },
         }
     }
 
@@ -330,17 +314,6 @@ pub struct BehaviourParams {
     /// metres and recorded not one kill. Andrew's rule needs grazing to cost
     /// the animal its awareness; this is that cost, as a number.
     pub grazing_alertness: f32,
-    /// Share of the herd that behaves as prey regardless of the species.
-    ///
-    /// **A development affordance, 0 by default.** Predation needs a predator
-    /// and prey on the same island, and there is one species — so without this
-    /// the rule that the whole behaviour layer now turns on could not be
-    /// watched until a second species landed. Set it to 0.5 in the panel and
-    /// half the Allosaurus behave as herbivores: they graze, they flee, and
-    /// the other half hunt them.
-    ///
-    /// It goes away when species become data.
-    pub prey_share: f32,
     /// Average seconds between an animal stopping to eat.
     pub graze_interval: f32,
     /// How long one graze lasts.
@@ -387,7 +360,6 @@ impl Default for BehaviourParams {
             // it sometimes can.
             ambush_seconds: 9.0,
             grazing_alertness: 0.1,
-            prey_share: crate::devtools::forced_prey_share().unwrap_or(0.0),
             // Grazing roughly a third of the time: often enough that the
             // island reads as inhabited and that there is usually something
             // ambushable, rarely enough that a herd is not permanently
@@ -411,21 +383,20 @@ impl Default for BehaviourParams {
 /// One system rather than decide-then-move, because the decision is cheap and
 /// splitting it would mean a component to carry the goal between them for no
 /// benefit.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a decision reads the hunter, the herd around it and its own \
-              senses; carrying it out reads the terrain, the lava and both \
-              sets of tuning numbers"
-)]
 pub fn decide_and_move(
     time: Res<Time>,
     field: Res<Heightfield>,
     hazard: Res<LavaHazard>,
     params: Res<BehaviourParams>,
     steering: Res<SteeringParams>,
-    creature_params: Res<CreatureParams>,
     signals: Res<HunterSignals>,
-    mut creatures: Query<(&mut Transform, &mut Creature, &mut Behaviour, &Senses)>,
+    mut creatures: Query<(
+        &mut Transform,
+        &mut Creature,
+        &mut Behaviour,
+        &Senses,
+        &Species,
+    )>,
 ) {
     let dt = time.delta_secs();
     if !params.enabled || dt <= 0.0 {
@@ -434,22 +405,22 @@ pub fn decide_and_move(
 
     // Where the dangerous animals are, for the prey-scatter rule. Collected
     // first because it is a query over the same creatures being moved, and
-    // 25 positions is nothing to copy. Read per animal rather than per
-    // species, so a mixed herd works — see `BehaviourParams::prey_share`.
+    // 25 positions is nothing to copy. Read off each animal's own `Species`,
+    // which is why a mixed island works at all: the same system, unchanged,
+    // sees four Allosaurus as predators and fourteen Stegosaurus as prey.
     let predators: Vec<Vec2> = creatures
         .iter()
-        .filter(|(_, _, behaviour, _)| behaviour.temperament == Temperament::Dangerous)
+        .filter(|(_, _, _, _, species)| species.temperament == Temperament::Dangerous)
         .map(|(transform, ..)| transform.translation.xz())
         .collect();
     // And where the prey is, so a predator with nothing else to do hunts.
     let prey: Vec<Vec2> = creatures
         .iter()
-        .filter(|(_, _, behaviour, _)| behaviour.temperament == Temperament::Benign)
+        .filter(|(_, _, _, _, species)| species.temperament == Temperament::Benign)
         .map(|(transform, ..)| transform.translation.xz())
         .collect();
-    let hunt_range = creature_params.senses.sight_range;
 
-    for (mut transform, mut creature, mut behaviour, senses) in &mut creatures {
+    for (mut transform, mut creature, mut behaviour, senses, species) in &mut creatures {
         let here = transform.translation.xz();
 
         behaviour.committed_for = (behaviour.committed_for - dt).max(0.0);
@@ -473,20 +444,20 @@ pub fn decide_and_move(
 
         let (act, goal) = choose(
             &params,
-            behaviour.temperament,
+            species.temperament,
             here,
             &behaviour,
             senses,
             &signals,
             &predators,
             &prey,
-            hunt_range,
+            species.senses.sight_range,
         );
 
         // Starting a warning sets its clock, and finishing one is what earns
         // the right to charge.
         if act == Act::Threaten && behaviour.act != Act::Threaten && !behaviour.warned {
-            behaviour.threatening_for = creature_params.threaten_seconds;
+            behaviour.threatening_for = species.threaten_seconds;
         }
         if behaviour.act == Act::Threaten && behaviour.threatening_for <= 0.0 {
             behaviour.warned = true;
@@ -544,7 +515,7 @@ pub fn decide_and_move(
         } else {
             1.0
         };
-        let speed = act.speed(&creature_params) * hurt;
+        let speed = act.speed(species) * hurt;
         let wanted_gait = if speed > 0.0 { 1.0 } else { 0.0 };
         creature.gait += (wanted_gait - creature.gait).clamp(-dt * 3.0, dt * 2.0);
         let step = speed * creature.gait * dt;
@@ -552,14 +523,14 @@ pub fn decide_and_move(
 
         transform.translation.x = next.x;
         transform.translation.z = next.y;
-        transform.translation.y = field.height_at(next.x, next.y) + creature_params.leg_length;
+        transform.translation.y = field.height_at(next.x, next.y) + species.leg_length;
         transform.rotation = Quat::from_rotation_y(creature.heading);
 
         // Phase advances with distance so the feet do not slide, whatever the
         // state is doing to the speed. The stride length is a property of the
         // animal, not of how fast it happens to be going.
-        if creature_params.walk_speed > 0.0 {
-            let stride = creature_params.walk_speed / creature_params.stride_rate.max(0.01);
+        if species.walk_speed > 0.0 {
+            let stride = species.walk_speed / species.stride_rate.max(0.01);
             creature.phase += step / stride.max(0.01);
         }
     }
@@ -573,28 +544,30 @@ pub fn decide_and_move(
 /// and this is the moment it connects.
 pub fn strike_the_hunter(
     time: Res<Time>,
-    params: Res<CreatureParams>,
     player_params: Res<PlayerParams>,
     signals: Res<HunterSignals>,
     mut vitals: ResMut<PlayerVitals>,
-    mut attackers: Query<(&Transform, &mut Behaviour, &Senses)>,
+    mut attackers: Query<(&Transform, &mut Behaviour, &Senses, &Species)>,
 ) {
     if !signals.present || vitals.health <= 0.0 {
         return;
     }
-    let bite = params.bite_damage();
 
-    for (transform, mut behaviour, senses) in &mut attackers {
+    for (transform, mut behaviour, senses, species) in &mut attackers {
         if behaviour.act != Act::Charge || behaviour.strike_in > 0.0 || !senses.can_place_hunter() {
             continue;
         }
         // Flat 3D distance: an animal cannot bite the player standing on a
         // ledge four metres above its head.
-        if transform.translation.distance(signals.eye) > params.strike_reach {
+        if transform.translation.distance(signals.eye) > species.strike_reach {
             continue;
         }
 
-        behaviour.strike_in = params.strike_cooldown;
+        // Per animal, because a Stegosaurus and an Allosaurus do very
+        // different things to a person — which is the whole reason the species
+        // is a component rather than a global.
+        let bite = species.bite_damage();
+        behaviour.strike_in = species.strike_cooldown;
         vitals.health -= bite;
         vitals.last_bite_for = 0.0;
 
@@ -607,7 +580,7 @@ pub fn strike_the_hunter(
             // DESIGN.md: "death ends the hunt". There is no lodge to return to
             // until M5, so for now it reads as a death and a respawn, and the
             // message says which it is meant to be.
-            warn!("Killed by an Allosaurus. The hunt is over.");
+            warn!("Killed by a {}. The hunt is over.", species.name);
         }
 
         // One bite per frame, however many animals are in reach: being
@@ -639,9 +612,8 @@ pub fn strike_the_hunter(
 /// a death into *a place the player can learn*.
 pub fn hunt_the_herd(
     params: Res<BehaviourParams>,
-    creature_params: Res<CreatureParams>,
     mut commands: Commands,
-    mut animals: Query<(Entity, &Transform, &mut Behaviour)>,
+    mut animals: Query<(Entity, &Transform, &mut Behaviour, &Species)>,
 ) {
     if !params.enabled {
         return;
@@ -649,17 +621,20 @@ pub fn hunt_the_herd(
 
     // Who is where, and what they are. Collected first because the kill has to
     // read one animal while writing another.
-    let roster: Vec<(Entity, Vec2, Temperament, bool, bool)> = animals
+    let roster: Vec<(Entity, Vec2, Temperament, bool, bool, f32)> = animals
         .iter()
-        .map(|(entity, transform, behaviour)| {
+        .map(|(entity, transform, behaviour, species)| {
             (
                 entity,
                 transform.translation.xz(),
-                behaviour.temperament,
+                species.temperament,
                 // Unaware *or still being run down from a pounce*: the second
                 // is what carries an ambush through the chase.
                 behaviour.unaware() || behaviour.ambushed_for > 0.0,
                 behaviour.wounded(),
+                // Its own reach, because a Stegosaurus and an Allosaurus do
+                // not grab from the same distance.
+                species.strike_reach,
             )
         })
         .collect();
@@ -668,12 +643,12 @@ pub fn hunt_the_herd(
     let mut fed: Vec<(Entity, Vec2)> = Vec::new();
     let mut ambushed: Vec<Entity> = Vec::new();
 
-    for (hunter, at, temperament, _, _) in &roster {
+    for (hunter, at, temperament, _, _, reach) in &roster {
         if *temperament != Temperament::Dangerous {
             continue;
         }
 
-        for (prey, prey_at, prey_temperament, prey_unaware, prey_wounded) in &roster {
+        for (prey, prey_at, prey_temperament, prey_unaware, prey_wounded, _) in &roster {
             if *prey_temperament != Temperament::Benign || killed.iter().any(|(e, _)| e == prey) {
                 continue;
             }
@@ -688,7 +663,7 @@ pub fn hunt_the_herd(
                 ambushed.push(*prey);
             }
 
-            if range > creature_params.strike_reach {
+            if range > *reach {
                 continue;
             }
 
@@ -721,7 +696,7 @@ pub fn hunt_the_herd(
     // which is what makes "could overtake it" a real contest: a fast predator
     // closes the gap inside the window and a slow one does not.
     for entity in ambushed {
-        if let Ok((_, _, mut behaviour)) = animals.get_mut(entity) {
+        if let Ok((_, _, mut behaviour, _)) = animals.get_mut(entity) {
             behaviour.ambushed_for = params.ambush_seconds;
         }
     }
@@ -735,7 +710,7 @@ pub fn hunt_the_herd(
     }
 
     for (entity, carcass) in fed {
-        if let Ok((_, _, mut behaviour)) = animals.get_mut(entity) {
+        if let Ok((_, _, mut behaviour, _)) = animals.get_mut(entity) {
             behaviour.carcass = Some(carcass);
             behaviour.meals_left = params.carcass_meals;
             // Straight to the kill: it has just made it and it is standing on
@@ -1072,7 +1047,7 @@ mod tests {
     }
 
     fn individual(params: &BehaviourParams, home: Vec2) -> Behaviour {
-        Behaviour::roll(params, Temperament::Dangerous, home, 0)
+        Behaviour::roll(params, home, 0)
     }
 
     /// The inversion the islands turn on: the same detection that sends prey
@@ -1251,9 +1226,7 @@ mod tests {
     fn individuals_run_different_distances() {
         let params = BehaviourParams::default();
         let distances: Vec<f32> = (0..25)
-            .map(|index| {
-                Behaviour::roll(&params, Temperament::Benign, Vec2::ZERO, index).flee_distance
-            })
+            .map(|index| Behaviour::roll(&params, Vec2::ZERO, index).flee_distance)
             .collect();
 
         for distance in &distances {
@@ -1317,7 +1290,7 @@ mod tests {
             "a warning must not also be an approach",
         );
         assert_eq!(
-            Act::Threaten.speed(&CreatureParams::default()),
+            Act::Threaten.speed(&Species::allosaurus()),
             0.0,
             "and it has to actually stand still",
         );
@@ -1407,7 +1380,6 @@ mod tests {
         let here = Vec2::ZERO;
         let hunter = Vec2::new(25.0, 0.0);
         let mut behaviour = individual(&params, here);
-        behaviour.temperament = Temperament::Benign;
         behaviour.eating_for = params.graze_seconds;
 
         // Nothing happening: head down.
@@ -1463,7 +1435,6 @@ mod tests {
     fn only_the_unaware_or_the_wounded_can_be_taken() {
         let params = BehaviourParams::default();
         let mut animal = individual(&params, Vec2::ZERO);
-        animal.temperament = Temperament::Benign;
 
         // Alert and unhurt: safe.
         animal.act = Act::Flee;
@@ -1494,7 +1465,6 @@ mod tests {
         let here = Vec2::ZERO;
         let hunter = Vec2::new(6.0, 0.0);
         let mut behaviour = individual(&params, here);
-        behaviour.temperament = Temperament::Benign;
         behaviour.wounded_for = params.wounded_seconds;
 
         let (act, goal) = choose(
@@ -1559,7 +1529,7 @@ mod tests {
         // exactly how the first three `--predation-test` runs failed.
         assert_eq!(act, Act::Charge, "it should run at the herd");
         assert_eq!(goal, Goal::Approach(herd[0]));
-        let params_for_speed = CreatureParams::default();
+        let params_for_speed = Species::allosaurus();
         assert!(
             Act::Charge.speed(&params_for_speed) > Act::Stalk.speed(&params_for_speed) * 3.0,
             "and a charge has to be much faster than a stalk for that to matter",
