@@ -649,6 +649,14 @@ same perception state everything else does, and attacks only while it has a
 detection. Lose the detection and it is a wounded animal with nowhere to
 direct its fury.
 
+**Settled 2026-12-04 — size decides, and sight.** Andrew: "any wounded animal
+larger than a polar bear should fight back if it can see its attacker." So
+fighting back is neither universal nor a ceratopsian trait: it is the same
+polar-bear line the hit scale uses, and **anything smaller runs**. And it is
+narrower than see-or-smell: a wounded animal that can only *smell* you does
+not charge until it turns and sees you. (Predators still stalk on scent for
+their own reasons; this changes what a wounded herbivore does.)
+
 This is a much better rule than unconditional retaliation, and it costs
 nothing because perception already exists. It means **the shot that gives you
 away is the mistake, not the shot that fails to kill.** Firing from cover,
@@ -842,6 +850,11 @@ assert no clipping, no click at a loop seam, that consecutive footfalls differ,
 that the four surfaces are distinguishable, that durations match, and that
 either mute silences its bus. Whether it *sounds* like wind is a judgement
 only a person with speakers can make.
+
+**Heard, 2026-12-04.** Andrew, in a development build: footsteps audible, and
+fading at the mountain peaks as the wind rule intends; a Tyrannosaurus calling
+("I think"). So the mix works in the direction that matters. Not yet judged:
+whether the synthesised sounds are good enough, which is a polish question.
 
 ### Gunfire
 
@@ -1410,14 +1423,11 @@ turned up; being harder to hide from is the whole of the difference.
 ones — they charge when wounded rather than fleeing." No third temperament is
 needed for that: the wounded rule already makes a hurt animal come for you.
 
-But the roster says it as a *ceratopsian* trait, and the built rule applies it
-to **every** animal — a generalisation of mine, from "there is no such thing as
-a harmless animal once it is bleeding." Both readings are defensible and they
-are not the same game. Universal, a wounded Stegosaurus is as dangerous as a
-wounded Triceratops and the hunter's careless shot is always a mistake.
-Per-species, the ceratopsians are the ones you must not wound and the ordering
-has teeth. **Which it should be is Andrew's call**; it is one flag on
-`Species`, so it is cheap either way.
+But the roster says it as a *ceratopsian* trait, and the built rule applied it
+to **every** animal. **Settled by Andrew 2026-12-04:** by size — anything
+larger than a polar bear fights back if it can see you, anything smaller runs.
+See "A wounded animal is a dangerous animal". Every species on the island
+today is well over the line, so all four fight back.
 
 **The silhouette is the readability requirement, and one number produces it.**
 DESIGN.md asks for a carnivore recognisable on sight at 150 m, and at that
@@ -1517,6 +1527,18 @@ choice of route starts to include which trees are near.
 player falls, so a climb that was a mistake is a mistake they watch arriving
 rather than one that simply happens. And it should be slower than a bite —
 being shaken out is a losing position, not an instant death.
+
+**As built (2026-12-04).** `E` climbs any tree within 2.5 m that is tall
+enough, and `E` climbs down. The climb takes **3 s** and is the exposed part:
+a bite reaches whoever it can reach on the way up. **Perched at 6 m, nothing
+bites** — above an Allosaurus's reach by construction, and a test pins that.
+Anything that came for the hunter **stands at the trunk**. Under **12 m** long
+it cannot shake the tree: it waits **25 s**, gives up and **ignores the hunter
+for 60 s**, long enough to wander off — without that, a tree would be a prison
+the player could never leave. At 12 m and over (the Tyrannosaurus) it
+**shakes**: the tree sways harder for **4 s**, the HUD says so, and the hunter
+falls at its feet, **10 health down and stunned for 1.5 s**. All of those are
+sliders. `--climb-test` runs both halves on one tree.
 
 #### Water as an escape route
 

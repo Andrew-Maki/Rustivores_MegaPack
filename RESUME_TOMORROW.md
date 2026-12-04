@@ -3,23 +3,33 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-04**. Two things landed, both in M3:
+Last session: **2026-12-04**. Four things landed, all in M3:
 
 - **Herds scatter up to 500 m on an attack and regroup slowly** — the oldest
   unbuilt rule on the list. Verify with `cargo run -- --scatter-test`. See
   "The scatter on an attack" in section 3.
 - **Rival carnivores fight or part, per Andrew 2026-12-04:** same species,
   seen or smelled within 50 m, 40% of pairs fight, 65% for T. rex and larger.
+- **Tree climbing.** `E` to climb, nothing bites the perch, an Allosaurus
+  waits and gives up, a Tyrannosaurus shakes you out. `--climb-test`.
+- **Wounded animals fight back by size**, Andrew 2026-12-04: larger than a
+  polar bear and it can *see* you, it comes; smaller, it runs.
+
+Andrew also closed the last two open questions and the audio item that day:
+the Stegosaurus being slower than a sprint **is correct**, and he has **heard
+the audio** — footsteps, fading at the peaks as intended, and a Tyrannosaurus
+calling.
 
 Andrew's steer the same day, worth keeping in front of everything: **"perfection
 is the enemy of progress. Game play is more important than aesthetics."** A
 terrain edge case in the scatter (animals boxed into a bowl) was accepted and
 recorded rather than chased.
 
-**Pick up here:** **tree climbing**, specified and not built (large dinos
-shake you out); carcass visuals, which are currently just a position. After
-that: weapons and the tranquiliser, the corner minimap and the radar assist,
-extraction.
+**Pick up here:** **weapons and the tranquiliser** — the next large piece, and
+two built rules are waiting on it (gunfire pulling predators in, and the whole
+trophy/armoury progression). Carcass visuals and the carnivore's toothed jaw
+are small readability items that can go before or after. Then the corner
+minimap and radar assist, and extraction.
 
 Previous session, **2026-12-03**, closed **M1 and M2**: the island, the dev
 tuning panel, randomised volcanoes or lakes, lethal lava, four procedural
@@ -27,9 +37,9 @@ dinosaurs, wind, perception, behaviour and steering, and audio. M3 began the
 same day with attacks, predation, feeding, carnivore fights and a mixed roster
 of 3 Allosaurus, 1 Tyrannosaurus, 9 Stegosaurus and 5 Triceratops.
 
-**One thing wants your ears before anything else, though.** The audio has
-never been heard — see section 3. Put speakers on, walk from the sheltered
-interior up to a ridge, and listen to the wind rise.
+**The audio has been heard** (Andrew, 2026-12-04): footsteps, fading at the
+peaks as intended, and a Tyrannosaurus call. Whether the synthesised sounds
+are *good* is a polish question for later, not a blocker.
 
 **Before touching perception or behaviour, run both self-tests** and read the
 two notes in section 3 about what they caught: an inverted scent vector that
@@ -103,6 +113,8 @@ Local commits on `main`:
 | `b22beea` | Log the carnivore-combat commit and set tomorrow's breakpoint |
 | `fd8a60d` | Herds scatter up to 500 m on an attack and regroup slowly; `--scatter-test` |
 | `78188be` | Rivals fight or part: 40% of pairs, 65% for T. rex and larger, within 50 m |
+| `377ac2e` | Record the attack scatter and the rival-fight rule |
+| `fc6b25b` | Tree climbing; wounded animals fight back by size, on sight |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -143,11 +155,12 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**82** tests — 9 on island generation and its coast field, 13 on the creature's
+**87** tests — 9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
-wind, 8 on perception, 22 on behaviour, predation, carnivore fights, rival
-noticing and the attack scatter, 5 on steering, 3 on the player's gaits, 7 on
-synthesised audio and the mix, and 4 on how the benchmark decides a run passed.
+wind, 8 on perception, 24 on behaviour, predation, carnivore fights, rival
+noticing, the attack scatter, the wounded rule and the tree, 5 on steering, 6
+on the player's gaits and climbing, 7 on synthesised audio and the mix, and 4
+on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -188,6 +201,7 @@ cargo run -- --attack-test     # close, warn, charge, bite, until dead
 cargo run -- --predation-test  # the kill loop: carnivores against the herd
 cargo run -- --clash-test      # carnivores against each other: fights, retreat, rank
 cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
+cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -646,6 +660,31 @@ a pure function and carries the whole cycle; read it first.
 - **Also fixed:** a committed flight used to run from the hunter's last known
   position rather than from what it fled (`Behaviour::fled_from`).
 
+### Up a tree
+
+Built 2026-12-04; rules and numbers in DESIGN.md, "Climbing a tree — as
+built". What matters for picking it up:
+
+- **`player/climb.rs` owns the player while climbing.** `Climb::advance` is
+  the pure state machine (Ground → Climbing → Perched → Descending) and is
+  where to start. `movement` stands down whenever `Climb::holds_the_player()`,
+  which includes lying stunned after a fall.
+- **Trees are a `Trees` resource built at scatter time**, plus a `Tree`
+  component on each trunk. **A palm's crown is now a child of its trunk** so
+  the shake sways the whole tree; a screenshot confirmed crowns still sit on
+  trunks.
+- **`HunterSignals::treed`** is how the animals know. `strike_the_hunter`
+  returns early on it; `choose` scores `Act::Besiege` (9.5) at the trunk.
+- **Losing interest is `Behaviour::ignoring_hunter_for`**: while it runs, the
+  animal is handed blank senses and an absent hunter, so every rule behaves as
+  if it never noticed. Cancelled if the hunter comes down and walks within
+  the warning distance.
+- **`--climb-test`** runs an Allosaurus (comes, waits, gives up, leaves) then a
+  Tyrannosaurus (comes, shakes, tree sways, hunter falls) on one tree, with
+  the wait cut to 10 s.
+- **Not built:** climbing makes no noise (the climb is vertical, and noise is
+  measured from horizontal speed); trees still do not block sight.
+
 ### A mixed roster, which was a refactor and not a feature
 
 Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
@@ -829,7 +868,7 @@ not as a queue to work through:
    to stand in, but there is no visual or audio feedback for burning beyond a
    HUD line.
 6. ~~**No audio at all yet.**~~ Built 2026-12-03, buses included — but
-   **nobody has heard it**. See section 3.
+   **nobody has heard it**. See section 3. *Heard by Andrew 2026-12-04.*
 
 Dev panel limitations, all deliberate:
 
@@ -959,35 +998,23 @@ attacks, predation, feeding, a four-species mixed roster, and carnivores that
 fight and prey on each other. The simulation side of the island is largely
 there. What is left in M3 is mostly the *player's* side of it.
 
-Two things want Andrew before they want code, and both are quick:
-
-- **Listen to the audio.** It has never been heard by anyone. Put speakers on,
-  walk from the sheltered interior up to a ridge. This has been the top of
-  this list for a while and it is the only item in the project that cannot be
-  checked by a test or a screenshot.
-- **Two open questions are his calls, not mine**: whether fighting back when
-  wounded is universal or a ceratopsian trait (open question 9), and whether
-  the Stegosaurus being marginally slower than a sprint is intended (open
-  question 10). Both are one number or one flag.
+Nothing is waiting on Andrew as of 2026-12-04: the audio has been heard and
+open questions 9 and 10 are answered (see section 6).
 
 Then, in the order they unblock each other:
 
 1. ~~**The 500 m herd scatter on attack, and the slow regroup.**~~ **Done
    2026-12-04** — see section 3.
-2. **Tree climbing**, Andrew 2026-12-03: "a hunter can climb a tree to escape
-   but large dinos can shake the tree and make you fall out." Specified, not
-   started. It is the trophy hunter's only answer besides terrain, so it is
-   worth more than its size.
-3. **Carcass visuals.** A carcass is currently a position and nothing else,
+2. ~~**Tree climbing.**~~ **Done 2026-12-04** — see "Up a tree" in section 3.
+3. **Weapons and the tranquiliser** — now the next large piece. Two built
+   rules are waiting on them: gunfire pulling predators in (the other half of
+   why two carnivores meet), and the whole trophy/armoury progression. Nothing
+   is blocked on design — DESIGN.md specifies all of it.
+4. **Carcass visuals.** A carcass is currently a position and nothing else,
    which leaves the most valuable piece of information in the simulation
-   invisible — and now that carnivores kill each other there are more of them.
-4. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
+   invisible. Small; readability.
+5. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
    skull and jaw are already separate parts with a joint).
-
-**Weapons are the next large piece after that**, and worth noting because two
-built rules are waiting on them: gunfire pulling predators in (which is the
-other half of why two carnivores meet), and the whole trophy/armoury
-progression. Nothing is blocked on design — DESIGN.md specifies all of it.
 
 **Visual work is deliberately not on this list.** Recorded in DESIGN.md: the
 first release is gated on the game playing, not on how it looks, and art gets
@@ -1402,26 +1429,15 @@ Still genuinely open:
    either option that was on the table: a lake does not stop one, the ocean
    does but carries a 1-in-5 chance of being eaten. See item 25.
 
-9. **Is fighting back when wounded universal, or a ceratopsian trait?**
-   Opened by the Triceratops on 2026-12-03. DESIGN.md's island roster says the
-   ceratopsians "charge when wounded rather than fleeing", as something that
-   distinguishes them; the built rule makes **every** wounded animal come for
-   you, generalising "there is no such thing as a harmless animal once it is
-   bleeding." Both are defensible and they are different games — universal
-   makes any careless shot a mistake, per-species makes the ceratopsians the
-   ones you must not wound and gives the difficulty ordering teeth. One flag
-   on `Species` either way. **Andrew's call.**
-10. **A Stegosaurus is marginally slower than the player's sprint** — 7.5
-    against 8.0 m/s — so it is the one animal that can, in principle, be run
-    down. Found by the roster playability test rather than by playing. It may
-    well be right: it is the easy end of the ordering, and gaining 0.5 m/s
-    means closing 100 m of flight distance takes minutes, so it is not
-    actually a footrace win. Recorded because it is the kind of thing that
-    should be a decision rather than a leftover. The test now holds
-    herbivores to within a tenth of a sprint rather than above it.
+9. ~~**Is fighting back when wounded universal, or a ceratopsian trait?**~~
+   **Answered 2026-12-04: neither — size.** Andrew: "any wounded animal larger
+   than a polar bear should fight back if it can see it's attacker." So the
+   polar-bear line from the hit scale decides, smaller wounded animals run,
+   and it takes **sight**, not see-or-smell. Built (`larger_than_a_polar_bear`
+   in `creatures/mod.rs`); all four current species are over the line.
+10. ~~**A Stegosaurus is marginally slower than the player's sprint.**~~
+    **Answered 2026-12-04: correct as is** — "stego slower than sprint is
+    correct." 7.5 against 8.0 m/s stays.
 
-So the design questions are **closed** bar those two, both of which are
-numbers Andrew may want to overrule rather than gaps in the spec. The one
-assumption that was outstanding — the ocean roll re-arming on dry land — is
-confirmed. What is otherwise open from here is implementation detail and
-tuning.
+**Every design question is now closed.** What is open from here is
+implementation detail and tuning.
