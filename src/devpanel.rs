@@ -60,6 +60,7 @@ struct PlayerPanel<'w> {
     climb: ResMut<'w, crate::player::ClimbParams>,
     hunt: ResMut<'w, crate::weapons::Hunt>,
     weapons: ResMut<'w, crate::weapons::WeaponParams>,
+    session: ResMut<'w, crate::session::SessionParams>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -2007,6 +2008,56 @@ fn panel_ui(
                     "hit allowance",
                     "× body",
                 );
+
+                ui.add_space(4.0);
+                ui.label(
+                    "the hunt: E at the obelisk calls the ship; survive, then stand in the \
+                     beam. Over your head in the sea, the hunter swims and may be taken.",
+                );
+                let hunt_rules = &mut *movement.session;
+                slide(
+                    ui,
+                    &mut hunt_rules.call_seconds,
+                    1.0..=120.0,
+                    "survive after the call",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.call_reach,
+                    1.0..=20.0,
+                    "call from within",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.beam_radius,
+                    1.0..=30.0,
+                    "beam radius",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.beam_seconds,
+                    0.5..=15.0,
+                    "beam lift takes",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.ship_height,
+                    10.0..=120.0,
+                    "ship hovers at",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.marine_chance,
+                    0.0..=1.0,
+                    "chance the sea takes you",
+                    "",
+                );
+                slide(ui, &mut human.swim_speed, 0.2..=6.0, "swim speed", " m/s");
 
                 ui.add_space(4.0);
                 slide(ui, &mut human.max_health, 10.0..=500.0, "max health", "");

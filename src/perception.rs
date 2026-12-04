@@ -329,9 +329,13 @@ fn measure_hunter(
     field: Res<Heightfield>,
     terrain: Res<TerrainParams>,
     climb: Res<crate::player::Climb>,
+    session: Res<crate::session::Session>,
     player: Option<Single<&Transform, With<Player>>>,
 ) {
-    let Some(player) = player else {
+    // A hunt that is over has no hunter in it: dead, or beamed up. Every
+    // animal forgets them at once, which is also what stops a predator
+    // chewing on the summary screen.
+    let Some(player) = player.filter(|_| !session.over()) else {
         signals.present = false;
         return;
     };

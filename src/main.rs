@@ -10,6 +10,7 @@ mod devtools;
 mod hud;
 mod perception;
 mod player;
+mod session;
 mod settings;
 mod util;
 mod weapons;
@@ -85,6 +86,7 @@ fn main() {
             creatures::CreaturesPlugin,
             perception::PerceptionPlugin,
             weapons::WeaponsPlugin,
+            session::SessionPlugin,
             audio::GameAudioPlugin,
             hud::HudPlugin,
             devtools::DevToolsPlugin,

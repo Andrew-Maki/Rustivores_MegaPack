@@ -12,6 +12,7 @@ use bevy::render::renderer::RenderAdapterInfo;
 use crate::perception::HunterSignals;
 use crate::player::climb::ClimbState;
 use crate::player::{Climb, ClimbParams, Player, PlayerParams, PlayerVitals};
+use crate::session::{Extraction, Session};
 use crate::weapons::{Armoury, Hunt, WeaponParams};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::terrain::surface_name;
@@ -85,6 +86,7 @@ fn update_hud(
     climb: Res<Climb>,
     climb_params: Res<ClimbParams>,
     weapons: (Res<Hunt>, Res<Armoury>, Res<WeaponParams>),
+    session: Res<Session>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
@@ -99,6 +101,7 @@ fn update_hud(
         fps, adapter.name, adapter.device_type, adapter.backend
     );
 
+    let swimming = player.as_ref().is_some_and(|it| it.1.swimming);
     if let Some(player) = player {
         let (transform, player) = *player;
         let p = transform.translation;
@@ -237,10 +240,53 @@ fn update_hud(
         out.push('\n');
     }
 
+    // The hunt itself: what is being hunted, how the pickup is going, and the
+    // last thing the island said. The quarry stays on screen because the
+    // reassignment messages only make sense beside it.
+    if let Some(name) = &session.quarry {
+        out.push_str(&format!(
+            "quarry: {name} — {} on the island\n",
+            session.quarry_alive.unwrap_or(0)
+        ));
+    } else if session.survival_run {
+        out.push_str("no quarry left — get to the obelisk\n");
+    }
+    match session.extraction {
+        Extraction::Idle => {}
+        Extraction::Called { left } => {
+            out.push_str(&format!("PICKUP INBOUND — survive {left:.0} s\n"))
+        }
+        Extraction::Waiting => out.push_str("THE SHIP IS OVERHEAD — get into the beam\n"),
+        Extraction::Beaming { .. } => out.push_str("in the beam\n"),
+    }
+    if swimming {
+        out.push_str("SWIMMING — slow, and no shooting\n");
+    }
+    if let Some((text, age)) = &session.message
+        && *age < 6.0
+    {
+        out.push_str(text);
+        out.push('\n');
+    }
+
     out.push_str(
         "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   E climb   \
          LMB fire   R reload   Tab switch hunt   F1 dev panel   Esc release mouse",
     );
 
-    hud.into_inner().0 = out;
+    hud.into_inner().0 = glyph_safe(&out);
+}
+
+/// Swap out characters Bevy's default font cannot draw.
+///
+/// It has no em-dash, middle dot or degree sign, and draws a replacement box
+/// for each — which a screenshot of the hunt-over screen caught, after the
+/// degree sign had already been caught once by hand. Applied where text meets
+/// the screen rather than at every place a message is written, so a new
+/// message cannot reintroduce it.
+pub fn glyph_safe(text: &str) -> String {
+    text.replace('—', "-")
+        .replace('·', "|")
+        .replace('°', " deg")
+        .replace('×', "x")
 }

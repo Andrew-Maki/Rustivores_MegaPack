@@ -153,6 +153,9 @@ impl Climb {
         self.stunned_for = params.stunned_seconds;
         self.fell_for = 0.0;
         vitals.health -= params.fall_damage;
+        if vitals.health <= 0.0 {
+            vitals.killed_by = Some("killed by the fall".into());
+        }
         warn!(
             "Shaken out of the tree at {:.0}, {:.0} — on the ground, stunned, and it is right there",
             tree.base.x, tree.base.z,

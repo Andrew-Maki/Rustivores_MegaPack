@@ -1,0 +1,758 @@
+//! The hunt from drop to departure: how it ends, and what the player is after.
+//!
+//! DESIGN.md, "A hunt, start to finish", with Andrew's answers of 2026-12-04
+//! filling in the parts it left open:
+//!
+//! * **Death ends the hunt.** A summary, then `Enter` starts a fresh hunt on a
+//!   new island. No more respawning at the drop zone.
+//! * **Extraction is an obelisk at the drop zone with a call button.** Press
+//!   `E` at it, **survive fifteen seconds**, and a ship comes down and
+//!   tractor-beams you up — if you are standing in the beam.
+//! * **A trophy hunt names a random species** from the ones on the island, and
+//!   tells the hunter what it is. Capturing one offers a choice on the HUD:
+//!   `F` to finish there, or keep hunting, or walk to the obelisk.
+//! * **The quarry is not protected.** If something kills one of the species,
+//!   `Main Quarry died .. selecting new`; if none are left,
+//!   `No trophies available .. survival mode now`.
+//! * **Hunt and survive ends when the last predator is down**, wherever the
+//!   hunter is standing.
+//! * **Deep sea is a gamble.** Over your head in the sea — not a lake — the
+//!   hunter swims, slowly, and cannot shoot, and there is a **one in five**
+//!   chance of being taken by a marine predator, rolled once on going in and
+//!   re-armed on reaching dry land.
+
+use bevy::prelude::*;
+use serde::{Deserialize, Serialize};
+
+use crate::creatures::behaviour::Temperament;
+use crate::creatures::{Body, Creature, CreatureParams, Species};
+use crate::player::{Player, PlayerParams, PlayerVitals, UiFocus};
+use crate::util::{hash3, unit};
+use crate::weapons::{Armoury, Hunt, HuntType};
+use crate::world::WorldEntity;
+use crate::world::heightfield::{Heightfield, SEA_LEVEL, TerrainParams};
+use crate::world::terrain::DropZone;
+
+/// Session tunables, for the dev panel.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct SessionParams {
+    /// How close to the obelisk the call button can be pressed from.
+    pub call_reach: f32,
+    /// Andrew: "survive 15 more seconds" after the call.
+    pub call_seconds: f32,
+    /// How wide the tractor beam is on the ground.
+    pub beam_radius: f32,
+    /// How long the lift takes once the hunter is in it.
+    pub beam_seconds: f32,
+    /// How high the ship hovers while the beam is on.
+    pub ship_height: f32,
+    /// DESIGN.md: one in five.
+    pub marine_chance: f32,
+}
+
+impl Default for SessionParams {
+    fn default() -> Self {
+        Self {
+            call_reach: 4.0,
+            call_seconds: 15.0,
+            beam_radius: 7.0,
+            beam_seconds: 3.0,
+            ship_height: 28.0,
+            marine_chance: 0.2,
+        }
+    }
+}
+
+/// How a hunt ended.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Ending {
+    /// Killed, and by what.
+    Died(String),
+    /// Beamed up from the obelisk.
+    Extracted,
+    /// Chose to finish on the spot after capturing the quarry.
+    Finished,
+    /// Hunt and survive, with no predator left alive.
+    IslandCleared,
+}
+
+impl Ending {
+    pub fn title(&self) -> String {
+        match self {
+            Ending::Died(cause) => format!("KILLED — {cause}"),
+            Ending::Extracted => "EXTRACTED".into(),
+            Ending::Finished => "HUNT FINISHED — trophy taken".into(),
+            Ending::IslandCleared => "ISLAND CLEARED — nothing left to survive".into(),
+        }
+    }
+}
+
+/// Where the pickup is.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Extraction {
+    #[default]
+    Idle,
+    /// Called; the ship is coming down. Survive this long.
+    Called { left: f32 },
+    /// The ship is overhead and the beam is on. Step into it.
+    Waiting,
+    /// In the beam, going up. `t` 0 to 1.
+    Beaming { t: f32 },
+}
+
+/// This hunt.
+#[derive(Resource, Default)]
+pub struct Session {
+    pub ending: Option<Ending>,
+    /// The species a trophy hunt is after. `None` on a survival hunt, or once
+    /// the species is gone.
+    pub quarry: Option<String>,
+    /// The trophy hunt lost its quarry and became a walk to extraction.
+    pub survival_run: bool,
+    pub extraction: Extraction,
+    /// Seconds this hunt has lasted.
+    pub elapsed: f32,
+    /// A line for the HUD, and how long it has been showing.
+    pub message: Option<(String, f32)>,
+    /// Seconds left on the "quarry captured — F to finish" prompt.
+    pub prompt_for: f32,
+    /// Living animals of the quarry species and captures of it, last frame —
+    /// so a drop in one can be told from a rise in the other.
+    pub quarry_alive: Option<usize>,
+    pub quarry_captured: usize,
+    /// Whether predators have ever been seen alive this hunt, so "the last one
+    /// is dead" is not declared before the herd has spawned.
+    pub saw_predators: bool,
+    /// The sea roll is armed: the next time the hunter goes over their head in
+    /// the sea, roll. Re-armed on dry land.
+    pub sea_armed: bool,
+    /// Rolls made, for seeding the next one.
+    pub sea_rolls: u32,
+}
+
+impl Session {
+    pub fn over(&self) -> bool {
+        self.ending.is_some()
+    }
+
+    fn say(&mut self, text: impl Into<String>) {
+        let text = text.into();
+        info!("{text}");
+        self.message = Some((text, 0.0));
+    }
+}
+
+/// Start a fresh hunt on a new island. `Enter` on the summary writes it, and
+/// so can a test.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct NewHunt;
+
+/// The obelisk at the drop zone: where the hunt starts and where it ends.
+#[derive(Component)]
+pub struct Obelisk;
+
+/// The pickup.
+#[derive(Component)]
+pub struct Ship;
+
+/// Its beam.
+#[derive(Component)]
+pub struct Beam;
+
+/// The hunt-over screen.
+#[derive(Component)]
+struct Summary;
+
+pub struct SessionPlugin;
+
+impl Plugin for SessionPlugin {
+    fn build(&self, app: &mut App) {
+        app.init_resource::<SessionParams>()
+            .insert_resource(Session {
+                sea_armed: true,
+                ..default()
+            })
+            .add_message::<NewHunt>()
+            .add_systems(
+                Update,
+                (
+                    raise_the_obelisk,
+                    follow_the_quarry,
+                    count_the_predators,
+                    roll_for_the_sea,
+                    call_the_ship,
+                    fly_the_ship,
+                    end_on_death,
+                    show_the_summary,
+                    start_a_new_hunt,
+                )
+                    .chain()
+                    .after(crate::creatures::Deciding),
+            );
+    }
+}
+
+/// Where the obelisk stands, beside the drop zone rather than on it so the
+/// hunter does not arrive inside it.
+pub fn obelisk_site(drop_zone: Vec3) -> Vec2 {
+    drop_zone.xz() + Vec2::new(5.0, 0.0)
+}
+
+/// Put an obelisk up whenever an island is built. It carries `WorldEntity`, so
+/// a rebuild takes it down with everything else.
+fn raise_the_obelisk(
+    mut commands: Commands,
+    drop_zone: Res<DropZone>,
+    field: Res<Heightfield>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+) {
+    if !drop_zone.is_changed() {
+        return;
+    }
+    let site = obelisk_site(drop_zone.0);
+    let ground = field.height_at(site.x, site.y);
+    let stone = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.12, 0.12, 0.14),
+        perceptual_roughness: 0.4,
+        metallic: 0.3,
+        ..default()
+    });
+    // A glowing cap, because the obelisk is the one place on the island the
+    // hunter has to be able to find again, and it has to read from a
+    // distance and at dusk.
+    let glow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.2, 0.9, 1.0),
+        emissive: LinearRgba::rgb(2.0, 9.0, 12.0),
+        ..default()
+    });
+    commands
+        .spawn((
+            Mesh3d(meshes.add(Cuboid::new(1.4, 9.0, 1.4))),
+            MeshMaterial3d(stone),
+            Transform::from_xyz(site.x, ground + 4.0, site.y),
+            Obelisk,
+            WorldEntity,
+        ))
+        .with_child((
+            Mesh3d(meshes.add(Cuboid::new(0.9, 0.9, 0.9))),
+            MeshMaterial3d(glow),
+            Transform::from_xyz(0.0, 5.0, 0.0)
+                .with_rotation(Quat::from_rotation_y(0.785) * Quat::from_rotation_x(0.6)),
+        ));
+}
+
+/// The trophy quarry: chosen, announced, watched.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the quarry reads the hunt, the roster, the finish key and every \
+              animal alive or down"
+)]
+fn follow_the_quarry(
+    time: Res<Time>,
+    hunt: Res<Hunt>,
+    roster: Res<CreatureParams>,
+    keys: Res<ButtonInput<KeyCode>>,
+    focus: Res<UiFocus>,
+    mut session: ResMut<Session>,
+    living: Query<&Species, With<Creature>>,
+    bodies: Query<(&Species, &Body)>,
+) {
+    let dt = time.delta_secs();
+    if let Some((_, age)) = &mut session.message {
+        *age += dt;
+    }
+    session.prompt_for = (session.prompt_for - dt).max(0.0);
+    if session.over() {
+        return;
+    }
+    session.elapsed += dt;
+
+    if hunt.kind != HuntType::Trophy {
+        // A survival hunt has no quarry — including one switched to from a
+        // trophy hunt, which the first version left showing a stale one.
+        session.quarry = None;
+        session.quarry_alive = None;
+        return;
+    }
+    if session.survival_run {
+        return;
+    }
+
+    // Choose, once there is something to choose from: a random species from
+    // those actually on the island. Andrew: "random species, tell the hunter
+    // what it is."
+    if session.quarry.is_none() {
+        let present: Vec<&str> = roster
+            .roster
+            .iter()
+            .filter(|it| it.count > 0)
+            .map(|it| it.species.name.as_str())
+            .filter(|name| living.iter().any(|it| it.name == *name))
+            .collect();
+        if present.is_empty() {
+            return;
+        }
+        let pick = (unit(hash3(clock_seed(), 0x0A44_7777, 1)) * present.len() as f32) as usize;
+        let name = present[pick.min(present.len() - 1)].to_string();
+        let count = living.iter().filter(|it| it.name == name).count();
+        session.say(format!(
+            "Your quarry is the {name}. {count} on the island — tranquilise one."
+        ));
+        session.quarry = Some(name);
+        session.quarry_alive = Some(count);
+        session.quarry_captured = 0;
+        return;
+    }
+
+    let Some(name) = session.quarry.clone() else {
+        return;
+    };
+    let alive = living.iter().filter(|it| it.name == name).count();
+    let captured = bodies
+        .iter()
+        .filter(|(species, body)| species.name == name && body.captured)
+        .count();
+
+    if captured > session.quarry_captured {
+        session.say(format!(
+            "QUARRY CAPTURED — a {name}. F to finish the hunt here, or keep hunting, \
+             or walk to the obelisk."
+        ));
+        session.prompt_for = 12.0;
+    } else if let Some(before) = session.quarry_alive
+        && alive < before
+    {
+        // One of the quarry died, and not by the dart.
+        if alive > 0 {
+            session.say("Main Quarry died .. selecting new");
+        } else if captured == 0 {
+            session.say("No trophies available .. survival mode now");
+            session.survival_run = true;
+        }
+    }
+    session.quarry_alive = Some(alive);
+    session.quarry_captured = captured;
+
+    if session.prompt_for > 0.0 && !focus.keyboard && keys.just_pressed(KeyCode::KeyF) {
+        session.ending = Some(Ending::Finished);
+    }
+}
+
+/// Hunt and survive: over when the last predator is down.
+fn count_the_predators(
+    hunt: Res<Hunt>,
+    mut session: ResMut<Session>,
+    living: Query<&Species, With<Creature>>,
+) {
+    if session.over() || hunt.kind != HuntType::Survival {
+        return;
+    }
+    let predators = living
+        .iter()
+        .filter(|it| it.temperament == Temperament::Dangerous)
+        .count();
+    if predators > 0 {
+        session.saw_predators = true;
+    } else if session.saw_predators {
+        session.say("The last predator is down.");
+        session.ending = Some(Ending::IslandCleared);
+    }
+}
+
+/// Over your head in the sea: one roll, re-armed on dry land.
+fn roll_for_the_sea(
+    params: Res<SessionParams>,
+    field: Res<Heightfield>,
+    mut session: ResMut<Session>,
+    mut vitals: ResMut<PlayerVitals>,
+    player: Single<(&Transform, &Player)>,
+) {
+    let (transform, player) = *player;
+    if session.over() || player.noclip {
+        return;
+    }
+    let at = transform.translation;
+    if field.height_at(at.x, at.z) > SEA_LEVEL {
+        session.sea_armed = true;
+        return;
+    }
+    if !player.swimming || !session.sea_armed || in_a_lake(&field, at.xz()) {
+        return;
+    }
+    session.sea_armed = false;
+    session.sea_rolls += 1;
+    let roll = unit(hash3(clock_seed(), session.sea_rolls, 0x5EA5));
+    if roll < params.marine_chance {
+        // DESIGN.md: period-correct, named in the message, no model needed.
+        let taker = if roll < params.marine_chance * 0.5 {
+            "Mosasaurus"
+        } else {
+            "Cretoxyrhina"
+        };
+        warn!("Taken by a {taker} in deep water");
+        vitals.health = 0.0;
+        vitals.killed_by = Some(format!("taken by a {taker} in deep water"));
+    } else {
+        session.say("Deep water. Something large passed underneath, and kept going.");
+    }
+}
+
+/// Whether a point is in the lake rather than the sea.
+pub fn in_a_lake(field: &Heightfield, at: Vec2) -> bool {
+    field
+        .lake()
+        .is_some_and(|lake| lake.center.distance(at) <= lake.radius)
+}
+
+/// `E` at the obelisk calls the pickup.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a call needs the key, the obelisk, the hunter and the numbers, \
+              and spawns the ship"
+)]
+fn call_the_ship(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    focus: Res<UiFocus>,
+    params: Res<SessionParams>,
+    mut session: ResMut<Session>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
+    obelisk: Option<Single<&Transform, With<Obelisk>>>,
+    player: Single<&Transform, With<Player>>,
+) {
+    let Some(obelisk) = obelisk else {
+        return;
+    };
+    if session.over() || session.extraction != Extraction::Idle {
+        return;
+    }
+    let near = obelisk.translation.xz().distance(player.translation.xz()) <= params.call_reach;
+    if !(near && !focus.keyboard && keys.just_pressed(KeyCode::KeyE)) {
+        return;
+    }
+    call(
+        &mut commands,
+        &mut meshes,
+        &mut materials,
+        &params,
+        &mut session,
+        obelisk.translation,
+    );
+}
+
+/// Call the pickup. Shared with the self-test, which presses the button
+/// without a keyboard.
+pub fn call(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    params: &SessionParams,
+    session: &mut Session,
+    obelisk: Vec3,
+) {
+    session.extraction = Extraction::Called {
+        left: params.call_seconds,
+    };
+    session.say(format!(
+        "Pickup called. Survive {:.0} seconds, then get into the beam.",
+        params.call_seconds
+    ));
+    let hull = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.55, 0.58, 0.62),
+        metallic: 0.8,
+        perceptual_roughness: 0.3,
+        ..default()
+    });
+    let ring = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.3, 1.0, 0.8),
+        emissive: LinearRgba::rgb(3.0, 14.0, 10.0),
+        ..default()
+    });
+    let beam = materials.add(StandardMaterial {
+        base_color: Color::srgba(0.4, 1.0, 0.9, 0.22),
+        emissive: LinearRgba::rgb(0.6, 2.5, 2.0),
+        alpha_mode: AlphaMode::Blend,
+        unlit: true,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    // Starts high and comes down over the wait, so the countdown is visible
+    // in the sky as well as on the HUD.
+    commands
+        .spawn((
+            Mesh3d(meshes.add(Cylinder::new(9.0, 2.2))),
+            MeshMaterial3d(hull),
+            Transform::from_translation(obelisk + Vec3::Y * 400.0),
+            Ship,
+            WorldEntity,
+        ))
+        .with_children(|ship| {
+            ship.spawn((
+                Mesh3d(meshes.add(Torus::new(8.0, 9.6))),
+                MeshMaterial3d(ring),
+                Transform::from_xyz(0.0, -1.2, 0.0),
+            ));
+            ship.spawn((
+                Mesh3d(meshes.add(Cylinder::new(params.beam_radius, 1.0))),
+                MeshMaterial3d(beam),
+                // Sized each frame to reach the ground; hidden until it is on.
+                Transform::from_xyz(0.0, -1.0, 0.0),
+                Visibility::Hidden,
+                Beam,
+            ));
+        });
+}
+
+/// The four transforms the pickup touches, kept provably apart so Bevy can
+/// hand out the mutable ones together.
+type ObeliskOnly = (With<Obelisk>, Without<Ship>, Without<Beam>, Without<Player>);
+type ShipOnly = (With<Ship>, Without<Beam>, Without<Player>);
+type BeamOnly = (With<Beam>, Without<Ship>, Without<Player>);
+type HunterOnly = (Without<Ship>, Without<Beam>);
+
+/// The ship's descent, the beam, and the lift.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the pickup moves the ship, the beam and the hunter, and judges \
+              against the ground and the clock"
+)]
+fn fly_the_ship(
+    time: Res<Time>,
+    params: Res<SessionParams>,
+    field: Res<Heightfield>,
+    mut session: ResMut<Session>,
+    obelisk: Option<Single<&Transform, ObeliskOnly>>,
+    mut ship: Query<&mut Transform, ShipOnly>,
+    mut beam: Query<(&mut Transform, &mut Visibility), BeamOnly>,
+    player: Single<(&mut Transform, &mut Player), HunterOnly>,
+) {
+    let Some(obelisk) = obelisk else {
+        return;
+    };
+    let dt = time.delta_secs();
+    let site = obelisk.translation;
+    let ground = field.height_at(site.x, site.z);
+    let hover = ground + params.ship_height;
+    let (mut hunter, mut hunter_state) = player.into_inner();
+    let in_beam = hunter.translation.xz().distance(site.xz()) <= params.beam_radius;
+
+    let next = match session.extraction {
+        Extraction::Idle => return,
+        Extraction::Called { left } => {
+            let left = left - dt;
+            if let Ok(mut ship) = ship.single_mut() {
+                let progress = 1.0 - (left / params.call_seconds.max(0.1)).clamp(0.0, 1.0);
+                ship.translation.y =
+                    hover + (400.0 - params.ship_height) * (1.0 - progress).powi(2);
+            }
+            if left <= 0.0 {
+                session.say("The ship is overhead. Get into the beam.");
+                Extraction::Waiting
+            } else {
+                Extraction::Called { left }
+            }
+        }
+        Extraction::Waiting => {
+            if in_beam && !session.over() {
+                session.say("In the beam.");
+                Extraction::Beaming { t: 0.0 }
+            } else {
+                Extraction::Waiting
+            }
+        }
+        Extraction::Beaming { t } => {
+            let t = t + dt / params.beam_seconds.max(0.1);
+            // Up, and out of the reach of everything on the island.
+            hunter_state.noclip = true;
+            hunter.translation.y = ground + 1.75 + t * (params.ship_height - 3.0);
+            if t >= 1.0 {
+                if !session.over() {
+                    session.ending = Some(Ending::Extracted);
+                }
+                Extraction::Beaming { t: 1.0 }
+            } else {
+                Extraction::Beaming { t }
+            }
+        }
+    };
+    session.extraction = next;
+
+    let beam_on = matches!(next, Extraction::Waiting | Extraction::Beaming { .. });
+    if let Ok((mut transform, mut visibility)) = beam.single_mut() {
+        *visibility = if beam_on {
+            Visibility::Visible
+        } else {
+            Visibility::Hidden
+        };
+        let reach = params.ship_height;
+        transform.scale = Vec3::new(1.0, reach, 1.0);
+        transform.translation.y = -reach * 0.5;
+    }
+}
+
+/// Death ends the hunt — any death, by teeth, lava or the sea.
+fn end_on_death(vitals: Res<PlayerVitals>, mut session: ResMut<Session>) {
+    if session.over() || vitals.health > 0.0 {
+        return;
+    }
+    let cause = vitals
+        .killed_by
+        .clone()
+        .unwrap_or_else(|| "killed".to_string());
+    session.ending = Some(Ending::Died(cause));
+}
+
+/// The hunt-over screen. Bevy UI, per the HUD decision: shipped UI is not
+/// egui.
+fn show_the_summary(
+    mut commands: Commands,
+    session: Res<Session>,
+    hunt: Res<Hunt>,
+    armoury: Res<Armoury>,
+    shown: Query<Entity, With<Summary>>,
+) {
+    let Some(ending) = &session.ending else {
+        return;
+    };
+    if !shown.is_empty() {
+        return;
+    }
+    info!("Hunt over: {}", ending.title());
+    let minutes = session.elapsed / 60.0;
+    let quarry = match (&session.quarry, hunt.kind) {
+        (Some(name), HuntType::Trophy) => format!("quarry: {name}\n"),
+        (None, HuntType::Trophy) if session.survival_run => {
+            "quarry: none left — it became a survival run\n".into()
+        }
+        _ => String::new(),
+    };
+    let text = format!(
+        "{}\n\n{}   ·   {:.1} minutes\n{quarry}kills {}   captures {}\n\nEnter — a new hunt on a new island",
+        ending.title(),
+        hunt.kind.name(),
+        minutes,
+        armoury.kills,
+        armoury.captures,
+    );
+    commands
+        .spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                justify_content: JustifyContent::Center,
+                align_items: AlignItems::Center,
+                ..default()
+            },
+            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
+            Summary,
+        ))
+        .with_child((
+            Text::new(crate::hud::glyph_safe(&text)),
+            TextFont {
+                font_size: FontSize::Px(28.0),
+                ..default()
+            },
+            TextColor(Color::srgb(0.95, 0.97, 1.0)),
+            TextLayout::justify(Justify::Center),
+        ));
+}
+
+/// `Enter` after a hunt: a new island, everything reset.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a new hunt resets the island, the hunter, the weapon, the climb \
+              and the session, and takes down the summary"
+)]
+fn start_a_new_hunt(
+    mut commands: Commands,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut requests: MessageReader<NewHunt>,
+    mut session: ResMut<Session>,
+    mut terrain: ResMut<TerrainParams>,
+    mut rebuild: ResMut<crate::world::WorldRebuild>,
+    mut vitals: ResMut<PlayerVitals>,
+    params: Res<PlayerParams>,
+    mut armoury: ResMut<Armoury>,
+    mut climb: ResMut<crate::player::Climb>,
+    summary: Query<Entity, With<Summary>>,
+    player: Single<&mut Player>,
+) {
+    let asked = requests.read().count() > 0;
+    if !(asked || (session.over() && keys.just_pressed(KeyCode::Enter))) {
+        return;
+    }
+    for entity in &summary {
+        commands.entity(entity).despawn();
+    }
+    terrain.seed = clock_seed();
+    rebuild.requested = true;
+    *vitals = PlayerVitals {
+        health: params.max_health,
+        ..default()
+    };
+    *armoury = Armoury::default();
+    *climb = crate::player::Climb::default();
+    *session = Session {
+        sea_armed: true,
+        ..default()
+    };
+    player.into_inner().noclip = false;
+    info!("A new hunt, on island {}", terrain.seed);
+}
+
+/// A seed from the clock: the new island, the quarry, the sea.
+fn clock_seed() -> u32 {
+    use std::time::{SystemTime, UNIX_EPOCH};
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.subsec_nanos() ^ d.as_secs() as u32)
+        .unwrap_or(0x5EED)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The lake does not count as the sea. DESIGN.md: "a lake does not save
+    /// you, the ocean might" — so the marine roll must never fire in a lake,
+    /// and the only way to know is to ask the one heightfield.
+    #[test]
+    fn a_lake_is_not_the_sea() {
+        // Seeds 2 and 3 roll no volcano, so they get a lake.
+        for seed in [2, 3] {
+            let field = Heightfield::generate(&TerrainParams { seed, ..default() });
+            let lake = field.lake().expect("a volcano-free island has a lake");
+            assert!(
+                in_a_lake(&field, lake.center),
+                "seed {seed}: the lake's centre"
+            );
+            assert!(
+                !in_a_lake(&field, Vec2::new(1400.0, 1400.0)),
+                "seed {seed}: the open sea is not the lake",
+            );
+        }
+    }
+
+    /// Every ending has something to say on the summary.
+    #[test]
+    fn every_ending_has_a_title() {
+        for ending in [
+            Ending::Died("killed by a Tyrannosaurus".into()),
+            Ending::Extracted,
+            Ending::Finished,
+            Ending::IslandCleared,
+        ] {
+            assert!(!ending.title().is_empty());
+        }
+        assert!(
+            Ending::Died("taken by a Mosasaurus".into())
+                .title()
+                .contains("Mosasaurus")
+        );
+    }
+}

@@ -553,8 +553,17 @@ pub fn notice_each_other(
     plume_cosine: f32,
     range: f32,
 ) -> bool {
-    if a.at.xz().distance(b.at.xz()) > range {
+    let apart = a.at.xz().distance(b.at.xz());
+    if apart > range {
         return false;
+    }
+    // Close enough to hear, feel and smell regardless of the wind or which
+    // way either is facing. `--clash-test` found the version without this:
+    // two Tyrannosaurus five metres apart, mid-fight at 54% health, both
+    // turned away from each other with the wind crosswise — so neither "saw"
+    // nor "smelled" the other, and they forgot the fight and walked off.
+    if apart <= CLOSE_QUARTERS {
+        return true;
     }
     let sees = |from: &Sighted, to: &Sighted| {
         let bearing = (to.at.xz() - from.at.xz()).normalize_or_zero();
@@ -566,6 +575,11 @@ pub fn notice_each_other(
     };
     sees(a, b) || sees(b, a) || smells(a, b) || smells(b, a)
 }
+
+/// Within this many metres two animals notice each other whatever their
+/// senses say: a ten-tonne animal at arm's length is not something you can
+/// fail to notice. About a large animal's own length.
+const CLOSE_QUARTERS: f32 = 15.0;
 
 /// Where an animal's eyes are and which way they point, for
 /// [`notice_each_other`].
@@ -1348,10 +1362,10 @@ pub fn strike_the_hunter(
                 vitals.health, player_params.max_health,
             );
         } else {
-            // DESIGN.md: "death ends the hunt". There is no lodge to return to
-            // until M5, so for now it reads as a death and a respawn, and the
-            // message says which it is meant to be.
+            // DESIGN.md: "death ends the hunt". The session puts up the
+            // summary; this records what did it.
             warn!("Killed by a {}. The hunt is over.", species.name);
+            vitals.killed_by = Some(format!("killed by a {}", species.name));
         }
 
         // One bite per frame, however many animals are in reach: being
@@ -3508,6 +3522,16 @@ mod tests {
             &field,
             &eye(0.0, -Vec2::X),
             &eye(30.0, Vec2::X),
+            crosswind,
+            plume,
+            params.rival_notice,
+        ));
+        // Back to back at 5 m, crosswind: close enough that it does not
+        // matter. The fight `--clash-test` saw forgotten mid-bite.
+        assert!(notice_each_other(
+            &field,
+            &eye(0.0, -Vec2::X),
+            &eye(5.0, Vec2::X),
             crosswind,
             plume,
             params.rival_notice,

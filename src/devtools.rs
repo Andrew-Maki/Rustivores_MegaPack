@@ -493,6 +493,30 @@ struct ShootTest {
 
 const SHOOT_TEST_PHASE_SECONDS: f32 = 20.0;
 
+/// `--session-test`: every way a hunt ends, and the quarry rules.
+///
+/// 1. **Hunt and survive** ends when the last predator is down.
+/// 2. **A trophy hunt** names a species; one of it killed by something else
+///    is a reassignment message, one captured is the finish prompt.
+/// 3. **The sea**: over your head with the chance at one, and the hunter is
+///    taken — death, which ends the hunt.
+/// 4. **Extraction**: the call, the ship overhead waiting for the hunter, the
+///    beam, and away. Photographed while waiting, and the summary after.
+///
+/// A new island between phases, through the same `NewHunt` the `Enter` key
+/// writes — so starting over is tested too. The pickup wait is cut to three
+/// seconds; that it is fifteen is a default, not a mechanism.
+#[derive(Resource, Default)]
+struct SessionTest {
+    phase: u8,
+    started: f32,
+    step: u8,
+    failures: Vec<String>,
+    seed_before: u32,
+}
+
+const SESSION_TEST_TIMEOUT: f32 = 25.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -517,6 +541,7 @@ pub fn is_automated() -> bool {
         "--scatter-test",
         "--climb-test",
         "--shoot-test",
+        "--session-test",
     ]
     .iter()
     .any(|flag| has_flag(flag))
@@ -1033,6 +1058,27 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<ShootTest>()
             .add_systems(Update, shoot_test.after(crate::creatures::Deciding));
+        }
+        if has("--session-test") {
+            app.insert_resource(CreatureParams {
+                roster: vec![
+                    Population {
+                        species: Species::allosaurus(),
+                        count: 1,
+                    },
+                    Population {
+                        species: Species::stegosaurus(),
+                        count: 3,
+                    },
+                    Population {
+                        species: Species::triceratops(),
+                        count: 3,
+                    },
+                ],
+                enabled: true,
+            })
+            .init_resource::<SessionTest>()
+            .add_systems(Update, session_test.after(crate::creatures::Deciding));
         }
         if has("--attack-test") {
             app.insert_resource(AttackTest {
@@ -1677,8 +1723,13 @@ fn clash_test(
     // A fight has to have actually cost somebody something. Everything else
     // this checks is downstream of that, so it is reported first and judged
     // hardest.
+    //
+    // Breaking off below half health is reported, not judged. Andrew,
+    // 2026-12-04, on a run where two Tyrannosaurus traded bites down to 54%
+    // and then walked away from each other: "they can fight and quit, that's
+    // acceptable." So a fight that ends early is a result, not a failure.
     let fought = state.lowest < 1.0;
-    let passed = fought && state.saw_a_retreat && state.saw_the_pecking_order;
+    let passed = fought && state.saw_the_pecking_order;
     info!(
         "--clash-test: {} — bites landed: {} (worst seen {:.0}% health), \
          broke off below {:.0}%: {}, smaller species ran: {}",
@@ -2499,6 +2550,387 @@ fn shoot_test(
     state.gunshots = 0;
 }
 
+/// Run every ending in turn. See [`SessionTest`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test drives the whole session: the hunt, the island, the \
+              hunter, the animals, the pickup and the camera"
+)]
+fn session_test(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    terrain: Res<TerrainParams>,
+    mut session: ResMut<crate::session::Session>,
+    mut session_params: ResMut<crate::session::SessionParams>,
+    mut hunt: ResMut<crate::weapons::Hunt>,
+    vitals: Res<PlayerVitals>,
+    mut assets: (ResMut<Assets<Mesh>>, ResMut<Assets<StandardMaterial>>),
+    mut new_hunt: MessageWriter<crate::session::NewHunt>,
+    mut exit: MessageWriter<AppExit>,
+    mut state: ResMut<SessionTest>,
+    mut animals: Query<(Entity, &Species, &mut Behaviour), With<Creature>>,
+    obelisk: Query<&Transform, (With<crate::session::Obelisk>, Without<Player>)>,
+    player: Single<(&mut Transform, &mut Player)>,
+) {
+    use crate::creatures::{Body, fell};
+    use crate::session::{Ending, Extraction};
+    use crate::weapons::HuntType;
+
+    let now = time.elapsed_secs();
+    if now < 2.0 {
+        return;
+    }
+    let (mut hunter, mut hunter_state) = player.into_inner();
+    let elapsed = now - state.started;
+    // A fresh island is ready when its herd and its obelisk are both there.
+    let ready = !animals.is_empty() && !obelisk.is_empty() && elapsed > 1.5;
+    let fail = |state: &mut SessionTest, what: String| {
+        warn!("--session-test: FAIL — {what}");
+        state.failures.push(what);
+    };
+
+    match (state.phase, state.step) {
+        // --- 1. Hunt and survive, cleared ---
+        (0, 0) => {
+            hunt.kind = HuntType::Survival;
+            state.started = now;
+            state.step = 1;
+            info!("--session-test: 1 — hunt and survive; the last predator falls");
+        }
+        (0, 1) => {
+            if !ready {
+                return;
+            }
+            // Keep the predator off the hunter for the rest of it, and then
+            // take it out.
+            for (entity, species, mut behaviour) in &mut animals {
+                behaviour.ignoring_hunter_for = 1e6;
+                if species.temperament == Temperament::Dangerous {
+                    fell(
+                        &mut commands,
+                        entity,
+                        Body {
+                            captured: false,
+                            claimed: true,
+                        },
+                    );
+                }
+            }
+            state.step = 2;
+        }
+        (0, 2) => {
+            if session.ending.is_none() && elapsed < SESSION_TEST_TIMEOUT {
+                return;
+            }
+            let pass = session.ending == Some(Ending::IslandCleared);
+            info!(
+                "--session-test: 1 — {} — ending {:?}",
+                if pass { "PASS" } else { "FAIL" },
+                session.ending
+            );
+            if !pass {
+                fail(
+                    &mut state,
+                    "survival did not end on the last predator".into(),
+                );
+            }
+            state.seed_before = terrain.seed;
+            new_hunt.write(crate::session::NewHunt);
+            state.phase = 1;
+            state.step = 0;
+            state.started = now;
+        }
+
+        // --- 2. The trophy quarry ---
+        (1, 0) => {
+            if !ready {
+                return;
+            }
+            let fresh = terrain.seed != state.seed_before
+                && session.ending.is_none()
+                && vitals.health > 0.0;
+            info!(
+                "--session-test: new hunt — {} — island {} (was {}), session reset: {}",
+                if fresh { "PASS" } else { "FAIL" },
+                terrain.seed,
+                state.seed_before,
+                session.ending.is_none(),
+            );
+            if !fresh {
+                fail(&mut state, "a new hunt did not start fresh".into());
+            }
+            for (.., mut behaviour) in &mut animals {
+                behaviour.ignoring_hunter_for = 1e6;
+            }
+            hunt.kind = HuntType::Trophy;
+            state.step = 1;
+            info!("--session-test: 2 — a trophy hunt; one of the quarry killed, one captured");
+        }
+        (1, 1) => {
+            let Some(name) = session.quarry.clone() else {
+                if elapsed > SESSION_TEST_TIMEOUT {
+                    fail(&mut state, "no quarry was named".into());
+                    state.phase = 2;
+                    state.step = 0;
+                }
+                return;
+            };
+            let of_it: Vec<Entity> = animals
+                .iter()
+                .filter(|(_, species, _)| species.name == name)
+                .map(|(entity, ..)| entity)
+                .collect();
+            info!(
+                "--session-test: 2 — the quarry is the {name}, {} on the island",
+                of_it.len()
+            );
+            if let Some(&first) = of_it.first() {
+                fell(
+                    &mut commands,
+                    first,
+                    Body {
+                        captured: false,
+                        claimed: true,
+                    },
+                );
+            }
+            state.step = if of_it.len() >= 2 { 2 } else { 4 };
+            state.started = now;
+        }
+        (1, 2) => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let said = session
+                .message
+                .as_ref()
+                .is_some_and(|(text, _)| text.contains("Main Quarry died"));
+            info!(
+                "--session-test: 2 — {} — reassignment announced: {said}",
+                if said { "PASS" } else { "FAIL" }
+            );
+            if !said {
+                fail(&mut state, "no 'Main Quarry died' message".into());
+            }
+            let name = session.quarry.clone().unwrap_or_default();
+            if let Some((entity, ..)) = animals.iter().find(|(_, species, _)| species.name == name)
+            {
+                fell(
+                    &mut commands,
+                    entity,
+                    Body {
+                        captured: true,
+                        claimed: true,
+                    },
+                );
+            }
+            state.step = 3;
+            state.started = now;
+        }
+        (1, 3) => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let prompted = session.prompt_for > 0.0;
+            info!(
+                "--session-test: 2 — {} — capture prompt offered: {prompted}",
+                if prompted { "PASS" } else { "FAIL" }
+            );
+            if !prompted {
+                fail(
+                    &mut state,
+                    "no finish prompt on capturing the quarry".into(),
+                );
+            }
+            state.phase = 2;
+            state.step = 0;
+            state.started = now;
+        }
+        (1, 4) => {
+            // Only one of the quarry: killing it is the end of the quarry.
+            if elapsed < 0.5 {
+                return;
+            }
+            let said = session.survival_run;
+            info!(
+                "--session-test: 2 — {} — the last of the quarry gone; survival run: {said}",
+                if said { "PASS" } else { "FAIL" }
+            );
+            if !said {
+                fail(
+                    &mut state,
+                    "no 'survival mode now' after the last quarry".into(),
+                );
+            }
+            state.phase = 2;
+            state.step = 0;
+            state.started = now;
+        }
+
+        // --- 3. The sea ---
+        (2, 0) => {
+            // The nearest point of open sea over the hunter's head.
+            let at = hunter.translation.xz();
+            let mut best: Option<Vec2> = None;
+            for j in -60..=60 {
+                for i in -60..=60 {
+                    let p = at + Vec2::new(i as f32 * 25.0, j as f32 * 25.0);
+                    if p.abs().max_element() > WORLD_SIZE * 0.45 {
+                        continue;
+                    }
+                    if field.height_at(p.x, p.y) < -6.0
+                        && !crate::session::in_a_lake(&field, p)
+                        && best.is_none_or(|b| b.distance(at) > p.distance(at))
+                    {
+                        best = Some(p);
+                    }
+                }
+            }
+            let Some(sea) = best else {
+                fail(&mut state, "no deep sea found".into());
+                state.phase = 3;
+                return;
+            };
+            session_params.marine_chance = 1.0;
+            session.sea_armed = false;
+            hunter_state.noclip = false;
+            // On the beach first, which arms the roll, then out.
+            hunter.translation = Vec3::new(sea.x, 0.3, sea.y);
+            session.sea_armed = true;
+            state.step = 1;
+            state.started = now;
+            info!(
+                "--session-test: 3 — swimming at {:.0}, {:.0} with the chance at one",
+                sea.x, sea.y
+            );
+        }
+        (2, 1) => {
+            if session.ending.is_none() && elapsed < 5.0 {
+                return;
+            }
+            let taken = matches!(&session.ending, Some(Ending::Died(cause)) if cause.contains("deep water"));
+            info!(
+                "--session-test: 3 — {} — swimming: {}, ending {:?}",
+                if taken { "PASS" } else { "FAIL" },
+                hunter_state.swimming,
+                session.ending,
+            );
+            if !taken {
+                fail(&mut state, "the sea took nobody".into());
+            }
+            session_params.marine_chance = crate::session::SessionParams::default().marine_chance;
+            new_hunt.write(crate::session::NewHunt);
+            state.phase = 3;
+            state.step = 0;
+            state.started = now;
+        }
+
+        // --- 4. Extraction ---
+        (3, 0) => {
+            if !ready {
+                return;
+            }
+            for (.., mut behaviour) in &mut animals {
+                behaviour.ignoring_hunter_for = 1e6;
+            }
+            hunt.kind = HuntType::Survival;
+            session_params.call_seconds = 3.0;
+            let Ok(site) = obelisk.single().map(|it| it.translation) else {
+                return;
+            };
+            let (meshes, materials) = &mut assets;
+            crate::session::call(
+                &mut commands,
+                meshes,
+                materials,
+                &session_params,
+                &mut session,
+                site,
+            );
+            // Out of the beam, watching, so the ship has to wait.
+            hunter_state.noclip = true;
+            hunter.translation = site + Vec3::new(-40.0, 12.0, -30.0);
+            hunter.look_at(site + Vec3::Y * 14.0, Vec3::Y);
+            state.step = 1;
+            state.started = now;
+            info!("--session-test: 4 — the pickup called; watching from outside the beam");
+        }
+        (3, 1) => {
+            if session.extraction != Extraction::Waiting {
+                if elapsed > SESSION_TEST_TIMEOUT {
+                    fail(&mut state, "the ship never arrived".into());
+                    state.step = 3;
+                }
+                return;
+            }
+            if elapsed < 4.0 {
+                return;
+            }
+            std::fs::create_dir_all(SHOT_DIR).ok();
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{SHOT_DIR}/pickup.png")));
+            state.step = 2;
+            state.started = now;
+        }
+        (3, 2) => {
+            if elapsed < 1.0 {
+                return;
+            }
+            // Still waiting — the beam does not come to you — then step in.
+            let waited = session.extraction == Extraction::Waiting;
+            if let Ok(site) = obelisk.single().map(|it| it.translation) {
+                hunter_state.noclip = false;
+                hunter.translation = site + Vec3::new(2.0, 2.0, 0.0);
+            }
+            if !waited {
+                fail(&mut state, "the ship left without the hunter".into());
+            }
+            state.step = 3;
+            state.started = now;
+        }
+        (3, 3) => {
+            if session.ending.is_none() && elapsed < 10.0 {
+                return;
+            }
+            let pass = session.ending == Some(Ending::Extracted);
+            info!(
+                "--session-test: 4 — {} — ending {:?}",
+                if pass { "PASS" } else { "FAIL" },
+                session.ending
+            );
+            if !pass {
+                fail(&mut state, "not extracted".into());
+            }
+            state.step = 4;
+            state.started = now;
+        }
+        (3, 4) => {
+            if elapsed < 1.0 {
+                return;
+            }
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{SHOT_DIR}/summary.png")));
+            state.step = 5;
+            state.started = now;
+        }
+        (3, 5) => {
+            if elapsed < SHOT_WRITE_GRACE {
+                return;
+            }
+            if state.failures.is_empty() {
+                info!("--session-test: PASS — every ending, and the quarry rules.");
+            } else {
+                warn!("--session-test: FAIL — {}", state.failures.join(", "));
+            }
+            exit.write(AppExit::Success);
+        }
+        _ => {}
+    }
+}
+
 /// Gather the herd, then report the predation loop as it runs.
 fn predation_test(
     time: Res<Time>,
@@ -2750,7 +3182,6 @@ fn attack_test(
 fn lava_test(
     time: Res<Time>,
     field: Res<Heightfield>,
-    params: Res<PlayerParams>,
     vitals: Res<PlayerVitals>,
     mut state: ResMut<LavaTest>,
     mut exit: MessageWriter<AppExit>,
@@ -2785,7 +3216,7 @@ fn lava_test(
         return;
     }
 
-    if vitals.burning_for > 0.0 {
+    if vitals.burning_for > 0.0 && vitals.health > 0.0 {
         info!(
             "--lava-test: burning for {:.2} s, health {:.0}",
             vitals.burning_for, vitals.health
@@ -2793,18 +3224,19 @@ fn lava_test(
         return;
     }
 
-    // Burning stopped and health is full again: the hazard killed us and the
-    // respawn put us somewhere safe, which is the whole behaviour under test.
+    // Dead of it: death ends the hunt now, rather than respawning, so what
+    // is under test is that the lava killed and said so.
     if now > 2.0 {
-        let survived = (vitals.health - params.max_health).abs() < 0.01;
+        let killed = vitals.health <= 0.0
+            && vitals
+                .killed_by
+                .as_deref()
+                .is_some_and(|cause| cause.contains("lava"));
         info!(
-            "--lava-test: no longer burning, health {:.0} — {}",
+            "--lava-test: {} — health {:.0}, {}",
+            if killed { "PASS" } else { "FAIL" },
             vitals.health,
-            if survived {
-                "died and respawned"
-            } else {
-                "never took damage, THIS IS A FAILURE"
-            }
+            vitals.killed_by.as_deref().unwrap_or("never took damage"),
         );
         exit.write(AppExit::Success);
     }

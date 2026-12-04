@@ -12,7 +12,7 @@ use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
 use serde::{Deserialize, Serialize};
 
 use crate::world::WorldRebuild;
-use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
+use crate::world::heightfield::{Heightfield, SEA_LEVEL, TerrainParams, WORLD_SIZE};
 use crate::world::terrain::DropZone;
 use crate::world::volcano::{LavaHazard, LavaParams};
 
@@ -44,6 +44,9 @@ pub struct PlayerParams {
     /// Radians of rotation per pixel of mouse movement.
     pub look_sensitivity: f32,
     pub max_health: f32,
+    /// Swimming pace, in water over the hunter's head. Slow on purpose: the
+    /// sea is an escape, not a road.
+    pub swim_speed: f32,
 }
 
 impl Default for PlayerParams {
@@ -63,6 +66,7 @@ impl Default for PlayerParams {
             crouch_eye_height: 1.05,
             look_sensitivity: 0.0022,
             max_health: 100.0,
+            swim_speed: 1.6,
         }
     }
 }
@@ -84,6 +88,9 @@ pub struct PlayerVitals {
     /// same logic as the island not refilling. So this is not a heal timer; it
     /// is how the HUD knows to say something just happened.
     pub last_bite_for: f32,
+    /// What killed the hunter, for the hunt-over screen. Set by whatever took
+    /// the last of their health: a bite, lava, the sea.
+    pub killed_by: Option<String>,
 }
 
 impl Default for PlayerVitals {
@@ -92,6 +99,7 @@ impl Default for PlayerVitals {
             health: 100.0,
             burning_for: 0.0,
             last_bite_for: f32::MAX,
+            killed_by: None,
         }
     }
 }
@@ -183,6 +191,9 @@ pub struct Player {
     /// Development flight mode: no gravity, no ground collision. Toggled with
     /// `F8`. Invaluable for inspecting terrain generation from above.
     pub noclip: bool,
+    /// In water over their head: swimming at the surface, slowly, and unable
+    /// to shoot. Andrew, 2026-12-04.
+    pub swimming: bool,
 }
 
 pub struct PlayerPlugin;
@@ -247,6 +258,7 @@ fn spawn_player(mut commands: Commands, drop_zone: Res<DropZone>, params: Res<Pl
             shift_held_for: 0.0,
             gait: Gait::Walking,
             noclip: false,
+            swimming: false,
         },
         Name::new("Player"),
     ));
@@ -425,6 +437,16 @@ fn movement(
         Gait::Hurrying => params.fast_walk_speed,
         Gait::Running => params.sprint_speed,
     };
+    // Over their head: swimming. Depth is read where they are, from the one
+    // heightfield, so the shoreline where wading turns into swimming is the
+    // same line everything else agrees on.
+    let here = transform.translation;
+    player.swimming = SEA_LEVEL - field.height_at(here.x, here.z) > params.stand_eye_height;
+    let speed = if player.swimming {
+        params.swim_speed
+    } else {
+        speed
+    };
 
     // Horizontal movement is yaw-relative only: looking at the sky must not
     // slow you down or lift you off the ground.
@@ -435,7 +457,7 @@ fn movement(
     let wish = wish.normalize_or_zero();
     let horizontal = (forward * wish.y + right * wish.x) * speed;
 
-    if tapped(KeyCode::Space) && player.grounded {
+    if tapped(KeyCode::Space) && player.grounded && !player.swimming {
         player.vertical_velocity = params.jump_speed;
         player.grounded = false;
     }
@@ -463,7 +485,12 @@ fn movement(
         .max(-terrain.ocean_depth);
     let floor = ground + player.eye_height;
 
-    if position.y <= floor {
+    if player.swimming {
+        // Head just above the surface, bobbing nowhere.
+        position.y = SEA_LEVEL + 0.3;
+        player.vertical_velocity = 0.0;
+        player.grounded = false;
+    } else if position.y <= floor {
         position.y = floor;
         player.vertical_velocity = 0.0;
         player.grounded = true;
@@ -478,15 +505,13 @@ fn movement(
 ///
 /// Contact is tested against [`LavaHazard`] — the traced flow centreline and
 /// the crater, not the drawn meshes — and only while standing on the ground, so
-/// walking the rim is safe and `F8` flight is immune. Death reuses the
-/// drop-zone respawn, which is also what a rebuild uses.
+/// walking the rim is safe and `F8` flight is immune. Death ends the hunt,
+/// like any other; the session puts up the summary.
 fn burn_in_lava(
     time: Res<Time>,
-    params: Res<PlayerParams>,
     lava: Res<LavaParams>,
     hazard: Res<LavaHazard>,
     mut vitals: ResMut<PlayerVitals>,
-    mut rebuild: ResMut<WorldRebuild>,
     player: Option<Single<(&Transform, &Player)>>,
 ) {
     let Some(player) = player else {
@@ -497,6 +522,7 @@ fn burn_in_lava(
     let touching = lava.lethal
         && !player.noclip
         && player.grounded
+        && vitals.health > 0.0
         && hazard.touches(transform.translation.xz());
 
     if !touching {
@@ -512,13 +538,8 @@ fn burn_in_lava(
         return;
     }
 
-    warn!(
-        "Burned to death in lava after {:.1} s — respawning at the drop zone",
-        vitals.burning_for
-    );
-    vitals.health = params.max_health;
-    vitals.burning_for = 0.0;
-    rebuild.reposition_player = true;
+    warn!("Burned to death in lava after {:.1} s", vitals.burning_for);
+    vitals.killed_by = Some("burned to death in lava".into());
 }
 
 /// Drop the player back at the drop zone after the island is regenerated — the

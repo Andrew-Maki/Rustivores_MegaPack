@@ -447,9 +447,11 @@ fn pull_trigger(
     params: Res<WeaponParams>,
     mut armoury: ResMut<Armoury>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
-    player: Single<&Transform, With<Player>>,
+    player: Single<(&Transform, &Player)>,
+    session: Res<crate::session::Session>,
     mut fire: MessageWriter<Fire>,
 ) {
+    let (player, hunter) = *player;
     if !focus.keyboard && keys.just_pressed(KeyCode::Tab) {
         hunt.kind = match hunt.kind {
             HuntType::Trophy => HuntType::Survival,
@@ -462,8 +464,13 @@ fn pull_trigger(
         );
     }
     // Only with the mouse captured: a free cursor is a cursor on the dev
-    // panel, and clicking a slider must not shoot a Stegosaurus.
-    if cursor.grab_mode == CursorGrabMode::None || focus.pointer {
+    // panel, and clicking a slider must not shoot a Stegosaurus. Nor while
+    // swimming — Andrew: "swim slowly, no shooting" — nor once it is over.
+    if cursor.grab_mode == CursorGrabMode::None
+        || focus.pointer
+        || hunter.swimming
+        || session.over()
+    {
         return;
     }
     let gun = params.gun(hunt.weapon());
