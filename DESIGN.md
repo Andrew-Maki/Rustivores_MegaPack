@@ -549,11 +549,10 @@ middle of its patch, so "solitary and territorial" needed no spawn rule to
 spread predators out — placement already keeps them apart and territoriality
 keeps them there.
 
-**Still missing, and both blocked on M3 rather than on design:** the 500 m
-scatter on an *attack* and the slow regroup after it need an attack to exist,
-and the wounded-animal rule needs wounding. The perception half of the wounded
-rule is already built and tested — `Senses::can_place_hunter`, which is
-see-or-smell and deliberately excludes hearing.
+**Since built:** the 500 m scatter on an attack and the slow regroup
+(2026-12-04, see "Prey behaviour around predators"), and the wounded-animal
+rule (M3). The perception half of the latter is `Senses::can_place_hunter`,
+which is see-or-smell and deliberately excludes hearing.
 
 Measured: 25 animals with full perception, behaviour and steering hold 60 fps
 with 0.0% late frames on the Intel UHD, ≥50% of the frame budget spare.
@@ -1337,13 +1336,19 @@ which is the difference between an animal and a difficulty setting.
   something, it is the worst thing on it. An exception to that would make the
   single most useful piece of information in the game unreliable.
 
-**Whether two equals fight at all is rolled per individual.** "They *may* fight
-eachother" — so a given Tyrannosaurus is or is not the sort that squares up,
-stable for the island, and two of them meeting is sometimes a fight and
-sometimes two animals walking past each other. The player cannot learn a rule
-that says which. Either party being the quarrelsome sort is enough, so that
-both reach the same answer: if only the aggressor knew, the other would stand
-there being bitten, which is an execution rather than a fight.
+**Whether two equals fight is rolled per pair, once they have noticed each
+other.** Andrew, 2026-12-04: same-species carnivores that **see or smell each
+other within 50 m** fight **40% of the time** and otherwise go their separate
+ways — **65% for Tyrannosaurus and larger**. One roll per pair, seeded from
+both animals so both reach the same answer (otherwise one stands there being
+bitten, which is an execution rather than a fight), and stable for the island:
+a given pair are the sort that fight or the sort that do not. Noticing reuses
+perception's sight cone, terrain line of sight and scent plume rather than
+restating them.
+
+This replaced a per-animal "quarrelsome" flag with an either-of-them rule,
+which was meant as a 67% share and actually produced 1 − 0.33² ≈ 89%. The
+share is the rule, so a test now measures it over many pairs.
 
 **Not built: the gunshot half.** "Probably coming together after hearing
 gunshots" needs weapons, which do not exist yet. DESIGN.md already specifies
@@ -1463,6 +1468,23 @@ free and neither is obvious:
    permanently strip the island — nothing respawns. With it, the map recovers
    on its own timescale, so an early disturbance is a temporary cost rather
    than a permanent one, in exactly the way the wounded-animal timer is.
+
+**As built (2026-12-04).** An *attack* is a pounce on an unaware animal, a
+kill, a bite between carnivores, or a bite on the hunter — not gunfire, which
+keeps its own smaller rule. Every herbivore within **200 m** of one (my
+number; Andrew gave how far they run, not how far they hear) runs to a
+per-animal **250–500 m**, then **waits 45 s** where it stopped, then **walks
+home at a walk, grazing on the way**. Any fresh fright while waiting or walking
+back restarts the wait — that is "once the danger has gone" as a rule, and it
+needs nothing about carcasses: a herd whose patch is beside a predator's kill
+simply takes a long time to come home. A full scatter takes the best part of
+ten minutes to undo.
+
+Terrain decides how far an animal actually gets. One that stops gaining ground
+looks further along walkable rays for a way out and takes it; if there is none
+it stops where it is, as a cornered animal would. On the default seed four
+Stegosaurus sit in a bowl and stop at ~80 m — local steering's known limit
+(see "Why no navmesh yet"), accepted rather than solved.
 
 #### Climbing a tree, and being shaken out of it
 

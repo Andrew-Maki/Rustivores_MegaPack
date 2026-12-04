@@ -3,29 +3,29 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-03**, and a long one. **M1 and M2 both complete**:
-the island, the dev tuning panel, randomised volcanoes or lakes, lethal
-lava, **four procedural dinosaurs on one island**, **wind**, **perception** —
-all three senses — **behaviour and steering**, so the animals stalk,
-investigate, flee, scatter and hold territory over terrain they steer around —
-and **audio**, which closed M2: surf at the coast, footfalls voiced by the
-ground, predators that call, and a wind that makes no sound of its own and only
-takes sound away.
+Last session: **2026-12-04**. Two things landed, both in M3:
 
-**M3 — the hunt — is underway.** Attacks are built (close, warn, charge,
-bite, and death), predation and feeding are built, **carnivores now fight and
-prey on each other** over a health pool shared with the player's weapons, and
-the island carries a **mixed roster**: 3 Allosaurus, 1 Tyrannosaurus, 9
-Stegosaurus and 5 Triceratops, per Andrew on 2026-12-03. The roster was a
-refactor rather than a feature — a species is a component per animal now, not
-a global resource, and the roster is a list — and section 3 has the traps it
-left behind. A fifth species is data, not code.
+- **Herds scatter up to 500 m on an attack and regroup slowly** — the oldest
+  unbuilt rule on the list. Verify with `cargo run -- --scatter-test`. See
+  "The scatter on an attack" in section 3.
+- **Rival carnivores fight or part, per Andrew 2026-12-04:** same species,
+  seen or smelled within 50 m, 40% of pairs fight, 65% for T. rex and larger.
 
-**Pick up here:** the **500 m herd scatter on attack with a slow regroup**,
-which was blocked on attacks existing and is now unblocked; **tree climbing**,
-specified and not built (large dinos shake you out); carcass visuals, which
-are currently just a position. After that: weapons and the tranquiliser, the
-corner minimap and the radar assist, extraction.
+Andrew's steer the same day, worth keeping in front of everything: **"perfection
+is the enemy of progress. Game play is more important than aesthetics."** A
+terrain edge case in the scatter (animals boxed into a bowl) was accepted and
+recorded rather than chased.
+
+**Pick up here:** **tree climbing**, specified and not built (large dinos
+shake you out); carcass visuals, which are currently just a position. After
+that: weapons and the tranquiliser, the corner minimap and the radar assist,
+extraction.
+
+Previous session, **2026-12-03**, closed **M1 and M2**: the island, the dev
+tuning panel, randomised volcanoes or lakes, lethal lava, four procedural
+dinosaurs, wind, perception, behaviour and steering, and audio. M3 began the
+same day with attacks, predation, feeding, carnivore fights and a mixed roster
+of 3 Allosaurus, 1 Tyrannosaurus, 9 Stegosaurus and 5 Triceratops.
 
 **One thing wants your ears before anything else, though.** The audio has
 never been heard — see section 3. Put speakers on, walk from the sheltered
@@ -100,6 +100,9 @@ Local commits on `main`:
 | `3f52e90` | A mixed roster of four dinosaurs; a list instead of a pair |
 | `875dfa3` | Log the two-species and mixed-roster commits in the resume table |
 | `2a89878` | Carnivores fight and prey on each other, over one shared health pool |
+| `b22beea` | Log the carnivore-combat commit and set tomorrow's breakpoint |
+| `fd8a60d` | Herds scatter up to 500 m on an attack and regroup slowly; `--scatter-test` |
+| `78188be` | Rivals fight or part: 40% of pairs, 65% for T. rex and larger, within 50 m |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -140,11 +143,11 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**75** tests — 9 on island generation and its coast field, 13 on the creature's
+**82** tests — 9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
-wind, 8 on perception, 16 on behaviour, predation and carnivore fights, 4 on
-steering, 3 on the player's gaits, 7 on synthesised audio and the mix, and 4 on
-how the benchmark decides a run passed.
+wind, 8 on perception, 22 on behaviour, predation, carnivore fights, rival
+noticing and the attack scatter, 5 on steering, 3 on the player's gaits, 7 on
+synthesised audio and the mix, and 4 on how the benchmark decides a run passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -184,6 +187,7 @@ cargo run -- --behaviour-test   # prove predators close and prey leaves, then ex
 cargo run -- --attack-test     # close, warn, charge, bite, until dead
 cargo run -- --predation-test  # the kill loop: carnivores against the herd
 cargo run -- --clash-test      # carnivores against each other: fights, retreat, rank
+cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 ```
 
 `--perception-test` is the `--lava-test` of perception: it stands the hunter
@@ -610,6 +614,38 @@ species** for exactly that reason.
 | 4.5 | square up to an equal |
 | 2.5 | hunt the herd |
 
+**Rivals, as of 2026-12-04:** squaring up (4.5) only happens once the two
+have **seen or smelled each other within 50 m** (`Neighbour::noticed`, via
+perception's own cone / line-of-sight / plume functions), and then only if
+`pair_fights` says this pair is the fighting sort — 40%, or 65% when both are
+≥ 12 m. `--clash-test` forces both shares to 1.0, because it tests what a
+fight does, not how often one starts. If clash-test ever reports nothing
+fighting, check that override first.
+
+### The scatter on an attack, and what `--scatter-test` found
+
+Built 2026-12-04; rules in DESIGN.md, "Prey behaviour around predators — as
+built". The shape: an `Attack` **message** (pounce, kill, fight bite, bite on
+the hunter) → `raise_the_alarm` puts every herbivore within 200 m into
+`Scatter::Running` → `Wary` → `Regrouping` → `Settled`. `Scatter::advance` is
+a pure function and carries the whole cycle; read it first.
+
+- **Scored 6.8**: above the hunter in sight, below a carnivore within 100 m,
+  so a fleeing animal swerves round the next predator rather than through it.
+- **While running or waiting, the idle goal's home is "here".** Otherwise
+  `Goal::Hold` quietly tows a scattered animal straight back to the kill.
+- **`--scatter-test` is herbivores only with a staged attack**, settle cut to
+  8 s. `--predation-test` now also reports that real attacks scatter things.
+- **What it found:** four Stegosaurus in a bowl on the default seed sprinting
+  along the rim for the full 90 s cap, every way out too steep. Now a stalled
+  animal tries `steering::escape_waypoint` (rays over walkable ground) and,
+  failing that, stops. They still stop at ~80 m on that seed — accepted, per
+  Andrew's "perfection is the enemy of progress". The test judges "nobody ran
+  out the clock on the spot", and only *reports* who fell short of their
+  rolled distance.
+- **Also fixed:** a committed flight used to run from the hunter's last known
+  position rather than from what it fled (`Behaviour::fled_from`).
+
 ### A mixed roster, which was a refactor and not a feature
 
 Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
@@ -936,10 +972,8 @@ Two things want Andrew before they want code, and both are quick:
 
 Then, in the order they unblock each other:
 
-1. **The 500 m herd scatter on attack, and the slow regroup.** Specified since
-   2026-12-03, blocked on attacks existing, now unblocked and still the oldest
-   unbuilt rule on the list. The 100 m carnivore-proximity scatter is already
-   there; this is the louder version with a recovery.
+1. ~~**The 500 m herd scatter on attack, and the slow regroup.**~~ **Done
+   2026-12-04** — see section 3.
 2. **Tree climbing**, Andrew 2026-12-03: "a hunter can climb a tree to escape
    but large dinos can shake the tree and make you fall out." Specified, not
    started. It is the trophy hunter's only answer besides terrain, so it is
