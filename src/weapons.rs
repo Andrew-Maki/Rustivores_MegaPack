@@ -7,10 +7,12 @@
 //! | Gun | Holds | Reload | One hit | Hunt |
 //! | --- | --- | --- | --- | --- |
 //! | Semi-auto rifle | 20 | 3 s | 1 round | survival |
-//! | Double rifle | 2 | 3 s, once both are spent | **3 rounds** | survival |
-//! | Tranquiliser | 2 darts | 3 s for the pair | a dart | trophy |
+//! | Double rifle | 2 | 4 s, once both are spent | **3 rounds** | survival |
+//! | Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
 //!
-//! **Every gun fires one round per click.** The tranquiliser *is* the double
+//! **Every gun fires one round per click**, and a gun reloads by itself only
+//! when it is empty — a double with one barrel left keeps it until the second
+//! is fired or the player presses `R`. The tranquiliser *is* the double
 //! rifle firing darts, without the power. A survival hunter **picks one rifle
 //! before the hunt and keeps it** — there is no switching in the field.
 //! Faster, heavier guns are what the trophy-count armoury will unlock later.
@@ -156,12 +158,14 @@ impl Default for WeaponParams {
             semi_reload_seconds: 3.0,
             semi_interval: 0.15,
             double_magazine: 2,
-            double_reload_seconds: 3.0,
+            // Andrew, 2026-12-04: four seconds to reload a pair, lethal or
+            // darts, and only after both are fired — or on `R`.
+            double_reload_seconds: 4.0,
             double_interval: 0.25,
             double_power: 3.0,
             rifle_range: 400.0,
             dart_magazine: 2,
-            dart_reload_seconds: 3.0,
+            dart_reload_seconds: 4.0,
             dart_interval: 0.25,
             dart_onset_seconds: 4.0,
             dart_range: 120.0,
@@ -766,22 +770,39 @@ mod tests {
     }
 
     /// Andrew's three guns, 2026-12-04. The double rifle: two rounds at three
-    /// times the power, then three seconds before it fires again. The
+    /// times the power, then four seconds before it fires again. The
     /// tranquiliser: the same gun firing darts, two per load, no power. The
-    /// semi-auto: twenty at one round each. **One round per click on all of
-    /// them** — firing twice in a frame must not empty a double.
+    /// semi-auto: twenty at one round each, three seconds to refill. **One
+    /// round per click on all of them** — firing twice in a frame must not
+    /// empty a double — and **no reload until empty**: one barrel fired and
+    /// the other is still there.
     #[test]
     fn each_gun_fires_one_round_a_click_and_reloads_when_empty() {
         let params = WeaponParams::default();
-        for (weapon, holds, power) in [
-            (Weapon::SemiAuto, 20, 1.0),
-            (Weapon::DoubleRifle, 2, 3.0),
-            (Weapon::Tranquiliser, 2, 0.0),
+        for (weapon, holds, power, reload) in [
+            (Weapon::SemiAuto, 20, 1.0, 3.0),
+            (Weapon::DoubleRifle, 2, 3.0, 4.0),
+            (Weapon::Tranquiliser, 2, 0.0, 4.0),
         ] {
             let gun = params.gun(weapon);
             assert_eq!(gun.magazine, holds, "{}", weapon.name());
             assert_eq!(gun.power, power, "{}", weapon.name());
-            assert_eq!(gun.reload_seconds, 3.0, "{}", weapon.name());
+            assert_eq!(gun.reload_seconds, reload, "{}", weapon.name());
+
+            // One shot, then a long wait: still one left, no reload.
+            let mut armoury = Armoury::default();
+            armoury.tick(weapon, gun, 0.0);
+            assert!(armoury.fire(gun));
+            for _ in 0..200 {
+                armoury.tick(weapon, gun, 0.05);
+            }
+            assert_eq!(
+                armoury.rounds,
+                holds - 1,
+                "{} reloaded early",
+                weapon.name()
+            );
+            assert_eq!(armoury.reloading_for, 0.0);
 
             let mut armoury = Armoury::default();
             armoury.tick(weapon, gun, 0.0);

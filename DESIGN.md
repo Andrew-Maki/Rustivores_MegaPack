@@ -1148,15 +1148,19 @@ numbers above in doing so:
 | Gun | Holds | Reload | One hit | Hunt |
 | --- | --- | --- | --- | --- |
 | Semi-auto rifle | 20 | 3 s | 1 round | survival |
-| Double rifle | 2 | 3 s, once both are spent | **3 rounds** | survival |
-| Tranquiliser | 2 darts | 3 s for the pair | a dart | trophy |
+| Double rifle | 2 | 4 s, once both are spent | **3 rounds** | survival |
+| Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
+
+- **A gun reloads by itself only when it is empty** (Andrew, 2026-12-04): a
+  double with one barrel fired keeps the other until it is fired or the
+  player presses `R`, and a pair — darts or rounds — takes four seconds.
 
 - **The survival hunter picks one rifle before the hunt and keeps it.** No
   switching in the field. `--rifle double` until the lodge exists.
 - **One round per click, on every gun.** Faster-firing, heavier-calibre guns
   are what the lifetime trophy count unlocks later.
 - **The tranquiliser is the double rifle firing darts**, without the power:
-  two loaded, one per click, three seconds to reload the pair. **This
+  two loaded, one per click, four seconds to reload the pair. **This
   replaces the 4 s reload between darts above**, and with it the "eight
   seconds of committed exposure" for a large capture: two darts can now land
   within a second of each other, and the large-animal capture is the 4 s
