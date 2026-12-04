@@ -3,8 +3,14 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-04**. Five things landed, all in M3:
+Last session: **2026-12-04**. Six things landed, and with them **a hunt is now
+playable from drop to departure**:
 
+- **The session loop.** An obelisk at the drop zone calls a ship: survive 15 s,
+  step into the tractor beam, extracted. Death ends the hunt with a summary,
+  and `Enter` starts a new one. A trophy hunt names a random species; the
+  reassignment messages; `F` to finish on a capture; survival ends when the
+  last predator falls; swimming and the sea's 1-in-5. `--session-test`.
 - **Weapons.** Semi-auto and double rifles for a survival hunt (pick one,
   locked), the tranquiliser for a trophy hunt, one round per click, head shots
   kill outright, the gunfire rule, darts, and bodies that stay down and draw
@@ -29,12 +35,11 @@ is the enemy of progress. Game play is more important than aesthetics."** A
 terrain edge case in the scatter (animals boxed into a bowl) was accepted and
 recorded rather than chased.
 
-**Pick up here:** **the session loop** — the hunt types now exist in the
-weapons but nothing ends a hunt: extraction at the drop zone, the trophy
-quarry and its reassignment messages, "hunt and survive" ending when the last
-predator dies, the ocean's 1-in-5 roll. Then the corner minimap and radar
-assist. The carnivore's permanent toothed jaw is a small readability item that
-can go in anywhere.
+**Pick up here:** **the corner minimap and the radar assist** (Bevy UI, per
+item 33), which is the last large piece of M3. Small items that can go in
+anywhere: the carnivore's permanent toothed jaw (readability), predators
+following the hunter into a lake (DESIGN.md says they do; steering still
+avoids all water), and climbing making some noise.
 
 Previous session, **2026-12-03**, closed **M1 and M2**: the island, the dev
 tuning panel, randomised volcanoes or lakes, lethal lava, four procedural
@@ -122,6 +127,9 @@ Local commits on `main`:
 | `fc6b25b` | Tree climbing; wounded animals fight back by size, on sight |
 | `dd9cf75` | Record tree climbing, the wounded rule, and Andrew's answers |
 | `70206b5` | Weapons: two rifles, the tranquiliser, gunfire, head shots, bodies |
+| `6706ef2` | Record the weapons as built |
+| `19381a1` | Double rifle and tranquiliser: 4 s to reload a pair |
+| `027df81` | The session loop: obelisk and ship, death ends the hunt, quarry, the sea |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -162,12 +170,13 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**92** tests — 9 on island generation and its coast field, 13 on the creature's
+**94** tests — 9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
 wind, 8 on perception, 25 on behaviour, predation, carnivore fights, rival
 noticing, the attack scatter, the wounded rule, the tree and gunfire, 5 on
-steering, 6 on the player's gaits and climbing, 4 on weapons, 7 on synthesised
-audio and the mix, and 4 on how the benchmark decides a run passed.
+steering, 6 on the player's gaits and climbing, 4 on weapons, 2 on the session,
+7 on synthesised audio and the mix, and 4 on how the benchmark decides a run
+passed.
 
 The HUD's third and fourth lines are the player's exposure: wind speed where
 they are standing, the bearing it blows from, which zone that is, how far their
@@ -181,9 +190,10 @@ have to go and find one. `--view-creature --bare` is the fast way to look at
 one deliberately.
 
 Controls: `WASD` move, `Shift` tap-to-hurry / hold-to-run, `Ctrl` crouch, `Space` jump,
-`E` climb a tree / climb down, left mouse fire, `R` reload, `Tab` swap hunt
-type (dev only), `F8` noclip flight, `F1` dev panel, `F12` screenshot, `Esc`
-release mouse.
+`E` climb a tree / climb down / call the ship at the obelisk, left mouse fire,
+`R` reload, `F` finish the hunt after capturing the quarry, `Enter` a new hunt
+after one ends, `Tab` swap hunt type (dev only), `F8` noclip flight, `F1` dev
+panel, `F12` screenshot, `Esc` release mouse.
 With the panel open, **right-drag to look** — see Input ownership below.
 
 ```sh
@@ -212,6 +222,8 @@ cargo run -- --clash-test      # carnivores against each other: fights, retreat,
 cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
 cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
+cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
+cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
 cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle
 cargo run -- --rifle double    # the double rifle for a survival hunt
 ```
@@ -727,6 +739,33 @@ as built". What matters for picking it up:
 - **Not built:** bullet drop and travel time; any hit region but the head;
   the trophy count feeding an armoury (M5); a dart or gun model on screen.
 
+### The session loop
+
+Built 2026-12-04; rules in DESIGN.md, "The session loop, as built". What
+matters for picking it up:
+
+- **`src/session.rs`, one `Session` resource.** `ending: Option<Ending>` is
+  the whole of "is the hunt over"; everything that should stop when it is —
+  the animals' senses (`HunterSignals::present`), the trigger — reads
+  `Session::over()`.
+- **Death no longer respawns.** Whatever takes the last health writes
+  `PlayerVitals::killed_by`; `end_on_death` turns that into the ending.
+  `--lava-test` was changed to match: it now passes when lava kills.
+- **A new hunt is a `NewHunt` message** (`Enter`, or a test): new seed, world
+  rebuild, every resource reset. The obelisk is rebuilt by watching
+  `DropZone` change, and carries `WorldEntity` like everything else.
+- **The quarry is a species**, chosen at random from those alive on the
+  island once the herd exists. The reassignment messages are told apart by
+  counting living animals of it against captured bodies of it.
+- **Swimming is `Player::swimming`**: water deeper than the stand eye height,
+  from the heightfield. The sea roll reads it and `session::in_a_lake`.
+- **`--session-test`** runs survival-cleared, the quarry rules, the sea (with
+  the chance at 1) and extraction, with a new island between each, and
+  photographs the ship waiting overhead and the summary.
+- **A glyph trap:** Bevy's default font has no em-dash, middle dot or degree
+  sign. `hud::glyph_safe` swaps them on the way to the screen; the summary
+  screen showed boxes until it did.
+
 ### A mixed roster, which was a refactor and not a feature
 
 Andrew, 2026-12-03, in two messages: "herbivores and carnivores must exist in
@@ -1053,13 +1092,10 @@ Then, in the order they unblock each other:
    in section 3.
 4. ~~**Carcass visuals.**~~ **Done with the weapons**: every kill and capture
    now leaves the body on its side for the session.
-5. **The session loop** — now the next large piece, and the weapons make it
-   reachable: extraction at the drop zone, a named trophy quarry and its
-   reassignment messages ("Main Quarry died .. selecting new"), "hunt and
-   survive" ending when the last predator dies, death ending the hunt rather
-   than the current respawn, and the ocean's 1-in-5 roll. All specified in
-   DESIGN.md, "A hunt, start to finish".
-6. **The corner minimap and the radar assist** (Bevy UI, per item 33).
+5. ~~**The session loop.**~~ **Done 2026-12-04** — see "The session loop" in
+   section 3.
+6. **The corner minimap and the radar assist** (Bevy UI, per item 33) — now
+   the next large piece.
 7. **The carnivore's permanent toothed jaw** (item 22 — readability, and the
    skull and jaw are already separate parts with a joint).
 

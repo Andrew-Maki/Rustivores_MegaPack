@@ -1196,6 +1196,38 @@ numbers above in doing so:
   clock would undercut the one thing that makes slow movement valuable.
 - **Death ends the hunt.**
 
+### The session loop, as built (2026-12-04)
+
+`src/session.rs`, with Andrew's answers to the parts above that were open:
+
+- **Extraction is an obelisk at the drop zone with a call button.** Andrew:
+  "an obelisk with a call button, survive 15 more seconds and a spaceship
+  tractor-beams you up." `E` at the obelisk calls it; the ship comes down out
+  of the sky over the fifteen seconds, so the countdown is visible as well as
+  on the HUD; then it hovers with the beam on **until the hunter steps into
+  it** — the beam does not come to you — and lifts them out. The obelisk has a
+  glowing cap so it can be found again from across the island.
+- **Death ends the hunt** — by teeth, lava, a fall from a shaken tree or the
+  sea. A summary says what happened and what was taken; `Enter` starts a fresh
+  hunt on a new island. There is no respawning at the drop zone any more.
+- **A trophy hunt names a random species** from those on the island and tells
+  the hunter on arrival. The quarry is the *species*: capturing any one of it
+  is the trophy, which is simpler than designating an individual the player
+  cannot tell apart from its herd-mates. One killed by anything else is
+  `Main Quarry died .. selecting new`; the last one gone is
+  `No trophies available .. survival mode now`. Capturing one offers the
+  choice on the HUD: `F` to finish there, or carry on, or walk to the obelisk.
+- **Hunt and survive ends when the last predator is down**, wherever the
+  hunter is.
+- **The sea:** "over your head", and not in a lake. The hunter **swims at the
+  surface, slowly, and cannot shoot**; on going in there is a **one in five**
+  chance of being taken by a *Mosasaurus* or *Cretoxyrhina*, named in the
+  message, rolled once and re-armed on reaching dry land. Lakes are swum in the
+  same way and carry no roll.
+- **Not built:** a predator following the hunter into a lake (steering still
+  avoids all water), and the "any animal" quarry — a random named species is
+  the pre-lodge stand-in Andrew chose.
+
 ### What the counts are actually for
 
 A map holds at most about **25 creatures** — five dangerous and twenty benign
@@ -1403,6 +1435,12 @@ restating them.
 This replaced a per-animal "quarrelsome" flag with an either-of-them rule,
 which was meant as a 67% share and actually produced 1 − 0.33² ≈ 89%. The
 share is the rule, so a test now measures it over many pairs.
+
+**A fight may end early.** Within about fifteen metres two animals notice each
+other whatever their senses say, so a fight is not forgotten mid-bite — but
+one that peters out before either is at half health is fine. Andrew,
+2026-12-04, watching two Tyrannosaurus trade bites to 54% and part: "they can
+fight and quit, that's acceptable."
 
 **Not built: the gunshot half.** "Probably coming together after hearing
 gunshots" needs weapons, which do not exist yet. DESIGN.md already specifies
