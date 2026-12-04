@@ -106,6 +106,8 @@ pub struct AudioParams {
     /// How far a call carries, in metres. Deliberately further than any sense
     /// the *animal* has: the warning has to arrive before the animal does.
     pub call_distance: f32,
+    /// The player's rifle.
+    pub gunshot_volume: f32,
 }
 
 impl Default for AudioParams {
@@ -135,6 +137,7 @@ impl Default for AudioParams {
             // Further than the 300 m gunshot radius is too far; this is the
             // distance at which a call is just audible.
             call_distance: 260.0,
+            gunshot_volume: 0.8,
         }
     }
 }
@@ -181,6 +184,7 @@ pub struct Sounds {
     /// Four timbres by four variations, so consecutive paces differ.
     steps: Vec<Handle<Synth>>,
     call: Handle<Synth>,
+    gunshot: Handle<Synth>,
 }
 
 impl Sounds {
@@ -270,6 +274,7 @@ impl Plugin for GameAudioPlugin {
                 mix_ambience,
                 play_footsteps,
                 voice_the_animals,
+                play_gunshots,
             ),
         );
     }
@@ -312,7 +317,25 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         surf: sounds.add(surf),
         steps,
         call: sounds.add(call),
+        gunshot: sounds.add(synth::gunshot()),
     });
+}
+
+/// The player's own rifle. Not spatial — it is in their hands — and not
+/// muffled by the wind: nothing on the island is louder, which is the rule.
+fn play_gunshots(
+    mut commands: Commands,
+    audio: Res<AudioParams>,
+    sounds: Res<Sounds>,
+    mut shots: MessageReader<crate::weapons::Gunshot>,
+) {
+    for _ in shots.read() {
+        commands.spawn((
+            AudioPlayer(sounds.gunshot.clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(audio.sfx() * audio.gunshot_volume)),
+        ));
+    }
 }
 
 /// Start the surf loop, silent, and leave it running for the session.

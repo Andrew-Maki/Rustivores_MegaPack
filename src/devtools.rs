@@ -456,6 +456,43 @@ const CLIMB_TEST_GIVE_UP: f32 = 10.0;
 /// Per half.
 const CLIMB_TEST_SECONDS: f32 = 60.0;
 
+/// `--shoot-test`: every weapon rule, in turn, through the same [`Fire`]
+/// message a mouse click writes.
+///
+/// 1. **Semi-auto** into a Stegosaurus until it drops: one round per hit,
+///    and every shot pulls the Allosaurus 30 m in and pushes a Triceratops
+///    away.
+/// 2. **Double rifle** into a second Stegosaurus: three rounds a hit, so two.
+/// 3. **A head shot** on a third: one, whatever the size.
+/// 4. **Tranquiliser** into a Triceratops: it runs, the second dart lands,
+///    and four seconds later it is down and captured.
+/// 5. **The first body**, left by the player, smelled by the Allosaurus put
+///    downwind of it — which makes it its carcass.
+///
+/// Aimed by the test rather than by the camera, at the animal's current
+/// position each shot, because a wounded Stegosaurus does not stand still.
+#[derive(Resource, Default)]
+struct ShootTest {
+    phase: u8,
+    started: f32,
+    next_shot: f32,
+    shots: u32,
+    anchor: Vec3,
+    target: Option<Entity>,
+    allosaurus: Option<Entity>,
+    bystander: Option<Entity>,
+    stegosaurs: Vec<Entity>,
+    dart_target: Option<Entity>,
+    gunshots: u32,
+    first_body: Option<Vec2>,
+    allosaurus_from: f32,
+    bystander_from: f32,
+    fled_after_first_dart: bool,
+    failures: Vec<String>,
+}
+
+const SHOOT_TEST_PHASE_SECONDS: f32 = 20.0;
+
 /// Whether this is an unattended run: one of the flags that drives itself and
 /// exits on its own.
 ///
@@ -479,6 +516,7 @@ pub fn is_automated() -> bool {
         "--clash-test",
         "--scatter-test",
         "--climb-test",
+        "--shoot-test",
     ]
     .iter()
     .any(|flag| has_flag(flag))
@@ -974,6 +1012,27 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<ClimbTest>()
             .add_systems(Update, climb_test.after(crate::creatures::Deciding));
+        }
+        if has("--shoot-test") {
+            app.insert_resource(CreatureParams {
+                roster: vec![
+                    Population {
+                        species: Species::allosaurus(),
+                        count: 1,
+                    },
+                    Population {
+                        species: Species::stegosaurus(),
+                        count: 3,
+                    },
+                    Population {
+                        species: Species::triceratops(),
+                        count: 2,
+                    },
+                ],
+                enabled: true,
+            })
+            .init_resource::<ShootTest>()
+            .add_systems(Update, shoot_test.after(crate::creatures::Deciding));
         }
         if has("--attack-test") {
             app.insert_resource(AttackTest {
@@ -2071,6 +2130,373 @@ fn climb_test(
         warn!("--climb-test: FAIL");
     }
     exit.write(AppExit::Success);
+}
+
+type ShootAnimals<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Transform,
+        Option<&'static mut Behaviour>,
+        &'static Species,
+        Option<&'static mut Creature>,
+        Option<&'static crate::creatures::Body>,
+    ),
+    Without<Player>,
+>;
+
+/// Run the weapon rules in order and judge each. See [`ShootTest`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test chooses the hunt and the gun, places the animals and the \
+              hunter, pulls the trigger, and judges against the gunfire, the \
+              wind and the armoury"
+)]
+fn shoot_test(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    wind: Res<Wind>,
+    mut hunt: ResMut<crate::weapons::Hunt>,
+    armoury: Res<crate::weapons::Armoury>,
+    params: Res<BehaviourParams>,
+    weapon_params: Res<crate::weapons::WeaponParams>,
+    mut state: ResMut<ShootTest>,
+    mut fire: MessageWriter<crate::weapons::Fire>,
+    mut heard: MessageReader<crate::weapons::Gunshot>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: ShootAnimals,
+    player: Single<(&mut Transform, &mut Player)>,
+) {
+    use crate::weapons::{HEAD, HuntType, Rifle, body_capsules};
+
+    let now = time.elapsed_secs();
+    state.gunshots += heard.read().count() as u32;
+    if now < 2.0 {
+        return;
+    }
+    let (mut hunter, mut hunter_state) = player.into_inner();
+
+    // Stand an animal at an offset from the anchor, at home there, with
+    // nothing on its mind.
+    let place = |animals: &mut ShootAnimals, entity: Entity, anchor: Vec3, offset: Vec2| {
+        if let Ok((_, mut at, behaviour, species, ..)) = animals.get_mut(entity) {
+            let spot = anchor.xz() + offset;
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + species.leg_length,
+                spot.y,
+            );
+            if let Some(mut behaviour) = behaviour {
+                behaviour.home = spot;
+                behaviour.errand = None;
+            }
+        }
+    };
+    let alive = |animals: &ShootAnimals, entity: Option<Entity>| {
+        entity
+            .and_then(|it| animals.get(it).ok())
+            .is_some_and(|(.., creature, _)| creature.is_some())
+    };
+    let distance_of_errand = |animals: &ShootAnimals, entity: Option<Entity>, anchor: Vec3| {
+        entity
+            .and_then(|it| animals.get(it).ok())
+            .and_then(|(_, _, behaviour, ..)| behaviour.and_then(|it| it.errand))
+            .map(|errand| errand.to.distance(anchor.xz()))
+    };
+
+    if state.phase == 0 {
+        let ground = field.height_at(hunter.translation.x, hunter.translation.z);
+        let anchor = Vec3::new(hunter.translation.x, ground, hunter.translation.z);
+        hunter.translation = anchor + Vec3::Y * 1.75;
+        state.anchor = anchor;
+
+        let by_name = |name: &str| -> Vec<Entity> {
+            animals
+                .iter()
+                .filter(|(.., species, _, _)| species.name == name)
+                .map(|(entity, ..)| entity)
+                .collect()
+        };
+        let allosaurus = by_name("Allosaurus");
+        let stegosaurs = by_name("Stegosaurus");
+        let triceratops = by_name("Triceratops");
+        if allosaurus.is_empty() || stegosaurs.len() < 3 || triceratops.len() < 2 {
+            warn!("--shoot-test: FAIL — the roster did not place");
+            exit.write(AppExit::Success);
+            return;
+        }
+        place(&mut animals, allosaurus[0], anchor, Vec2::new(-200.0, 0.0));
+        place(&mut animals, stegosaurs[0], anchor, Vec2::new(40.0, 0.0));
+        place(&mut animals, stegosaurs[1], anchor, Vec2::new(-60.0, 260.0));
+        place(&mut animals, stegosaurs[2], anchor, Vec2::new(60.0, 260.0));
+        place(&mut animals, triceratops[0], anchor, Vec2::new(0.0, 150.0));
+        place(
+            &mut animals,
+            triceratops[1],
+            anchor,
+            Vec2::new(250.0, 250.0),
+        );
+        state.allosaurus = Some(allosaurus[0]);
+        state.stegosaurs = stegosaurs;
+        state.bystander = Some(triceratops[0]);
+        state.dart_target = Some(triceratops[1]);
+        state.target = Some(state.stegosaurs[0]);
+        state.allosaurus_from = 200.0;
+        state.bystander_from = 150.0;
+        hunt.kind = HuntType::Survival;
+        hunt.rifle = Rifle::SemiAuto;
+        state.phase = 1;
+        state.started = now;
+        state.next_shot = now + 0.5;
+        state.gunshots = 0;
+        info!(
+            "--shoot-test: 1 — semi-auto into a Stegosaurus at 40 m; an Allosaurus 200 m \
+             west, a Triceratops 150 m north"
+        );
+        return;
+    }
+
+    let anchor = state.anchor;
+    let elapsed = now - state.started;
+    let from = hunter.translation;
+    let aim = |animals: &ShootAnimals, entity: Option<Entity>, head: bool| {
+        let (_, at, _, species, creature, _) = animals.get(entity?).ok()?;
+        let point = if head {
+            let (a, b, _) = body_capsules(
+                at.translation,
+                creature?.heading,
+                species,
+                weapon_params.hit_allowance,
+            )[HEAD];
+            (a + b) * 0.5
+        } else {
+            at.translation
+        };
+        Some((point - from).normalize_or_zero())
+    };
+
+    // Fire at the target, on a cadence, while it lives — and only the two
+    // darts a large animal needs, so the test sees the capture rule and not
+    // the effect of emptying the gun into it.
+    let head = state.phase == 3;
+    let cadence = if state.phase == 3 { 999.0 } else { 0.4 };
+    if alive(&animals, state.target)
+        && now >= state.next_shot
+        && !(state.phase == 4 && state.shots >= 2)
+        && let Some(dir) = aim(&animals, state.target, head)
+    {
+        fire.write(crate::weapons::Fire { from, dir });
+        state.shots += 1;
+        state.next_shot = now + cadence;
+    }
+
+    let down = state.target.is_some() && !alive(&animals, state.target);
+    let timed_out = elapsed > SHOOT_TEST_PHASE_SECONDS;
+    if !down && !timed_out {
+        if state.phase == 4
+            && let Some((_, _, Some(behaviour), ..)) =
+                state.dart_target.and_then(|it| animals.get(it).ok())
+            && behaviour.darts >= 1
+            && behaviour.errand.is_some_and(|it| it.act == Act::Flee)
+        {
+            state.fled_after_first_dart = true;
+        }
+        if state.phase < 5 {
+            return;
+        }
+    }
+
+    match state.phase {
+        1 => {
+            let steg = Species::stegosaurus();
+            let expected = (steg.max_health() / crate::creatures::LETHAL_ROUND).ceil() as u32;
+            let pulled = distance_of_errand(&animals, state.allosaurus, anchor);
+            let pushed = distance_of_errand(&animals, state.bystander, anchor);
+            let pull_ok = pulled.is_some_and(|to| {
+                (to - (state.allosaurus_from - params.gunfire_pull * state.gunshots as f32)).abs()
+                    < 20.0
+            });
+            let push_ok =
+                pushed.is_some_and(|to| to > state.bystander_from + params.gunfire_push_min * 0.8);
+            info!(
+                "--shoot-test: 1 — {} — down: {down} after {} shots (wanted {expected}); the \
+                 Allosaurus is now making for {} m from the hunter (from {:.0}); the \
+                 Triceratops for {} m (from {:.0})",
+                if down && state.gunshots == expected && pull_ok && push_ok {
+                    "PASS"
+                } else {
+                    "FAIL"
+                },
+                state.gunshots,
+                pulled.map_or("nowhere".into(), |it| format!("{it:.0}")),
+                state.allosaurus_from,
+                pushed.map_or("nowhere".into(), |it| format!("{it:.0}")),
+                state.bystander_from,
+            );
+            if !(down && state.gunshots == expected) {
+                state.failures.push("semi-auto kill".into());
+            }
+            if !pull_ok {
+                state.failures.push("gunfire pull".into());
+            }
+            if !push_ok {
+                state.failures.push("gunfire push".into());
+            }
+            state.first_body = state
+                .target
+                .and_then(|it| animals.get(it).ok())
+                .map(|(_, at, ..)| at.translation.xz());
+
+            hunt.rifle = Rifle::Double;
+            let next = state.stegosaurs[1];
+            place(&mut animals, next, anchor, Vec2::new(40.0, 15.0));
+            state.target = Some(next);
+            info!("--shoot-test: 2 — double rifle into a second Stegosaurus");
+        }
+        2 => {
+            let pass = down && state.gunshots == 2;
+            info!(
+                "--shoot-test: 2 — {} — down: {down} after {} shots (wanted 2: three rounds a hit)",
+                if pass { "PASS" } else { "FAIL" },
+                state.gunshots,
+            );
+            if !pass {
+                state.failures.push("double rifle".into());
+            }
+            hunt.rifle = Rifle::SemiAuto;
+            let next = state.stegosaurs[2];
+            place(&mut animals, next, anchor, Vec2::new(40.0, -15.0));
+            // Side-on to the hunter, so the skull is not behind the body. A
+            // head shot through the torso *should* miss the head, and the
+            // first run of this phase found exactly that.
+            if let Ok((.., Some(mut creature), _)) = animals.get_mut(next) {
+                let to_hunter = -Vec2::new(40.0, -15.0).normalize();
+                creature.heading = to_hunter.x.atan2(to_hunter.y) + std::f32::consts::FRAC_PI_2;
+            }
+            state.target = Some(next);
+            info!("--shoot-test: 3 — one semi-auto round through a third Stegosaurus's head");
+        }
+        3 => {
+            let pass = down && state.gunshots == 1;
+            info!(
+                "--shoot-test: 3 — {} — down: {down} after {} shot (wanted 1)",
+                if pass { "PASS" } else { "FAIL" },
+                state.gunshots,
+            );
+            if !pass {
+                state.failures.push("head shot".into());
+            }
+            hunt.kind = HuntType::Trophy;
+            if let Some(trike) = state.dart_target {
+                place(&mut animals, trike, anchor, Vec2::new(25.0, -30.0));
+            }
+            state.target = state.dart_target;
+            info!("--shoot-test: 4 — tranquiliser into a Triceratops at 40 m");
+        }
+        4 => {
+            let captured = state
+                .target
+                .and_then(|it| animals.get(it).ok())
+                .and_then(|(.., body)| body.copied())
+                .is_some_and(|body| body.captured);
+            let pass = captured && state.fled_after_first_dart && state.gunshots == 0;
+            info!(
+                "--shoot-test: 4 — {} — ran after the first dart: {}, captured: {captured}, \
+                 silent: {} ({} captures)",
+                if pass { "PASS" } else { "FAIL" },
+                state.fled_after_first_dart,
+                state.gunshots == 0,
+                armoury.captures,
+            );
+            if !pass {
+                state.failures.push("tranquiliser".into());
+            }
+            // The Allosaurus, just downwind of the first body.
+            if let (Some(body), Some(allosaurus)) = (state.first_body, state.allosaurus) {
+                let offset = body - anchor.xz() + wind.flow() * 12.0;
+                place(&mut animals, allosaurus, anchor, offset);
+            }
+            state.target = None;
+            info!("--shoot-test: 5 — the Allosaurus 12 m downwind of the first body");
+        }
+        5 => {
+            let smelled = state
+                .allosaurus
+                .and_then(|it| animals.get(it).ok())
+                .and_then(|(_, _, behaviour, ..)| behaviour.and_then(|it| it.carcass))
+                .zip(state.first_body)
+                .is_some_and(|(carcass, body)| carcass.distance(body) < 2.0);
+            if !smelled && elapsed < 3.0 {
+                return;
+            }
+            info!(
+                "--shoot-test: 5 — {} — the Allosaurus made the hunter's kill its carcass: {smelled}",
+                if smelled { "PASS" } else { "FAIL" },
+            );
+            if !smelled {
+                state.failures.push("body attracts a predator".into());
+            }
+            if state.failures.is_empty() {
+                info!("--shoot-test: PASS — every weapon rule held.");
+            } else {
+                warn!("--shoot-test: FAIL — {}", state.failures.join(", "));
+            }
+            // Look at the bodies: a kill lying on its side is a visual
+            // change, and this project verifies those by looking.
+            if let Some(body) = state.first_body {
+                let ground = field.height_at(body.x, body.y);
+                let eye = Vec3::new(body.x - 18.0, ground + 6.0, body.y - 12.0);
+                // Hovering, so gravity does not drag the camera down the
+                // hillside during the second it waits — which the first try
+                // did, and photographed the slope.
+                hunter_state.noclip = true;
+                hunter.translation = eye;
+                hunter.look_at(Vec3::new(body.x, ground + 0.5, body.y), Vec3::Y);
+                info!(
+                    "--shoot-test: looking at the first body from {:.1}, {:.1}, {:.1}",
+                    eye.x, eye.y, eye.z
+                );
+            }
+            state.phase = 6;
+            state.started = now;
+            return;
+        }
+        6 => {
+            if elapsed > 1.0 && state.next_shot < f32::MAX {
+                for (_, at, _, species, _, body) in animals.iter() {
+                    if body.is_some() {
+                        let p = at.translation;
+                        info!(
+                            "--shoot-test: a {} body at {:.1}, {:.1}, {:.1} (ground {:.1})",
+                            species.name,
+                            p.x,
+                            p.y,
+                            p.z,
+                            field.height_at(p.x, p.z),
+                        );
+                    }
+                }
+                std::fs::create_dir_all(SHOT_DIR).ok();
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(format!("{SHOT_DIR}/bodies.png")));
+                state.next_shot = f32::MAX;
+            }
+            if elapsed > 1.0 + SHOT_WRITE_GRACE {
+                exit.write(AppExit::Success);
+            }
+            return;
+        }
+        _ => {}
+    }
+    state.phase += 1;
+    state.started = now;
+    // The head shot goes the moment the animal is placed, before it can turn.
+    state.next_shot = now + if state.phase == 3 { 0.05 } else { 0.5 };
+    state.shots = 0;
+    state.gunshots = 0;
 }
 
 /// Gather the herd, then report the predation loop as it runs.

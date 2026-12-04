@@ -58,6 +58,8 @@ struct PlayerPanel<'w> {
     params: ResMut<'w, PlayerParams>,
     vitals: ResMut<'w, PlayerVitals>,
     climb: ResMut<'w, crate::player::ClimbParams>,
+    hunt: ResMut<'w, crate::weapons::Hunt>,
+    weapons: ResMut<'w, crate::weapons::WeaponParams>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -1521,6 +1523,54 @@ fn panel_ui(
 
                     ui.add_space(4.0);
                     ui.label(
+                        "gunfire, one step per shot: predators come towards it, prey leaves. \
+                         Ten shots bring a predator from the edge of its hearing.",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.gunfire_radius,
+                        10.0..=1500.0,
+                        "a shot carries",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.gunfire_pull,
+                        0.0..=200.0,
+                        "draws predators in by",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.gunfire_push_min,
+                        0.0..=300.0,
+                        "pushes prey at least",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.gunfire_push_max,
+                        0.0..=300.0,
+                        "and at most",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.dart_flee_min,
+                        0.0..=400.0,
+                        "a darted animal runs at least",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.dart_flee_max,
+                        0.0..=400.0,
+                        "and at most",
+                        " m",
+                    );
+
+                    ui.add_space(4.0);
+                    ui.label(
                         "steering scores a fan of headings on slope, water, lava and the goal; \
                          no navmesh until compounds",
                     );
@@ -1862,6 +1912,100 @@ fn panel_ui(
                     0.0..=10.0,
                     "stunned for",
                     " s",
+                );
+
+                ui.add_space(4.0);
+                ui.label(
+                    "weapons: a trophy hunt carries only the tranquiliser; a survival \
+                     hunter picks one rifle before the hunt. One round per click. A head \
+                     shot kills outright. Tab swaps hunt type in play.",
+                );
+                ui.horizontal(|ui| {
+                    for kind in [
+                        crate::weapons::HuntType::Survival,
+                        crate::weapons::HuntType::Trophy,
+                    ] {
+                        if ui
+                            .selectable_label(movement.hunt.kind == kind, kind.name())
+                            .clicked()
+                        {
+                            movement.hunt.kind = kind;
+                        }
+                    }
+                });
+                ui.horizontal(|ui| {
+                    ui.label("rifle");
+                    for (rifle, name) in [
+                        (crate::weapons::Rifle::SemiAuto, "semi-auto"),
+                        (crate::weapons::Rifle::Double, "double"),
+                    ] {
+                        if ui
+                            .selectable_label(movement.hunt.rifle == rifle, name)
+                            .clicked()
+                        {
+                            movement.hunt.rifle = rifle;
+                        }
+                    }
+                });
+                let arms = &mut *movement.weapons;
+                slide(ui, &mut arms.semi_magazine, 1..=100, "semi-auto holds", "");
+                slide(
+                    ui,
+                    &mut arms.semi_reload_seconds,
+                    0.2..=15.0,
+                    "semi-auto reload",
+                    " s",
+                );
+                slide(ui, &mut arms.double_magazine, 1..=10, "double holds", "");
+                slide(
+                    ui,
+                    &mut arms.double_reload_seconds,
+                    0.2..=15.0,
+                    "double reload",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.double_power,
+                    1.0..=10.0,
+                    "double power",
+                    "× round",
+                );
+                slide(
+                    ui,
+                    &mut arms.rifle_range,
+                    20.0..=1500.0,
+                    "rifle range",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut arms.dart_magazine,
+                    1..=10,
+                    "tranquiliser holds",
+                    " darts",
+                );
+                slide(
+                    ui,
+                    &mut arms.dart_reload_seconds,
+                    0.2..=15.0,
+                    "dart reload",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.dart_onset_seconds,
+                    0.2..=15.0,
+                    "dart takes effect after",
+                    " s",
+                );
+                slide(ui, &mut arms.dart_range, 10.0..=500.0, "dart range", " m");
+                slide(
+                    ui,
+                    &mut arms.hit_allowance,
+                    0.5..=3.0,
+                    "hit allowance",
+                    "× body",
                 );
 
                 ui.add_space(4.0);

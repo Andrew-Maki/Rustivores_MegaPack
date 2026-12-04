@@ -12,6 +12,7 @@ use bevy::render::renderer::RenderAdapterInfo;
 use crate::perception::HunterSignals;
 use crate::player::climb::ClimbState;
 use crate::player::{Climb, ClimbParams, Player, PlayerParams, PlayerVitals};
+use crate::weapons::{Armoury, Hunt, WeaponParams};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::terrain::surface_name;
 use crate::world::wind::{Wind, WindParams, compass_name};
@@ -30,6 +31,29 @@ impl Plugin for HudPlugin {
 }
 
 fn spawn_hud(mut commands: Commands) {
+    // A crosshair. Readability, not decoration: with no gun model on screen,
+    // nothing else says where a shot will go.
+    commands.spawn((
+        Text::new("+"),
+        TextFont {
+            font_size: FontSize::Px(22.0),
+            ..default()
+        },
+        TextColor(Color::srgba(1.0, 1.0, 1.0, 0.85)),
+        Node {
+            position_type: PositionType::Absolute,
+            left: Val::Percent(50.0),
+            top: Val::Percent(50.0),
+            // Half the glyph, so the centre of the plus is the centre of the
+            // screen rather than its top-left corner.
+            margin: UiRect {
+                left: Val::Px(-6.0),
+                top: Val::Px(-13.0),
+                ..default()
+            },
+            ..default()
+        },
+    ));
     commands.spawn((
         Text::new("initialising..."),
         TextFont {
@@ -60,9 +84,11 @@ fn update_hud(
     signals: Res<HunterSignals>,
     climb: Res<Climb>,
     climb_params: Res<ClimbParams>,
+    weapons: (Res<Hunt>, Res<Armoury>, Res<WeaponParams>),
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
+    let (hunt, armoury, weapon_params) = weapons;
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())
@@ -178,9 +204,42 @@ fn update_hud(
         out.push('\n');
     }
 
+    // The weapon, which the hunt type chose, and whether it is ready. A
+    // trophy hunter needs to know the dart is back in before they show
+    // themselves; a survival hunter needs to know they are about to run dry.
+    let weapon = hunt.weapon();
+    let gun = weapon_params.gun(weapon);
+    let ready = if armoury.reloading_for > 0.0 {
+        format!("RELOADING {:.1} s", armoury.reloading_for)
+    } else {
+        format!(
+            "{} / {} {}",
+            armoury.rounds,
+            gun.magazine,
+            if weapon.is_lethal() {
+                "rounds"
+            } else {
+                "darts"
+            },
+        )
+    };
+    out.push_str(&format!(
+        "{}   {:<16} {ready}   kills {}   captures {}\n",
+        hunt.kind.name(),
+        weapon.name(),
+        armoury.kills,
+        armoury.captures,
+    ));
+    if let Some((text, age)) = &armoury.last_result
+        && *age < 3.0
+    {
+        out.push_str(text);
+        out.push('\n');
+    }
+
     out.push_str(
         "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   E climb   \
-         F1 dev panel   Esc release mouse",
+         LMB fire   R reload   Tab switch hunt   F1 dev panel   Esc release mouse",
     );
 
     hud.into_inner().0 = out;

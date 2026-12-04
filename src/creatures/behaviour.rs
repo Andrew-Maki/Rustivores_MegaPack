@@ -433,6 +433,41 @@ pub struct Behaviour {
     /// animal behaves as though it had never noticed them — which is how a
     /// tree ends a chase rather than merely pausing it.
     pub ignoring_hunter_for: f32,
+    /// A single step somewhere, then back to normal life: the gunfire rule.
+    /// See [`Errand`].
+    pub errand: Option<Errand>,
+    /// Tranquiliser darts that have landed. They do not wear off — the
+    /// session has no clock for them to wear off against, and DESIGN.md's
+    /// "the first dart commits you" means it.
+    pub darts: u32,
+    /// Seconds until the darts take effect. DESIGN.md: 4 s onset, counted
+    /// from the first dart — later darts do not push it back.
+    pub dart_onset_left: f32,
+    /// Seconds left of coming for the hunter because they were seen when the
+    /// dart landed. DESIGN.md: a darted dangerous animal "flees or attacks
+    /// depending on whether it had seen the hunter before the dart landed".
+    pub provoked_for: f32,
+}
+
+/// One discrete step towards or away from somewhere, after which the animal
+/// resumes what it was doing.
+///
+/// DESIGN.md's gunfire rule is per shot: "every shot alerts dangerous
+/// creatures within 300 m, and each one moves 30 m towards where the shot came
+/// from ... every shot also scatters benign creatures within 300 m, each
+/// moving 50–75 m away from it. Both are per shot — one discrete step each
+/// time the trigger is pulled." A goal with a destination and a time limit is
+/// exactly that, and the same shape serves a darted animal running off.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Errand {
+    pub to: Vec2,
+    /// What it looks like while it goes: investigating for a predator,
+    /// fleeing for prey.
+    pub act: Act,
+    /// How much it matters against everything else the animal could be doing.
+    pub score: f32,
+    /// Seconds before it gives up getting there.
+    pub left: f32,
 }
 
 /// How much of a quarry's own length counts towards a biter's reach.
@@ -600,6 +635,10 @@ impl Behaviour {
             fled_from: None,
             besieged_for: 0.0,
             ignoring_hunter_for: 0.0,
+            errand: None,
+            darts: 0,
+            dart_onset_left: 0.0,
+            provoked_for: 0.0,
         }
     }
 
@@ -816,6 +855,23 @@ pub struct BehaviourParams {
     /// And how long it then ignores the hunter for — long enough to wander
     /// well away, so that climbing down is a real choice and not a trap.
     pub bored_seconds: f32,
+
+    // --- Gunfire, and darts ---
+    /// How far a shot is heard. DESIGN.md: 300 m, the loudest thing on the
+    /// island by a factor of two.
+    pub gunfire_radius: f32,
+    /// How far each shot pulls a predator towards it. DESIGN.md: 30 m — so
+    /// ten shots bring one from the edge of its hearing to the player.
+    pub gunfire_pull: f32,
+    /// How far each shot pushes prey away, rolled per animal per shot.
+    /// DESIGN.md: 50–75 m.
+    pub gunfire_push_min: f32,
+    pub gunfire_push_max: f32,
+    /// How far a darted animal runs during the onset. DESIGN.md: "scores of
+    /// metres, not a token few steps", so that the second dart lands on a
+    /// running animal and the player has to watch where it drops.
+    pub dart_flee_min: f32,
+    pub dart_flee_max: f32,
     pub enabled: bool,
 }
 
@@ -884,6 +940,12 @@ impl Default for BehaviourParams {
             shake_length: 12.0,
             give_up_seconds: 25.0,
             bored_seconds: 60.0,
+            gunfire_radius: 300.0,
+            gunfire_pull: 30.0,
+            gunfire_push_min: 50.0,
+            gunfire_push_max: 75.0,
+            dart_flee_min: 60.0,
+            dart_flee_max: 120.0,
             enabled: true,
         }
     }
@@ -964,6 +1026,14 @@ pub fn decide_and_move(
         behaviour.strike_in = (behaviour.strike_in - dt).max(0.0);
         behaviour.wounded_for = (behaviour.wounded_for - dt).max(0.0);
         behaviour.ambushed_for = (behaviour.ambushed_for - dt).max(0.0);
+        behaviour.provoked_for = (behaviour.provoked_for - dt).max(0.0);
+        // A step finishes when it arrives, or gives up.
+        if let Some(errand) = &mut behaviour.errand {
+            errand.left -= dt;
+            if errand.left <= 0.0 || here.distance(errand.to) < 3.0 {
+                behaviour.errand = None;
+            }
+        }
         behaviour.eating_for = (behaviour.eating_for - dt).max(0.0);
         if behaviour.eating_for <= 0.0 {
             behaviour.hungry_in = (behaviour.hungry_in - dt).max(0.0);
@@ -1546,10 +1616,16 @@ pub fn hunt_the_herd(
     }
 
     for (entity, at) in killed {
-        // Despawning the root takes the body with it. There is no carcass
-        // *model* yet — the carcass is a position a predator returns to, which
-        // is the half that carries the gameplay.
-        commands.entity(entity).despawn();
+        // Down where it fell, on its side — a carcass you can see, which is
+        // where the predator will be coming back to.
+        crate::creatures::fell(
+            &mut commands,
+            entity,
+            crate::creatures::Body {
+                captured: false,
+                claimed: true,
+            },
+        );
         let _ = at;
     }
 
@@ -1664,6 +1740,151 @@ pub fn shake_the_tree(
     }
 }
 
+/// What one gunshot does to one animal: the step DESIGN.md specifies, or
+/// nothing if it is out of earshot. Pure, so the arithmetic — "ten shots bring
+/// a predator from the edge of its hearing all the way to you" — is testable.
+///
+/// A predator's steps **accumulate**: a second shot before it has finished
+/// the first step adds thirty metres to where it was already going, rather
+/// than restarting from where it stands. Otherwise a burst of fire would be
+/// no worse than one shot, which is the opposite of the rule's point.
+/// `roll` is 0–1, for where in the push range this animal lands.
+pub fn gunfire_errand(
+    here: Vec2,
+    current: Option<Errand>,
+    temperament: Temperament,
+    shot: Vec2,
+    params: &BehaviourParams,
+    roll: f32,
+) -> Option<Errand> {
+    if here.distance(shot) > params.gunfire_radius {
+        return current;
+    }
+    match temperament {
+        Temperament::Dangerous => {
+            let from = current
+                .filter(|it| it.act == Act::Investigate)
+                .map_or(here, |it| it.to);
+            let step = params.gunfire_pull.min(from.distance(shot));
+            Some(Errand {
+                to: from + (shot - from).normalize_or_zero() * step,
+                act: Act::Investigate,
+                // Above hunting the herd and wandering; below anything to do
+                // with a hunter it can actually sense. It does not know what
+                // you are yet, only where the noise was.
+                score: 3.2,
+                left: 30.0,
+            })
+        }
+        Temperament::Benign => {
+            let away = (here - shot).normalize_or(Vec2::X);
+            let distance = params.gunfire_push_min
+                + roll * (params.gunfire_push_max - params.gunfire_push_min);
+            Some(Errand {
+                to: here + away * distance,
+                act: Act::Flee,
+                // Below a hunter in plain sight and a carnivore at 100 m: a
+                // shot is a noise, and those are dangers.
+                score: 5.5,
+                left: 20.0,
+            })
+        }
+    }
+}
+
+/// Every animal in earshot of a gunshot takes its step.
+pub fn hear_gunfire(
+    params: Res<BehaviourParams>,
+    mut shots: MessageReader<crate::weapons::Gunshot>,
+    mut animals: Query<(&Transform, &mut Behaviour, &Species)>,
+    mut fired: Local<u32>,
+) {
+    for shot in shots.read() {
+        *fired = fired.wrapping_add(1);
+        let mut pulled = 0;
+        let mut pushed = 0;
+        for (transform, mut behaviour, species) in &mut animals {
+            let here = transform.translation.xz();
+            if here.distance(shot.at.xz()) > params.gunfire_radius {
+                continue;
+            }
+            let roll = unit(hash3(behaviour.id, *fired, 0x6A9F));
+            behaviour.errand = gunfire_errand(
+                here,
+                behaviour.errand,
+                species.temperament,
+                shot.at.xz(),
+                &params,
+                roll,
+            );
+            match species.temperament {
+                Temperament::Dangerous => pulled += 1,
+                Temperament::Benign => pushed += 1,
+            }
+        }
+        if pulled + pushed > 0 {
+            info!(
+                "Gunshot: {pulled} predator{} drawn {:.0} m closer, {pushed} herbivore{} pushed away",
+                if pulled == 1 { "" } else { "s" },
+                params.gunfire_pull,
+                if pushed == 1 { "" } else { "s" },
+            );
+        }
+    }
+}
+
+/// A body the player left, smelled on the wind by a predator, becomes that
+/// predator's carcass.
+///
+/// Andrew, 2026-12-04: a kill the player leaves attracts predators by smell;
+/// a capture does not. So a careless kill is not the end of the problem — it
+/// is a feeding site that will have a carnivore at it, and the place to stay
+/// away from on the walk back. Uses the same scent rule as the hunter's own:
+/// the predator has to be downwind of the body, within the range the wind at
+/// the body carries scent, scaled by its nose.
+///
+/// The first predator to smell it claims it and nobody else comes, for the
+/// same reason a predator's own kill is its own: five carnivores converging
+/// on one body would make every kill a brawl.
+pub fn smell_carcasses(
+    params: Res<BehaviourParams>,
+    field: Res<Heightfield>,
+    wind: Res<crate::world::wind::Wind>,
+    wind_params: Res<crate::world::wind::WindParams>,
+    perception: Res<crate::perception::PerceptionParams>,
+    mut bodies: Query<(&Transform, &mut crate::creatures::Body)>,
+    mut predators: Query<(&Transform, &mut Behaviour, &Species)>,
+) {
+    let flow = wind.flow();
+    let plume = perception.plume_half_angle.to_radians().cos();
+    for (at, mut body) in &mut bodies {
+        if body.claimed || body.captured {
+            continue;
+        }
+        let spot = at.translation.xz();
+        let carries = wind_params.scent_range(wind_params.speed_at(&field, spot.x, spot.y));
+        for (transform, mut behaviour, species) in &mut predators {
+            if species.temperament != Temperament::Dangerous || behaviour.carcass.is_some() {
+                continue;
+            }
+            let here = transform.translation.xz();
+            let range = carries * species.senses.scent_sensitivity;
+            if !crate::perception::scent_reaches(spot, here, flow, plume, range) {
+                continue;
+            }
+            info!(
+                "A {} has smelled the body at {:.0}, {:.0} and is coming to feed",
+                species.name, spot.x, spot.y,
+            );
+            behaviour.carcass = Some(spot);
+            behaviour.meals_left = params.carcass_meals.max(1);
+            behaviour.hungry_in = 0.0;
+            body.claimed = true;
+            break;
+        }
+    }
+}
+
 /// Score the options and take the best. The whole of the behaviour rules.
 ///
 /// Returns the act and the goal that serves it. Written as an ordered set of
@@ -1771,6 +1992,24 @@ fn choose(
     // regrouping, slowly, once it has decided it is safe to.
     if behaviour.scatter == Scatter::Settled && here.distance(behaviour.home) > behaviour.range {
         consider(1.0, Act::Return, home);
+    }
+
+    // --- One step somewhere: a gunshot heard, a dart run from ---
+    if let Some(errand) = behaviour.errand {
+        consider(errand.score, errand.act, Goal::Approach(errand.to));
+    }
+
+    // --- Darted, having seen who did it ---
+    //
+    // DESIGN.md: a dangerous animal "flees or attacks depending on whether it
+    // had seen the hunter before the dart landed" — "seen, it comes for the
+    // thing it knows is there". So for the onset it knows, whatever its senses
+    // say now, and it comes at a charge. That is what makes stalking matter
+    // at the moment of the shot rather than only before it.
+    if behaviour.provoked_for > 0.0
+        && let Some(hunter) = hunter
+    {
+        consider(8.6, Act::Charge, Goal::Approach(hunter));
     }
 
     // --- Wounded ---
@@ -3291,6 +3530,48 @@ mod tests {
             plume,
             params.rival_notice,
         ));
+    }
+
+    /// **"Ten shots bring a predator from the edge of its hearing all the way
+    /// to you."** DESIGN.md's arithmetic, run: the steps accumulate, so a burst
+    /// is ten steps and not one restarted ten times. Prey goes the other way,
+    /// 50–75 m a shot, and nothing out of earshot moves.
+    #[test]
+    fn gunfire_pulls_predators_in_step_by_step_and_pushes_prey_away() {
+        let params = BehaviourParams::default();
+        let shot = Vec2::ZERO;
+        let edge = Vec2::new(params.gunfire_radius - 1.0, 0.0);
+
+        let mut errand = None;
+        for _ in 0..10 {
+            errand = gunfire_errand(edge, errand, Temperament::Dangerous, shot, &params, 0.5);
+        }
+        let errand = errand.expect("a predator in earshot is drawn in");
+        assert_eq!(errand.act, Act::Investigate, "investigating, not charging");
+        assert!(
+            errand.to.distance(shot) < 1.0,
+            "ten shots should bring it all the way, still {:.0} m out",
+            errand.to.distance(shot),
+        );
+
+        let pushed = gunfire_errand(
+            Vec2::new(100.0, 0.0),
+            None,
+            Temperament::Benign,
+            shot,
+            &params,
+            0.0,
+        )
+        .expect("prey in earshot leaves");
+        assert_eq!(pushed.act, Act::Flee);
+        assert!((pushed.to.distance(shot) - (100.0 + params.gunfire_push_min)).abs() < 0.1);
+
+        let far = Vec2::new(params.gunfire_radius + 10.0, 0.0);
+        assert_eq!(
+            gunfire_errand(far, None, Temperament::Dangerous, shot, &params, 0.5),
+            None,
+            "out of earshot, nothing happens",
+        );
     }
 
     /// Reach between two animals is not reach against the player, and getting

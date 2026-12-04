@@ -12,6 +12,7 @@ mod perception;
 mod player;
 mod settings;
 mod util;
+mod weapons;
 mod world;
 
 use bevy::prelude::*;
@@ -83,6 +84,7 @@ fn main() {
             player::PlayerPlugin,
             creatures::CreaturesPlugin,
             perception::PerceptionPlugin,
+            weapons::WeaponsPlugin,
             audio::GameAudioPlugin,
             hud::HudPlugin,
             devtools::DevToolsPlugin,

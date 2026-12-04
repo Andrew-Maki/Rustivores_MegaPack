@@ -1,0 +1,816 @@
+//! Weapons: the rifles, the tranquiliser, and what each shot does to the island.
+//!
+//! DESIGN.md, "Weapons follow the hunt type": **a trophy hunt is a
+//! tranquiliser hunt, everything else is lethal**, and the two play nothing
+//! alike. Andrew, 2026-12-04, set the default armoury:
+//!
+//! | Gun | Holds | Reload | One hit | Hunt |
+//! | --- | --- | --- | --- | --- |
+//! | Semi-auto rifle | 20 | 3 s | 1 round | survival |
+//! | Double rifle | 2 | 3 s, once both are spent | **3 rounds** | survival |
+//! | Tranquiliser | 2 darts | 3 s for the pair | a dart | trophy |
+//!
+//! **Every gun fires one round per click.** The tranquiliser *is* the double
+//! rifle firing darts, without the power. A survival hunter **picks one rifle
+//! before the hunt and keeps it** — there is no switching in the field.
+//! Faster, heavier guns are what the trophy-count armoury will unlock later.
+//!
+//! First pass, deliberately: **hitscan, no drop.** The one hit region is the
+//! head, and Andrew made it absolute: **a head shot kills outright**, whatever
+//! the size. Everything else costs the animal the gun's power off the shared
+//! health pool, and every rifle shot makes the noise the gunfire rule is built
+//! on.
+//!
+//! There is no lodge to choose a hunt in yet (M5), so `--hunt trophy` and
+//! `--rifle double` choose at launch, the dev panel can change either, and
+//! `Tab` swaps hunt type for development.
+
+use bevy::prelude::*;
+use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
+use serde::{Deserialize, Serialize};
+
+use crate::creatures::behaviour::{Act, Behaviour, BehaviourParams, Errand, Temperament};
+use crate::creatures::{Body, Creature, Health, LETHAL_ROUND, Species, larger_than_a_polar_bear};
+use crate::perception::Senses;
+use crate::player::{Player, UiFocus};
+use crate::util::{hash3, unit};
+use crate::world::heightfield::Heightfield;
+use crate::world::wind::heading_vector;
+
+/// Which hunt this is, which decides the weapon.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum HuntType {
+    /// Take one alive. Tranquiliser only — DESIGN.md: "trophy hunters carry no
+    /// lethal weapon; evasion is the answer."
+    Trophy,
+    /// Survive and get out, with the rifle chosen for it.
+    ///
+    /// The default until the lodge exists, Andrew 2026-12-04, so the gunfire
+    /// rule is on show from the first click.
+    #[default]
+    Survival,
+}
+
+impl HuntType {
+    pub fn name(self) -> &'static str {
+        match self {
+            HuntType::Trophy => "trophy hunt",
+            HuntType::Survival => "hunt and survive",
+        }
+    }
+}
+
+/// The survival hunter's rifle, chosen before the hunt.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
+pub enum Rifle {
+    #[default]
+    SemiAuto,
+    Double,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Weapon {
+    SemiAuto,
+    DoubleRifle,
+    Tranquiliser,
+}
+
+impl Weapon {
+    pub fn name(self) -> &'static str {
+        match self {
+            Weapon::SemiAuto => "semi-auto rifle",
+            Weapon::DoubleRifle => "double rifle",
+            Weapon::Tranquiliser => "tranquiliser",
+        }
+    }
+
+    pub fn is_lethal(self) -> bool {
+        self != Weapon::Tranquiliser
+    }
+}
+
+/// How a gun handles: what it holds, how long to refill it, the shortest gap
+/// between shots, and how many rounds of damage one hit does.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Gun {
+    pub magazine: u32,
+    pub reload_seconds: f32,
+    pub interval: f32,
+    pub power: f32,
+    pub range: f32,
+}
+
+/// This session's hunt and the gun it is carrying. Not saved: it is chosen per
+/// hunt, by the lodge once there is one.
+#[derive(Resource, Default)]
+pub struct Hunt {
+    pub kind: HuntType,
+    pub rifle: Rifle,
+}
+
+impl Hunt {
+    /// The one gun this hunt carries.
+    pub fn weapon(&self) -> Weapon {
+        match (self.kind, self.rifle) {
+            (HuntType::Trophy, _) => Weapon::Tranquiliser,
+            (HuntType::Survival, Rifle::SemiAuto) => Weapon::SemiAuto,
+            (HuntType::Survival, Rifle::Double) => Weapon::DoubleRifle,
+        }
+    }
+}
+
+/// Weapon tunables, for the dev panel.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct WeaponParams {
+    /// DESIGN.md: 20 a magazine, a full 20 back in 3 s, and no limit beyond
+    /// that. What restrains the player is the gunfire rule, not supply.
+    pub semi_magazine: u32,
+    pub semi_reload_seconds: f32,
+    /// Shortest gap between shots: one per click, but not faster than this.
+    pub semi_interval: f32,
+    /// Andrew: two rounds, three times the power, three seconds to reload once
+    /// both are spent.
+    pub double_magazine: u32,
+    pub double_reload_seconds: f32,
+    pub double_interval: f32,
+    pub double_power: f32,
+    pub rifle_range: f32,
+    /// The tranquiliser is the double rifle firing darts: two loaded, one per
+    /// click, three seconds to reload the pair.
+    pub dart_magazine: u32,
+    pub dart_reload_seconds: f32,
+    pub dart_interval: f32,
+    /// DESIGN.md: 4 s before a dart takes effect.
+    pub dart_onset_seconds: f32,
+    /// A dart is a short-range weapon, which is most of why stalking matters.
+    pub dart_range: f32,
+    /// How generous a hit is, as a multiple of the animal's body radius.
+    pub hit_allowance: f32,
+}
+
+impl Default for WeaponParams {
+    fn default() -> Self {
+        Self {
+            semi_magazine: 20,
+            semi_reload_seconds: 3.0,
+            semi_interval: 0.15,
+            double_magazine: 2,
+            double_reload_seconds: 3.0,
+            double_interval: 0.25,
+            double_power: 3.0,
+            rifle_range: 400.0,
+            dart_magazine: 2,
+            dart_reload_seconds: 3.0,
+            dart_interval: 0.25,
+            dart_onset_seconds: 4.0,
+            dart_range: 120.0,
+            hit_allowance: 1.15,
+        }
+    }
+}
+
+impl WeaponParams {
+    pub fn gun(&self, weapon: Weapon) -> Gun {
+        match weapon {
+            Weapon::SemiAuto => Gun {
+                magazine: self.semi_magazine.max(1),
+                reload_seconds: self.semi_reload_seconds,
+                interval: self.semi_interval,
+                power: 1.0,
+                range: self.rifle_range,
+            },
+            Weapon::DoubleRifle => Gun {
+                magazine: self.double_magazine.max(1),
+                reload_seconds: self.double_reload_seconds,
+                interval: self.double_interval,
+                power: self.double_power,
+                range: self.rifle_range,
+            },
+            Weapon::Tranquiliser => Gun {
+                magazine: self.dart_magazine.max(1),
+                reload_seconds: self.dart_reload_seconds,
+                interval: self.dart_interval,
+                power: 0.0,
+                range: self.dart_range,
+            },
+        }
+    }
+}
+
+/// The player's gun state, and what the hunt has produced so far.
+#[derive(Resource, Default)]
+pub struct Armoury {
+    /// Which gun the magazine below belongs to. If the hunt's weapon changes
+    /// — the dev panel, `Tab` — the magazine is refilled for the new one.
+    pub loaded_for: Option<Weapon>,
+    /// Rounds or darts left.
+    pub rounds: u32,
+    /// Seconds left of a reload.
+    pub reloading_for: f32,
+    /// Seconds before the next shot is allowed at all.
+    pub ready_in: f32,
+    /// What the last shot did, and how long ago, for the HUD.
+    pub last_result: Option<(String, f32)>,
+    pub kills: u32,
+    pub captures: u32,
+}
+
+impl Armoury {
+    /// One frame of reloading, and refilling for a different gun.
+    pub fn tick(&mut self, weapon: Weapon, gun: Gun, dt: f32) {
+        if self.loaded_for != Some(weapon) {
+            self.loaded_for = Some(weapon);
+            self.rounds = gun.magazine;
+            self.reloading_for = 0.0;
+            self.ready_in = 0.0;
+        }
+        self.ready_in = (self.ready_in - dt).max(0.0);
+        if self.reloading_for > 0.0 {
+            self.reloading_for -= dt;
+            if self.reloading_for <= 0.0 {
+                self.reloading_for = 0.0;
+                self.rounds = gun.magazine;
+            }
+        }
+    }
+
+    /// Pull the trigger. True if a round went; empties start the reload.
+    pub fn fire(&mut self, gun: Gun) -> bool {
+        if self.ready_in > 0.0 || self.reloading_for > 0.0 {
+            return false;
+        }
+        if self.rounds == 0 {
+            self.reloading_for = gun.reload_seconds;
+            return false;
+        }
+        self.rounds -= 1;
+        self.ready_in = gun.interval;
+        if self.rounds == 0 {
+            self.reloading_for = gun.reload_seconds;
+        }
+        true
+    }
+}
+
+/// The trigger, pulled. Written by the mouse — and by `--shoot-test`, which is
+/// why it is a message: the self-test goes through exactly the path a click
+/// does.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Fire {
+    pub from: Vec3,
+    /// Unit length.
+    pub dir: Vec3,
+}
+
+/// A rifle went off here. The thing the gunfire rule and the audio both hear.
+/// A dart raises nothing: the tranquiliser is silent.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Gunshot {
+    pub at: Vec3,
+}
+
+/// How many darts drop an animal of this length. DESIGN.md: 1 below a polar
+/// bear or a yeti, 2 above, and never more — a capture rule, not a damage
+/// model. Which is also why the tranquiliser holds two.
+pub fn darts_needed(length: f32) -> u32 {
+    if larger_than_a_polar_bear(length) {
+        2
+    } else {
+        1
+    }
+}
+
+/// Where along a ray it first passes within `radius` of the segment `a`–`b`,
+/// or `None`. The whole of hit detection: an animal is two capsules.
+///
+/// Closest points between the ray, as a segment of length `range`, and the
+/// body segment; a hit if they come within the radius. Reports the distance
+/// to the closest approach rather than to the capsule's surface, which is at
+/// most a body radius out and does not matter for deciding which animal was
+/// hit first.
+pub fn ray_hits_capsule(
+    origin: Vec3,
+    dir: Vec3,
+    range: f32,
+    a: Vec3,
+    b: Vec3,
+    radius: f32,
+) -> Option<f32> {
+    let d1 = dir * range;
+    let d2 = b - a;
+    let r = origin - a;
+    let aa = d1.dot(d1);
+    let ee = d2.dot(d2);
+    let f = d2.dot(r);
+    let (s, t) = if ee <= f32::EPSILON {
+        ((-d1.dot(r) / aa).clamp(0.0, 1.0), 0.0)
+    } else {
+        let c = d1.dot(r);
+        let bb = d1.dot(d2);
+        let denom = aa * ee - bb * bb;
+        let mut s = if denom > f32::EPSILON {
+            ((bb * f - c * ee) / denom).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let mut t = (bb * s + f) / ee;
+        if t < 0.0 {
+            t = 0.0;
+            s = (-c / aa).clamp(0.0, 1.0);
+        } else if t > 1.0 {
+            t = 1.0;
+            s = ((bb - c) / aa).clamp(0.0, 1.0);
+        }
+        (s, t)
+    };
+    let on_ray = origin + d1 * s;
+    let on_body = a + d2 * t;
+    let miss = on_ray.distance(on_body);
+    // Where the ray *enters*, not where it passes closest: back off from the
+    // closest approach by the half-chord at that depth. Without this a fat
+    // torso and a thin skull side by side report nearly the same distance and
+    // the torso wins a shot that was plainly through the head.
+    (miss <= radius).then(|| (s * range - (radius * radius - miss * miss).sqrt()).max(0.0))
+}
+
+/// How far a ray goes before the ground stops it.
+pub fn terrain_stops(field: &Heightfield, origin: Vec3, dir: Vec3, range: f32) -> f32 {
+    let step = 0.5;
+    let mut travelled = step;
+    while travelled <= range {
+        let at = origin + dir * travelled;
+        if at.y < field.height_at(at.x, at.z) {
+            return travelled;
+        }
+        travelled += step;
+    }
+    range
+}
+
+/// An animal's body for hit-testing: the **head** on its own, so a head shot
+/// can be told apart, then the spine from tail to neck, then hip to ground for
+/// the legs. Generous on purpose — a hunter who put the crosshair on the
+/// animal should hit it.
+///
+/// Andrew, 2026-12-04: **a head shot kills outright**, whatever the size. So
+/// the head capsule is the one place on the body where placement matters in
+/// this first pass, and it matters absolutely.
+pub fn body_capsules(
+    at: Vec3,
+    heading: f32,
+    species: &Species,
+    allowance: f32,
+) -> [(Vec3, Vec3, f32); 4] {
+    let forward = heading_vector(heading);
+    let forward = Vec3::new(forward.x, 0.0, forward.y);
+    let lift = Vec3::Y * (species.eye_height() - species.leg_length);
+    let shoulders = at + forward * species.body_length * 0.5;
+    let tail = at - forward * (species.body_length * 0.5 + species.tail_length);
+    let neck_top = shoulders + forward * species.neck_length + lift;
+    let snout = neck_top + forward * species.head_length;
+    let feet = at - Vec3::Y * species.leg_length;
+    let radius = species.body_radius * allowance;
+    [
+        // The skull is narrower than the torso.
+        (neck_top, snout, (radius * 0.45).max(0.35)),
+        (tail, shoulders, radius),
+        // The neck is its own, thinner capsule — the first version ran the
+        // torso's full radius all the way to the skull, which swallowed every
+        // head shot taken from the side.
+        (shoulders, neck_top, radius * 0.5),
+        (at, feet, radius * 0.6),
+    ]
+}
+
+/// Which capsule of [`body_capsules`] is the head.
+pub const HEAD: usize = 0;
+
+pub struct WeaponsPlugin;
+
+impl Plugin for WeaponsPlugin {
+    fn build(&self, app: &mut App) {
+        let args: Vec<String> = std::env::args().collect();
+        let flag = |name: &str, value: &str| {
+            args.windows(2)
+                .any(|pair| pair[0] == name && pair[1] == value)
+        };
+        app.insert_resource(Hunt {
+            kind: if flag("--hunt", "trophy") {
+                HuntType::Trophy
+            } else {
+                HuntType::Survival
+            },
+            rifle: if flag("--rifle", "double") {
+                Rifle::Double
+            } else {
+                Rifle::SemiAuto
+            },
+        })
+        .init_resource::<WeaponParams>()
+        .init_resource::<Armoury>()
+        .add_message::<Fire>()
+        .add_message::<Gunshot>()
+        // After the senses, so "had it seen the hunter when the dart landed"
+        // reads this frame; before the animals decide, so they hear the shot
+        // the frame it is fired.
+        .add_systems(
+            Update,
+            (pull_trigger, resolve_shots, take_effect)
+                .chain()
+                .after(crate::perception::Sensing)
+                .before(crate::creatures::Deciding),
+        );
+    }
+}
+
+/// The mouse. Left button fires, one round per click; `R` reloads early;
+/// `Tab` swaps hunt type, for development only, until the lodge chooses it.
+///
+/// One round per click, Andrew 2026-12-04 — every shot a decision, which
+/// suits a rule that charges for each one. There is deliberately no key to
+/// change rifle: the survival hunter picks one before the hunt and keeps it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the trigger reads both input devices, the UI's claim on them, the \
+              cursor, the hunt and the gun, and where the player is aiming"
+)]
+fn pull_trigger(
+    buttons: Res<ButtonInput<MouseButton>>,
+    keys: Res<ButtonInput<KeyCode>>,
+    focus: Res<UiFocus>,
+    mut hunt: ResMut<Hunt>,
+    params: Res<WeaponParams>,
+    mut armoury: ResMut<Armoury>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    player: Single<&Transform, With<Player>>,
+    mut fire: MessageWriter<Fire>,
+) {
+    if !focus.keyboard && keys.just_pressed(KeyCode::Tab) {
+        hunt.kind = match hunt.kind {
+            HuntType::Trophy => HuntType::Survival,
+            HuntType::Survival => HuntType::Trophy,
+        };
+        info!(
+            "Switched to a {} — {}",
+            hunt.kind.name(),
+            hunt.weapon().name()
+        );
+    }
+    // Only with the mouse captured: a free cursor is a cursor on the dev
+    // panel, and clicking a slider must not shoot a Stegosaurus.
+    if cursor.grab_mode == CursorGrabMode::None || focus.pointer {
+        return;
+    }
+    let gun = params.gun(hunt.weapon());
+    if !focus.keyboard
+        && keys.just_pressed(KeyCode::KeyR)
+        && armoury.rounds < gun.magazine
+        && armoury.reloading_for <= 0.0
+    {
+        armoury.reloading_for = gun.reload_seconds;
+    }
+    if buttons.just_pressed(MouseButton::Left) {
+        fire.write(Fire {
+            from: player.translation,
+            dir: *player.forward(),
+        });
+    }
+}
+
+/// Every trigger pull this frame: is the gun ready, what did it hit, and what
+/// did that do.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a shot reads the gun, the hunt, the ground it travels over and \
+              every animal it might hit, and writes the noise it makes"
+)]
+fn resolve_shots(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    hunt: Res<Hunt>,
+    params: Res<WeaponParams>,
+    behaviour_params: Res<BehaviourParams>,
+    mut armoury: ResMut<Armoury>,
+    mut fired: MessageReader<Fire>,
+    mut gunshots: MessageWriter<Gunshot>,
+    mut animals: Query<(
+        Entity,
+        &Transform,
+        &Creature,
+        &Species,
+        &mut Health,
+        &mut Behaviour,
+        &Senses,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let weapon = hunt.weapon();
+    let gun = params.gun(weapon);
+    armoury.tick(weapon, gun, dt);
+    if let Some((_, age)) = &mut armoury.last_result {
+        *age += dt;
+    }
+
+    for shot in fired.read() {
+        if !armoury.fire(gun) {
+            continue;
+        }
+        // The noise is the shot, hit or miss — that is the rule. A dart makes
+        // none.
+        if weapon.is_lethal() {
+            gunshots.write(Gunshot { at: shot.from });
+        }
+
+        let range = gun.range;
+        let dir = shot.dir.normalize_or_zero();
+        let ground = terrain_stops(&field, shot.from, dir, range);
+
+        // The nearest animal the ray passes through before the ground, and
+        // whether it went through the skull. The head and neck capsules
+        // overlap where they join, so "the head" is any shot that enters the
+        // skull within half a metre of first touching the animal — the first
+        // version took the nearest capsule and lost a dead-centre head shot to
+        // the neck by a few centimetres.
+        let hit = animals
+            .iter()
+            .filter_map(|(entity, transform, creature, species, ..)| {
+                let entries: Vec<Option<f32>> = body_capsules(
+                    transform.translation,
+                    creature.heading,
+                    species,
+                    params.hit_allowance,
+                )
+                .iter()
+                .map(|&(a, b, r)| ray_hits_capsule(shot.from, dir, range, a, b, r))
+                .collect();
+                let first = entries.iter().flatten().copied().reduce(f32::min)?;
+                if first >= ground {
+                    return None;
+                }
+                let head = entries[HEAD].is_some_and(|it| it <= first + 0.5);
+                Some((entity, first, head))
+            })
+            .min_by(|a, b| a.1.total_cmp(&b.1));
+
+        let Some((entity, distance, head)) = hit else {
+            armoury.last_result = Some(("missed".into(), 0.0));
+            continue;
+        };
+        let Ok((_, transform, _, species, mut health, mut behaviour, senses)) =
+            animals.get_mut(entity)
+        else {
+            continue;
+        };
+
+        match weapon {
+            Weapon::SemiAuto | Weapon::DoubleRifle => {
+                // The gun's power off the same pool the animals' teeth draw
+                // from — one round for the semi-auto, three for the double — or
+                // all of it, through the skull. Andrew, 2026-12-04: "head shot
+                // kills outright", whatever the size.
+                if head {
+                    health.current = 0.0;
+                } else {
+                    health.current -= LETHAL_ROUND * gun.power;
+                }
+                behaviour.wounded_for = behaviour_params.wounded_seconds;
+                if health.alive() {
+                    let left = (health.current / (LETHAL_ROUND * gun.power.max(0.01))).ceil();
+                    let text = format!(
+                        "HIT {} at {distance:.0} m — wounded, {left:.0} more to drop it",
+                        species.name,
+                    );
+                    info!("{text}");
+                    armoury.last_result = Some((text, 0.0));
+                } else {
+                    let text = format!(
+                        "KILLED {} at {distance:.0} m{}",
+                        species.name,
+                        if head { " — head shot" } else { "" },
+                    );
+                    info!("{text}");
+                    armoury.last_result = Some((text, 0.0));
+                    armoury.kills += 1;
+                    // Unclaimed: it is the player's kill, and the first
+                    // predator downwind of it will come and make it its own.
+                    crate::creatures::fell(
+                        &mut commands,
+                        entity,
+                        Body {
+                            captured: false,
+                            claimed: false,
+                        },
+                    );
+                }
+            }
+            Weapon::Tranquiliser => {
+                behaviour.darts += 1;
+                // The onset runs from the first dart and is not pushed back by
+                // later ones. `--shoot-test` found the version that restarted
+                // it: a hunter who kept firing kept the animal on its feet,
+                // seven darts in, which turns a 4 s onset into a penalty for
+                // shooting well. A dart into an animal whose onset has already
+                // run out (one dart, not enough) starts a fresh one.
+                if behaviour.dart_onset_left <= 0.0 {
+                    behaviour.dart_onset_left = params.dart_onset_seconds;
+                }
+                let needed = darts_needed(species.total_length());
+                // DESIGN.md: "anything not dangerous flees scores of metres";
+                // a dangerous one "flees or attacks depending on whether it had
+                // seen the hunter before the dart landed".
+                let seen = senses.sees;
+                if species.temperament == Temperament::Dangerous && seen {
+                    behaviour.provoked_for = params.dart_onset_seconds;
+                } else {
+                    let here = transform.translation.xz();
+                    let away = (here - shot.from.xz()).normalize_or(Vec2::X);
+                    let roll = unit(hash3(behaviour.id, behaviour.darts, 0xDA27));
+                    let run = behaviour_params.dart_flee_min
+                        + roll * (behaviour_params.dart_flee_max - behaviour_params.dart_flee_min);
+                    behaviour.errand = Some(Errand {
+                        to: here + away * run,
+                        act: Act::Flee,
+                        score: 6.6,
+                        left: 20.0,
+                    });
+                }
+                let text = format!(
+                    "DART in {} at {distance:.0} m — {} of {needed}{}",
+                    species.name,
+                    behaviour.darts.min(needed),
+                    if behaviour.darts >= needed {
+                        ", watch where it drops"
+                    } else if species.temperament == Temperament::Dangerous && seen {
+                        ", and it saw you"
+                    } else {
+                        ""
+                    },
+                );
+                info!("{text}");
+                armoury.last_result = Some((text, 0.0));
+            }
+        }
+    }
+}
+
+/// Darts taking effect. When the onset runs out on an animal with enough of
+/// them in it, it goes down — and stays down for the session.
+fn take_effect(
+    mut commands: Commands,
+    time: Res<Time>,
+    mut armoury: ResMut<Armoury>,
+    mut animals: Query<(Entity, &mut Behaviour, &Species)>,
+) {
+    let dt = time.delta_secs();
+    for (entity, mut behaviour, species) in &mut animals {
+        if behaviour.dart_onset_left <= 0.0 {
+            continue;
+        }
+        behaviour.dart_onset_left -= dt;
+        if behaviour.dart_onset_left > 0.0 {
+            continue;
+        }
+        behaviour.dart_onset_left = 0.0;
+        if behaviour.darts >= darts_needed(species.total_length()) {
+            armoury.captures += 1;
+            let text = format!("CAPTURED a {}", species.name);
+            info!("{text}");
+            armoury.last_result = Some((text, 0.0));
+            // Asleep, not dead: nothing will come to eat it.
+            crate::creatures::fell(
+                &mut commands,
+                entity,
+                Body {
+                    captured: true,
+                    claimed: true,
+                },
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A ray through the middle of a capsule hits it at the right distance; one
+    /// that passes a body radius and more to the side misses.
+    #[test]
+    fn a_ray_hits_what_it_passes_through_and_nothing_beside_it() {
+        let a = Vec3::new(-5.0, 2.0, 50.0);
+        let b = Vec3::new(5.0, 2.0, 50.0);
+        let hit = ray_hits_capsule(Vec3::new(0.0, 2.0, 0.0), Vec3::Z, 400.0, a, b, 1.0);
+        let distance = hit.expect("straight through the middle");
+        assert!(
+            (distance - 49.0).abs() < 0.5,
+            "should enter a one-metre body at 49 m, hit at {distance}",
+        );
+
+        assert_eq!(
+            ray_hits_capsule(Vec3::new(0.0, 4.0, 0.0), Vec3::Z, 400.0, a, b, 1.0),
+            None,
+            "two metres above a one-metre body",
+        );
+        assert_eq!(
+            ray_hits_capsule(Vec3::new(0.0, 2.0, 0.0), Vec3::Z, 30.0, a, b, 1.0),
+            None,
+            "out of range",
+        );
+        assert_eq!(
+            ray_hits_capsule(Vec3::new(0.0, 2.0, 0.0), -Vec3::Z, 400.0, a, b, 1.0),
+            None,
+            "behind the muzzle",
+        );
+    }
+
+    /// DESIGN.md's dart table: one below polar-bear size, two above, never
+    /// more. Every animal on the island today is a two-darter.
+    #[test]
+    fn darts_needed_follows_the_polar_bear_line() {
+        assert_eq!(darts_needed(2.0), 1);
+        assert_eq!(darts_needed(9.6), 2);
+        assert_eq!(darts_needed(25.0), 2, "capped at two, whatever the size");
+        for species in [
+            Species::allosaurus(),
+            Species::stegosaurus(),
+            Species::tyrannosaurus(),
+            Species::triceratops(),
+        ] {
+            assert_eq!(darts_needed(species.total_length()), 2, "{}", species.name);
+        }
+    }
+
+    /// The hunt type *is* the weapon. A trophy hunt with a rifle in it would
+    /// be the mode DESIGN.md explicitly rejects — whichever rifle was chosen.
+    #[test]
+    fn a_trophy_hunt_carries_no_lethal_weapon() {
+        for rifle in [Rifle::SemiAuto, Rifle::Double] {
+            let trophy = Hunt {
+                kind: HuntType::Trophy,
+                rifle,
+            };
+            assert_eq!(trophy.weapon(), Weapon::Tranquiliser);
+        }
+        let semi = Hunt {
+            kind: HuntType::Survival,
+            rifle: Rifle::SemiAuto,
+        };
+        let double = Hunt {
+            kind: HuntType::Survival,
+            rifle: Rifle::Double,
+        };
+        assert_eq!(semi.weapon(), Weapon::SemiAuto);
+        assert_eq!(double.weapon(), Weapon::DoubleRifle);
+    }
+
+    /// Andrew's three guns, 2026-12-04. The double rifle: two rounds at three
+    /// times the power, then three seconds before it fires again. The
+    /// tranquiliser: the same gun firing darts, two per load, no power. The
+    /// semi-auto: twenty at one round each. **One round per click on all of
+    /// them** — firing twice in a frame must not empty a double.
+    #[test]
+    fn each_gun_fires_one_round_a_click_and_reloads_when_empty() {
+        let params = WeaponParams::default();
+        for (weapon, holds, power) in [
+            (Weapon::SemiAuto, 20, 1.0),
+            (Weapon::DoubleRifle, 2, 3.0),
+            (Weapon::Tranquiliser, 2, 0.0),
+        ] {
+            let gun = params.gun(weapon);
+            assert_eq!(gun.magazine, holds, "{}", weapon.name());
+            assert_eq!(gun.power, power, "{}", weapon.name());
+            assert_eq!(gun.reload_seconds, 3.0, "{}", weapon.name());
+
+            let mut armoury = Armoury::default();
+            armoury.tick(weapon, gun, 0.0);
+            let mut fired = 0;
+            let mut seconds = 0.0;
+            // Click as fast as the gun allows until it runs dry.
+            while armoury.reloading_for <= 0.0 && seconds < 60.0 {
+                if armoury.fire(gun) {
+                    fired += 1;
+                }
+                assert!(!armoury.fire(gun), "one round per click, not two");
+                armoury.tick(weapon, gun, 0.05);
+                seconds += 0.05;
+            }
+            assert_eq!(fired, holds, "{} should empty after {holds}", weapon.name());
+
+            // Then nothing for the reload, and a full load after it.
+            let mut waited = 0.0;
+            while armoury.reloading_for > 0.0 {
+                assert!(
+                    !armoury.fire(gun),
+                    "{} fired while reloading",
+                    weapon.name()
+                );
+                armoury.tick(weapon, gun, 0.05);
+                waited += 0.05;
+            }
+            assert!((waited - gun.reload_seconds).abs() < 0.1);
+            assert_eq!(armoury.rounds, holds);
+        }
+    }
+}

@@ -422,7 +422,54 @@ const LARGEST_LENGTH: f32 = 15.0;
 /// points, and therefore the single number that ties the player's weapons to
 /// the animals' teeth. 100 so that one round is one "hit" and the table reads
 /// directly as hundreds of health.
-const LETHAL_ROUND: f32 = 100.0;
+pub const LETHAL_ROUND: f32 = 100.0;
+
+/// An animal that is down: killed, or tranquilised and captured. It stays
+/// where it fell, on its side, for the rest of the session.
+///
+/// DESIGN.md: "a tranquilised animal stays down for the rest of the session",
+/// and a kill leaves a carcass — "a place the player can learn". Both used to
+/// be invisible: a kill despawned the animal, leaving a carcass that was only
+/// a position in a predator's memory. A body on the ground is the cheapest
+/// readable version of that information, and the island not refilling becomes
+/// something the player can *see*.
+#[derive(Component, Clone, Copy, Debug)]
+pub struct Body {
+    pub captured: bool,
+    /// A predator has made this its carcass. A predator's own kill is claimed
+    /// from the moment it dies; one the *player* leaves lies unclaimed until a
+    /// predator smells it — see [`behaviour::smell_carcasses`]. Andrew,
+    /// 2026-12-04: kills attract predators, captures do not.
+    pub claimed: bool,
+}
+
+/// Take an animal out of the living: no more deciding, sensing, calling or
+/// walking, and lay it down where it is.
+///
+/// Removing [`Creature`] is what takes it out of every system at once —
+/// perception, behaviour, audio and the animation all query for it — so this
+/// is one line rather than a flag that every system would have to remember to
+/// check.
+pub fn fell(commands: &mut Commands, entity: Entity, body: Body) {
+    commands
+        .entity(entity)
+        .remove::<(
+            Creature,
+            behaviour::Behaviour,
+            crate::perception::Senses,
+            crate::audio::CreatureVoice,
+        )>()
+        .insert(body);
+}
+
+/// Roll a newly fallen animal onto its side, on the ground.
+fn lay_down(field: Res<Heightfield>, mut bodies: Query<(&mut Transform, &Species), Added<Body>>) {
+    for (mut transform, species) in &mut bodies {
+        transform.rotation *= Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        let at = transform.translation;
+        transform.translation.y = field.height_at(at.x, at.z) + species.body_radius * 0.9;
+    }
+}
 
 /// The polar-bear line, by nose-to-tail length: below it one round drops an
 /// animal and a wounded one runs rather than fights.
@@ -724,9 +771,12 @@ impl Plugin for CreaturesPlugin {
                     behaviour::decide_and_move,
                     behaviour::strike_the_hunter,
                     behaviour::hunt_the_herd,
+                    behaviour::hear_gunfire,
+                    behaviour::smell_carcasses,
                     behaviour::raise_the_alarm,
                     behaviour::shake_the_tree,
                     animate,
+                    lay_down,
                 )
                     .chain()
                     .in_set(Deciding)

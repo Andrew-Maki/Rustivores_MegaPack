@@ -313,6 +313,37 @@ pub fn creature_call(base_hz: f32, seconds: f32) -> Synth {
     Synth::new(samples)
 }
 
+/// A rifle shot: a sharp crack and a low thump under it, then a short tail.
+///
+/// The loudest sound in the game on purpose — DESIGN.md makes the player's
+/// own weapon the loudest thing on the island by a factor of two, and the
+/// sound should say so. What it costs is in the gunfire rule, not here.
+pub fn gunshot() -> Synth {
+    let seconds = 0.9;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut crack: Vec<f32> = (0..length).map(|index| noise(index, 0x6005_0001)).collect();
+    low_pass(&mut crack, 0.55);
+
+    let samples: Vec<f32> = crack
+        .iter()
+        .enumerate()
+        .map(|(index, &noise)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            let crack = noise * (-t * 38.0).exp();
+            // The thump falls in pitch as it goes, which is what reads as a
+            // report rather than a click.
+            let hz = 70.0 - t * 30.0;
+            let thump = (t * hz * std::f32::consts::TAU).sin() * (-t * 7.0).exp() * 0.7;
+            // A rough tail, so it sounds outdoors rather than in a booth.
+            let tail = noise * 0.08 * (-t * 4.5).exp();
+            crack + thump + tail
+        })
+        .collect();
+    let mut samples = samples;
+    normalise(&mut samples, 0.95);
+    Synth::new(samples)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,6 +356,7 @@ mod tests {
     fn nothing_clips() {
         let sounds = [
             ("surf", surf_loop(5.0)),
+            ("gunshot", gunshot()),
             ("soft step", footstep(Footfall::Soft, 0)),
             ("brush step", footstep(Footfall::Brush, 1)),
             ("hard step", footstep(Footfall::Hard, 2)),
