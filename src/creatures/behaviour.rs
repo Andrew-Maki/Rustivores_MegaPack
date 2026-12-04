@@ -395,9 +395,10 @@ pub struct Behaviour {
     /// which is where relative speed decides the outcome, and why the roster
     /// writes its own results.
     pub ambushed_for: f32,
-    /// Whether this individual picks fights with its equals. Rolled once and
-    /// stable for the island. See [`BehaviourParams::quarrelsome_share`].
-    pub quarrelsome: bool,
+    /// This animal's place on the island's roster, stable for the island.
+    /// What a pair's fight-or-walk-away roll is seeded from — see
+    /// [`pair_fights`].
+    pub id: u32,
     /// Where it is in the scatter-and-regroup cycle after an attack.
     pub scatter: Scatter,
     /// How far *this* animal runs when an attack scatters it, as a position
@@ -447,14 +448,82 @@ pub struct Neighbour {
     /// Which species, as a hash of its name — enough to answer "same kind as
     /// me?" without carrying a `String` into a hot loop.
     pub kind: u32,
-    /// Whether this individual will pick a fight with an equal.
-    ///
-    /// Carried on the *neighbour* and not only on the animal itself so that
-    /// both parties reach the same answer: a quarrel is a property of the pair.
-    /// Andrew said two Tyrannosaurus that meet "**may** fight each other", and
-    /// if only the aggressor knew that, the other would stand there being
-    /// bitten — which is not a fight, it is an execution.
-    pub quarrelsome: bool,
+    /// Which individual, for the pair roll. See [`pair_fights`].
+    pub id: u32,
+    /// Whether this animal and the one deciding have noticed each other —
+    /// seen or smelled, within [`BehaviourParams::rival_notice`], by either
+    /// of them. See [`notice_each_other`]. Only rivals need it, so it is only
+    /// computed for those.
+    pub noticed: bool,
+}
+
+/// Whether two rivals who have noticed each other fight, or go their separate
+/// ways.
+///
+/// Andrew, 2026-12-04: same-species carnivores are aggressive towards one
+/// another "40 percent of the time ... except trex and larger. about 65
+/// percent of the time." So it is a property of the **pair**, not of either
+/// animal: one roll, seeded from both ids in either order so both animals
+/// reach the same answer, and stable for the island. A given pair of
+/// Allosaurus are the sort that fight or the sort that do not, and across the
+/// island 40% of pairs are the first sort.
+///
+/// It replaced a per-animal "quarrelsome" flag with an either-of-them rule,
+/// which sounded like a 67% share and actually produced 1 − 0.33² ≈ 89%.
+pub fn pair_fights(a: &Neighbour, b: &Neighbour, params: &BehaviourParams) -> bool {
+    let share = if a.length >= params.big_rival_length && b.length >= params.big_rival_length {
+        params.big_rival_aggression
+    } else {
+        params.rival_aggression
+    };
+    let (low, high) = (a.id.min(b.id), a.id.max(b.id));
+    unit(hash3(0xF1_6117, low, high)) < share
+}
+
+/// Whether two animals have noticed each other: either one **sees** the other
+/// — inside its cone, terrain not in the way — or **smells** it, being
+/// downwind, all within `range`.
+///
+/// Andrew: "see or smell them within 50 meters". Mutual on purpose, for the
+/// same reason the pair roll is: if only one animal knew, the other would
+/// stand there being bitten, which is an execution rather than a fight. And a
+/// ten-tonne animal that has started towards you is not hard to notice.
+///
+/// The geometry is perception's, reused rather than restated —
+/// [`scent_reaches`](crate::perception::scent_reaches) and
+/// [`line_of_sight_clear`](crate::perception::line_of_sight_clear) — because
+/// restating the scent rule is precisely how it got inverted once already.
+pub fn notice_each_other(
+    field: &Heightfield,
+    a: &Sighted,
+    b: &Sighted,
+    flow: Vec2,
+    plume_cosine: f32,
+    range: f32,
+) -> bool {
+    if a.at.xz().distance(b.at.xz()) > range {
+        return false;
+    }
+    let sees = |from: &Sighted, to: &Sighted| {
+        let bearing = (to.at.xz() - from.at.xz()).normalize_or_zero();
+        (bearing == Vec2::ZERO || bearing.dot(from.facing) >= from.cone_cosine)
+            && crate::perception::line_of_sight_clear(field, from.at, to.at, 2.0)
+    };
+    let smells = |from: &Sighted, to: &Sighted| {
+        crate::perception::scent_reaches(to.at.xz(), from.at.xz(), flow, plume_cosine, range)
+    };
+    sees(a, b) || sees(b, a) || smells(a, b) || smells(b, a)
+}
+
+/// Where an animal's eyes are and which way they point, for
+/// [`notice_each_other`].
+#[derive(Clone, Copy, Debug)]
+pub struct Sighted {
+    /// The eye, in world space.
+    pub at: Vec3,
+    pub facing: Vec2,
+    /// Cosine of half the sight cone.
+    pub cone_cosine: f32,
 }
 
 impl Neighbour {
@@ -508,7 +577,7 @@ impl Behaviour {
             carcass: None,
             meals_left: 0,
             ambushed_for: 0.0,
-            quarrelsome: unit(hash3(0xF1_6117, index, 0xBAD)) < params.quarrelsome_share,
+            id: index,
             scatter: Scatter::Settled,
             scatter_roll: unit(hash3(0x5CA7_7E12, index, 0x500)),
             fled_from: None,
@@ -660,23 +729,26 @@ pub struct BehaviourParams {
     pub pack_courage: usize,
     /// How close together they have to be to count as a pack.
     pub pack_radius: f32,
-    /// How far off a carnivore notices an equal worth squaring up to.
+    /// How close a carnivore has to be to an equal, **and see or smell it**,
+    /// before the two decide whether to fight. Andrew, 2026-12-04: "see or
+    /// smell them within 50 meters .. are they going to fight or go their
+    /// separate ways".
     ///
-    /// Andrew: two of them meet "probably coming together after hearing
-    /// gunshots or randomly as they transit the island". The gunshot half
-    /// needs weapons; this is the random-transit half, and it is only ever
-    /// rare because predators are solitary and territorial, which already
-    /// spreads them across the island. Make this large and the island becomes
-    /// a permanent brawl.
+    /// Short, and that is what keeps the island from being a permanent brawl:
+    /// predators are solitary and territorial, so two of them only come this
+    /// close by chance as they transit — or, once weapons exist, because
+    /// gunfire pulled them both towards the same place.
     pub rival_notice: f32,
-    /// Share of individuals that will start a fight with an equal.
-    ///
-    /// This is the word "may" in "they **may** fight eachother", as a number.
-    /// Rolled per animal and stable for the island, so a given Tyrannosaurus
-    /// is or is not the sort that squares up — which means two of them meeting
-    /// is sometimes a fight and sometimes two animals walking past each other,
-    /// and the player cannot learn a rule that says which.
-    pub quarrelsome_share: f32,
+    /// Share of same-sized **pairs** that fight when they meet, rather than
+    /// going their separate ways. Andrew: "40 percent of the time". See
+    /// [`pair_fights`].
+    pub rival_aggression: f32,
+    /// The same for the big ones — "except trex and larger. about 65 percent
+    /// of the time they are agressive."
+    pub big_rival_aggression: f32,
+    /// Length from which a pair counts as big. Just under the
+    /// Tyrannosaurus's 12.5 m, so it and anything larger is in.
+    pub big_rival_length: f32,
 
     // --- The scatter on an attack, and the regroup after it ---
     /// How far off a herbivore hears an attack and breaks.
@@ -752,11 +824,11 @@ impl Default for BehaviourParams {
             // Three. Two of anything is a pair, not a pack.
             pack_courage: 3,
             pack_radius: 60.0,
-            rival_notice: 80.0,
-            // Two in three. High enough that gathering two predators is
-            // usually a fight — which is what makes the rule observable at all
-            // — and low enough that it is not a certainty.
-            quarrelsome_share: 0.67,
+            // Andrew's three numbers, 2026-12-04.
+            rival_notice: 50.0,
+            rival_aggression: 0.40,
+            big_rival_aggression: 0.65,
+            big_rival_length: 12.0,
             alarm_radius: 200.0,
             // Half to all of Andrew's 500 m. Every animal that hears it goes
             // a long way — further than any of the player's senses reach —
@@ -781,6 +853,12 @@ impl Default for BehaviourParams {
 /// One system rather than decide-then-move, because the decision is cheap and
 /// splitting it would mean a component to carry the goal between them for no
 /// benefit.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a system's parameters are its inputs: the terrain to steer over, \
+              the hazards, the rules, the hunter, and the wind and perception \
+              numbers that decide whether two rivals have noticed each other"
+)]
 pub fn decide_and_move(
     time: Res<Time>,
     field: Res<Heightfield>,
@@ -788,6 +866,8 @@ pub fn decide_and_move(
     params: Res<BehaviourParams>,
     steering: Res<SteeringParams>,
     signals: Res<HunterSignals>,
+    wind: Res<crate::world::wind::Wind>,
+    perception: Res<crate::perception::PerceptionParams>,
     mut creatures: Query<(
         &mut Transform,
         &mut Creature,
@@ -811,16 +891,29 @@ pub fn decide_and_move(
     //
     // One list rather than the two position slices this used to be — see
     // [`Neighbour`]. The pecking order needs sizes and species, not points.
-    let everyone: Vec<Neighbour> = creatures
+    let everyone: Vec<(Neighbour, Sighted)> = creatures
         .iter()
-        .map(|(transform, _, behaviour, _, species, _)| Neighbour {
-            at: transform.translation.xz(),
-            length: species.total_length(),
-            dangerous: species.temperament == Temperament::Dangerous,
-            kind: Neighbour::kind_of(&species.name),
-            quarrelsome: behaviour.quarrelsome,
+        .map(|(transform, creature, behaviour, _, species, _)| {
+            (
+                Neighbour {
+                    at: transform.translation.xz(),
+                    length: species.total_length(),
+                    dangerous: species.temperament == Temperament::Dangerous,
+                    kind: Neighbour::kind_of(&species.name),
+                    id: behaviour.id,
+                    noticed: false,
+                },
+                Sighted {
+                    at: transform.translation
+                        + Vec3::Y * (species.eye_height() - species.leg_length),
+                    facing: super::super::world::wind::heading_vector(creature.heading),
+                    cone_cosine: (species.senses.sight_cone * 0.5).to_radians().cos(),
+                },
+            )
         })
         .collect();
+    let flow = wind.flow();
+    let plume_cosine = perception.plume_half_angle.to_radians().cos();
 
     for (mut transform, mut creature, mut behaviour, senses, species, health) in &mut creatures {
         let here = transform.translation.xz();
@@ -849,15 +942,36 @@ pub fn decide_and_move(
             length: species.total_length(),
             dangerous: species.temperament == Temperament::Dangerous,
             kind: Neighbour::kind_of(&species.name),
-            quarrelsome: behaviour.quarrelsome,
+            id: behaviour.id,
+            noticed: false,
         };
-        // Everyone but me. Comparing positions rather than entities because
-        // `everyone` is a plain list and an animal standing exactly where
-        // another one is would be a bug elsewhere.
+        let my_eyes = everyone
+            .iter()
+            .find(|(it, _)| it.id == me.id)
+            .map(|(_, eyes)| *eyes);
+        // Everyone but me — and, for the rivals only, whether we have seen
+        // or smelled each other. Line of sight is a terrain march, so it is
+        // not worked out for the herbivores and strangers that do not need it.
         let others: Vec<Neighbour> = everyone
             .iter()
-            .copied()
-            .filter(|it| it.at != here)
+            .filter(|(it, _)| it.id != me.id)
+            .map(|(it, eyes)| {
+                let mut it = *it;
+                if me.dangerous
+                    && it.is_a_rival_of(&me, &params)
+                    && let Some(mine) = &my_eyes
+                {
+                    it.noticed = notice_each_other(
+                        &field,
+                        mine,
+                        eyes,
+                        flow,
+                        plume_cosine,
+                        params.rival_notice,
+                    );
+                }
+                it
+            })
             .collect();
 
         // Ways out, away from the nearest thing bigger than this animal. Only
@@ -1637,16 +1751,18 @@ fn choose(
             // face outranks a herbivore on the horizon. Also gated on not
             // already being hurt: an animal below the retreat threshold is
             // trying to leave, not to start something.
+            //
+            // **Who fights is decided per pair**, Andrew 2026-12-04: within
+            // 50 m and seen or smelled, 40% of pairs fight and the rest go
+            // their separate ways — 65% for Tyrannosaurus and larger. See
+            // [`pair_fights`].
             if health >= params.retreat_health
                 && let Some(rival) = others
                     .iter()
-                    .filter(|it| it.is_a_rival_of(me, params))
+                    .filter(|it| {
+                        it.is_a_rival_of(me, params) && it.noticed && pair_fights(me, it, params)
+                    })
                     .min_by(|a, b| here.distance(a.at).total_cmp(&here.distance(b.at)))
-                && here.distance(rival.at) < params.rival_notice
-                // Either of them being the sort that squares up is enough, so
-                // both animals reach the same answer and it is a fight rather
-                // than an execution.
-                && (me.quarrelsome || rival.quarrelsome)
             {
                 // Close fast, then slow down — and the slowing down is not
                 // flavour, it is the only way this works at all.
@@ -2004,25 +2120,29 @@ mod tests {
             length: 9.0,
             dangerous: temperament == Temperament::Dangerous,
             kind: Neighbour::kind_of("Subject"),
-            // Picks no fights, so the squaring-up rule stays out of the way of
-            // tests that are not about it.
-            quarrelsome: false,
+            id: 0,
+            noticed: false,
         };
+        // Nobody has *noticed* anybody, so the squaring-up rule stays out of
+        // the way of tests that are not about it.
         let others: Vec<Neighbour> = predators
             .iter()
-            .map(|at| Neighbour {
+            .enumerate()
+            .map(|(n, at)| Neighbour {
                 at: *at,
                 length: 9.0,
                 dangerous: true,
                 kind: Neighbour::kind_of("Other predator"),
-                quarrelsome: false,
+                id: 1 + n as u32,
+                noticed: false,
             })
-            .chain(prey.iter().map(|at| Neighbour {
+            .chain(prey.iter().enumerate().map(|(n, at)| Neighbour {
                 at: *at,
                 length: 9.0,
                 dangerous: false,
                 kind: Neighbour::kind_of("Other prey"),
-                quarrelsome: false,
+                id: 100 + n as u32,
+                noticed: false,
             }))
             .collect();
 
@@ -2600,14 +2720,31 @@ mod tests {
     }
 
     /// One carnivore, as a neighbour, with everything the pecking order reads.
-    fn carnivore(at: Vec2, length: f32, name: &str, quarrelsome: bool) -> Neighbour {
+    /// Noticed, so that whether it fights is down to the pair roll alone.
+    fn carnivore(at: Vec2, length: f32, name: &str, id: u32) -> Neighbour {
         Neighbour {
             at,
             length,
             dangerous: true,
             kind: Neighbour::kind_of(name),
-            quarrelsome,
+            id,
+            noticed: true,
         }
+    }
+
+    /// Two ids whose pair roll comes out `fights` at this length. The roll is
+    /// a hash, so tests that need a fighting pair or a peaceable one find one
+    /// rather than hard-coding ids that would silently change meaning if the
+    /// hash or the share moved.
+    fn pair_that(fights: bool, length: f32, params: &BehaviourParams) -> (u32, u32) {
+        (1..200)
+            .map(|b| (0, b))
+            .find(|&(a, b)| {
+                let one = carnivore(Vec2::ZERO, length, "T", a);
+                let two = carnivore(Vec2::ZERO, length, "T", b);
+                pair_fights(&one, &two, params) == fights
+            })
+            .expect("200 pairs should include both answers")
     }
 
     /// `choose` for a carnivore among other carnivores, which is what the
@@ -2653,8 +2790,8 @@ mod tests {
         let behaviour = individual(&params, here);
         // Nine metres of Allosaurus against twelve and a half of
         // Tyrannosaurus: outsized by more than the bully margin.
-        let me = carnivore(here, 9.6, "Allosaurus", false);
-        let rex = carnivore(Vec2::new(30.0, 0.0), 12.5, "Tyrannosaurus", false);
+        let me = carnivore(here, 9.6, "Allosaurus", 0);
+        let rex = carnivore(Vec2::new(30.0, 0.0), 12.5, "Tyrannosaurus", 1);
 
         // Open ground, alone: it runs.
         let (act, goal) = decide_among(&params, &me, &behaviour, &[rex], 1.0, 8);
@@ -2672,7 +2809,7 @@ mod tests {
                 Vec2::new(n as f32 * 5.0, 5.0),
                 9.6,
                 "Allosaurus",
-                false,
+                10 + n as u32,
             ));
         }
         let (act, _) = decide_among(&params, &me, &behaviour, &pack, 1.0, 8);
@@ -2680,7 +2817,7 @@ mod tests {
 
         // **Apex overrides both.** Against something past `apex_length`,
         // neither being trapped nor being a crowd changes the answer.
-        let spinosaurus = carnivore(Vec2::new(30.0, 0.0), 15.0, "Spinosaurus", false);
+        let spinosaurus = carnivore(Vec2::new(30.0, 0.0), 15.0, "Spinosaurus", 2);
         let mut crowd = vec![spinosaurus];
         crowd.extend_from_slice(&pack[1..]);
         let (act, _) = decide_among(&params, &me, &behaviour, &crowd, 1.0, 0);
@@ -2707,8 +2844,9 @@ mod tests {
     fn a_hurt_carnivore_breaks_off_from_animals_but_never_from_the_hunter() {
         let params = BehaviourParams::default();
         let here = Vec2::ZERO;
-        let me = carnivore(here, 12.5, "Tyrannosaurus", true);
-        let rival = carnivore(Vec2::new(20.0, 0.0), 12.5, "Tyrannosaurus", true);
+        let (a, b) = pair_that(true, 12.5, &params);
+        let me = carnivore(here, 12.5, "Tyrannosaurus", a);
+        let rival = carnivore(Vec2::new(20.0, 0.0), 12.5, "Tyrannosaurus", b);
         let behaviour = individual(&params, here);
         let hurt = params.retreat_health - 0.1;
 
@@ -2752,43 +2890,140 @@ mod tests {
         assert_eq!(act, Act::Charge);
     }
 
-    /// **"They may fight eachother"** — so some individuals do and some do
-    /// not, and either party being the quarrelsome sort is enough to make it
-    /// a fight.
+    /// **40% of pairs fight; 65% of Tyrannosaurus-sized ones.** Andrew,
+    /// 2026-12-04. Measured over many pairs, because the share is the rule —
+    /// and the old per-animal flag shows why that matters: a 67% "share" with
+    /// either-of-them-is-enough was really 89%, and nothing on screen said so.
     ///
-    /// That last part is not a detail: if only the aggressor knew, the other
-    /// would stand there being bitten, which is an execution rather than a
-    /// fight. Both animals have to reach the same answer from the same
-    /// information.
+    /// And both animals must reach the same answer, whichever way round they
+    /// ask, or one stands there being bitten.
     #[test]
-    fn a_quarrel_takes_one_to_start_and_both_to_have() {
+    fn two_rivals_fight_at_the_share_andrew_gave() {
+        let params = BehaviourParams::default();
+        let share = |length: f32| {
+            let mut fights = 0;
+            let mut pairs = 0;
+            for a in 0..60u32 {
+                for b in (a + 1)..60 {
+                    let one = carnivore(Vec2::ZERO, length, "Same", a);
+                    let two = carnivore(Vec2::ZERO, length, "Same", b);
+                    let verdict = pair_fights(&one, &two, &params);
+                    assert_eq!(
+                        verdict,
+                        pair_fights(&two, &one, &params),
+                        "the pair {a}, {b} disagree about whether they are fighting",
+                    );
+                    fights += usize::from(verdict);
+                    pairs += 1;
+                }
+            }
+            fights as f32 / pairs as f32
+        };
+
+        let allosaurus = share(9.6);
+        assert!(
+            (allosaurus - 0.40).abs() < 0.05,
+            "Allosaurus pairs should fight 40% of the time, got {:.0}%",
+            allosaurus * 100.0,
+        );
+        let rex = share(12.5);
+        assert!(
+            (rex - 0.65).abs() < 0.05,
+            "Tyrannosaurus pairs should fight 65% of the time, got {:.0}%",
+            rex * 100.0,
+        );
+    }
+
+    /// A pair that fights squares up — **only once they have noticed each
+    /// other**. A pair that does not goes its separate ways even face to face.
+    #[test]
+    fn rivals_fight_or_part_only_once_they_have_noticed_each_other() {
         let params = BehaviourParams::default();
         let here = Vec2::ZERO;
         let behaviour = individual(&params, here);
         let at = Vec2::new(20.0, 0.0);
 
-        let peaceable = carnivore(here, 12.5, "Tyrannosaurus", false);
-        let quarrelsome = carnivore(here, 12.5, "Tyrannosaurus", true);
-        let quiet_rival = carnivore(at, 12.5, "Tyrannosaurus", false);
-        let eager_rival = carnivore(at, 12.5, "Tyrannosaurus", true);
+        let (a, b) = pair_that(true, 12.5, &params);
+        let me = carnivore(here, 12.5, "Tyrannosaurus", a);
+        let rival = carnivore(at, 12.5, "Tyrannosaurus", b);
+        let (_, goal) = decide_among(&params, &me, &behaviour, &[rival], 1.0, 8);
+        assert_eq!(goal, Goal::Approach(at), "a fighting pair squares up");
 
-        // Neither is the sort: they walk past each other.
-        let (_, goal) = decide_among(&params, &peaceable, &behaviour, &[quiet_rival], 1.0, 8);
+        let unseen = Neighbour {
+            noticed: false,
+            ..rival
+        };
+        let (_, goal) = decide_among(&params, &me, &behaviour, &[unseen], 1.0, 8);
         assert_ne!(
             goal,
             Goal::Approach(at),
-            "two peaceable animals should leave each other alone",
+            "not before it has seen or smelled it"
         );
 
-        // Either one being the sort is enough, from both sides.
-        for (me, other) in [(&quarrelsome, &quiet_rival), (&peaceable, &eager_rival)] {
-            let (_, goal) = decide_among(&params, me, &behaviour, &[*other], 1.0, 8);
-            assert_eq!(
-                goal,
-                Goal::Approach(at),
-                "one quarrelsome animal is enough to make it a fight",
-            );
-        }
+        let (a, b) = pair_that(false, 12.5, &params);
+        let me = carnivore(here, 12.5, "Tyrannosaurus", a);
+        let rival = carnivore(at, 12.5, "Tyrannosaurus", b);
+        let (_, goal) = decide_among(&params, &me, &behaviour, &[rival], 1.0, 8);
+        assert_ne!(
+            goal,
+            Goal::Approach(at),
+            "a peaceable pair goes its separate ways"
+        );
+    }
+
+    /// **"See or smell them within 50 meters."** Through perception's own
+    /// geometry, so the scent rule cannot be restated backwards here.
+    #[test]
+    fn rivals_notice_each_other_by_sight_or_scent_within_fifty_metres() {
+        let field = Heightfield::default();
+        let params = BehaviourParams::default();
+        let cone = (140.0f32 * 0.5).to_radians().cos();
+        let eye = |x: f32, facing: Vec2| Sighted {
+            at: Vec3::new(x, 3.0, 0.0),
+            facing,
+            cone_cosine: cone,
+        };
+        // Wind blowing north, across the line between them: no scent either
+        // way, so only sight can do it.
+        let crosswind = Vec2::Y;
+        let plume = 20.0f32.to_radians().cos();
+
+        // Face to face at 30 m: seen.
+        assert!(notice_each_other(
+            &field,
+            &eye(0.0, Vec2::X),
+            &eye(30.0, -Vec2::X),
+            crosswind,
+            plume,
+            params.rival_notice,
+        ));
+        // Back to back at 30 m, crosswind: neither sees nor smells the other.
+        assert!(!notice_each_other(
+            &field,
+            &eye(0.0, -Vec2::X),
+            &eye(30.0, Vec2::X),
+            crosswind,
+            plume,
+            params.rival_notice,
+        ));
+        // Back to back, but the wind carries one to the other: smelled.
+        assert!(notice_each_other(
+            &field,
+            &eye(0.0, -Vec2::X),
+            &eye(30.0, Vec2::X),
+            Vec2::X,
+            plume,
+            params.rival_notice,
+        ));
+        // Face to face at 70 m: too far, whatever the senses say.
+        assert!(!notice_each_other(
+            &field,
+            &eye(0.0, Vec2::X),
+            &eye(70.0, -Vec2::X),
+            Vec2::X,
+            plume,
+            params.rival_notice,
+        ));
     }
 
     /// Reach between two animals is not reach against the player, and getting

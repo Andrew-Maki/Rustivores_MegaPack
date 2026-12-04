@@ -883,6 +883,14 @@ impl Plugin for DevToolsPlugin {
                 ],
                 enabled: true,
             })
+            // Every pair fights. The test is about what a fight *does* —
+            // damage, the break-off, the pecking order — and the 40%/65% roll
+            // would make whether it sees one at all depend on two ids.
+            .insert_resource(BehaviourParams {
+                rival_aggression: 1.0,
+                big_rival_aggression: 1.0,
+                ..default()
+            })
             .insert_resource(ClashTest {
                 gathered: false,
                 started: 0.0,

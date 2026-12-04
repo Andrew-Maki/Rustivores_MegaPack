@@ -1287,15 +1287,29 @@ fn panel_ui(
                         ui,
                         &mut acts.rival_notice,
                         10.0..=400.0,
-                        "notices an equal within",
+                        "an equal seen or smelled within",
                         " m",
                     );
                     slide(
                         ui,
-                        &mut acts.quarrelsome_share,
+                        &mut acts.rival_aggression,
                         0.0..=1.0,
-                        "of individuals will start one",
+                        "of pairs fight rather than part",
                         "",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.big_rival_aggression,
+                        0.0..=1.0,
+                        "of pairs fight, for the big ones",
+                        "",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.big_rival_length,
+                        5.0..=25.0,
+                        "big means at least",
+                        " m",
                     );
                     slide(
                         ui,
