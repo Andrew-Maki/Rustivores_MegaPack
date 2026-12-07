@@ -1051,6 +1051,13 @@ fn panel_ui(
                         " m/s",
                     );
                     slide(ui, &mut senses.loud_speed, 1.0..=20.0, "loudest at", " m/s");
+                    slide(
+                        ui,
+                        &mut senses.climb_noise,
+                        0.0..=80.0,
+                        "climbing a tree carries",
+                        " m",
+                    );
 
                     ui.add_space(4.0);
                     ui.label("sight lines are blocked by terrain only; foliage is not cover yet");

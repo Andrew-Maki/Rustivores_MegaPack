@@ -81,6 +81,16 @@ pub struct PerceptionParams {
     /// short and stepping behind a rock erases you, too long and a predator
     /// that smelled you once converges on that spot forever.
     pub memory_seconds: f32,
+    /// How far the noise of climbing a tree carries, up or down the trunk, in
+    /// still air, before per-species sensitivity.
+    ///
+    /// A fixed radius rather than a gait: the climb is vertical, so the
+    /// hunter's ground speed is zero throughout and the footstep curve would
+    /// call it silent. It is anything but — bark scraping and a crown
+    /// thrashing overhead. Pitched at a fast walk through brush, Andrew's
+    /// "footsteps and rustling" tier, so a climb near an animal that has not
+    /// noticed you is a gamble; sitting on the perch afterwards is silent.
+    pub climb_noise: f32,
 }
 
 impl Default for PerceptionParams {
@@ -95,6 +105,7 @@ impl Default for PerceptionParams {
             loud_speed: 8.0,
             sight_step: 4.0,
             memory_seconds: 8.0,
+            climb_noise: 20.0,
         }
     }
 }
@@ -367,7 +378,14 @@ fn measure_hunter(
         speed,
         wind_speed,
         scent_range: wind.scent_range(wind_speed),
-        noise_radius: footstep_radius(&perception, &wind, speed, surface.noisiness(), wind_speed),
+        noise_radius: noise_radius(
+            &perception,
+            &wind,
+            speed,
+            surface.noisiness(),
+            wind_speed,
+            climb.on_the_trunk(),
+        ),
         treed: climb.perched(),
         tree_base: climb.tree().map_or(Vec2::ZERO, |tree| tree.base.xz()),
         last_eye: eye,
@@ -423,6 +441,25 @@ fn footstep_radius(
             * noisiness.clamp(0.0, 1.0);
 
     ground * effort * effort * (1.0 - wind.noise_masking(wind_speed))
+}
+
+/// Everything the hunter is giving away by sound: footsteps, or the climb
+/// when on a trunk, whichever carries further. The wind covers both alike —
+/// a gale in the crown is louder than anyone climbing it.
+fn noise_radius(
+    perception: &PerceptionParams,
+    wind: &WindParams,
+    speed: f32,
+    noisiness: f32,
+    wind_speed: f32,
+    climbing: bool,
+) -> f32 {
+    let footsteps = footstep_radius(perception, wind, speed, noisiness, wind_speed);
+    if !climbing {
+        return footsteps;
+    }
+    let climb = perception.climb_noise.max(0.0) * (1.0 - wind.noise_masking(wind_speed));
+    footsteps.max(climb)
 }
 
 /// Fill in every creature's [`Senses`].
@@ -733,6 +770,40 @@ mod tests {
         assert!(
             (sprint - perception.footstep_radius_loud).abs() < 0.01,
             "a sprint through brush is the full radius, got {sprint:.1} m",
+        );
+    }
+
+    /// **Climbing makes noise; the perch does not.** The climb is vertical, so
+    /// ground speed reads zero all the way up and footsteps alone would call
+    /// it silent — which is how it shipped on 2026-12-04. A gale still covers
+    /// it, the same as it covers footsteps.
+    #[test]
+    fn climbing_a_tree_is_heard_and_sitting_in_one_is_not() {
+        let (perception, wind, _) = params();
+        let still = wind.inland_speed;
+        let forest = Surface::Forest.noisiness();
+
+        let climbing = noise_radius(&perception, &wind, 0.0, forest, still, true);
+        let perched = noise_radius(&perception, &wind, 0.0, forest, still, false);
+        assert!(
+            climbing > 10.0,
+            "a climb should carry like a fast walk, got {climbing:.1} m"
+        );
+        assert_eq!(perched, 0.0, "sitting on the perch should be silent");
+
+        let player = PlayerParams::default();
+        let walk = footstep_radius(&perception, &wind, player.walk_speed, forest, still);
+        let sprint = footstep_radius(&perception, &wind, player.sprint_speed, forest, still);
+        assert!(
+            climbing > walk && climbing < sprint,
+            "a climb should be louder than a walk ({walk:.1} m) and quieter than a sprint \
+             ({sprint:.1} m), got {climbing:.1} m",
+        );
+
+        let in_a_gale = noise_radius(&perception, &wind, 0.0, forest, wind.mountain_speed, true);
+        assert_eq!(
+            in_a_gale, 0.0,
+            "a gale should cover a climb, left {in_a_gale} m"
         );
     }
 

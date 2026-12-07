@@ -128,6 +128,15 @@ impl Climb {
         matches!(self.state, ClimbState::Perched { .. })
     }
 
+    /// Going up or down the trunk — the noisy part. Sitting on the perch is
+    /// sitting still, and makes no sound.
+    pub fn on_the_trunk(&self) -> bool {
+        matches!(
+            self.state,
+            ClimbState::Climbing { .. } | ClimbState::Descending { .. }
+        )
+    }
+
     /// Whether the controller should stand down: anything but standing on
     /// the ground, plus lying stunned after a fall.
     pub fn holds_the_player(&self) -> bool {
