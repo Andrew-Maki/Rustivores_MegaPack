@@ -1855,6 +1855,11 @@ pub fn shake_the_tree(
     }
 }
 
+/// The score of a run from something that **hit** the animal — a dart or a
+/// round. Above the gunfire rule's push, which the same shot raises a frame
+/// later and must not overwrite.
+pub const BOLT_SCORE: f32 = 6.6;
+
 /// What one gunshot does to one animal: the step DESIGN.md specifies, or
 /// nothing if it is out of earshot. Pure, so the arithmetic — "ten shots bring
 /// a predator from the edge of its hearing all the way to you" — is testable.
@@ -1873,6 +1878,10 @@ pub fn gunfire_errand(
     roll: f32,
 ) -> Option<Errand> {
     if here.distance(shot) > params.gunfire_radius {
+        return current;
+    }
+    // Already running from a hit: the shot that hit it is not news.
+    if current.is_some_and(|it| it.act == Act::Flee && it.score >= BOLT_SCORE) {
         return current;
     }
     match temperament {

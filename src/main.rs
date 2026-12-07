@@ -13,6 +13,7 @@ mod perception;
 mod player;
 mod session;
 mod settings;
+mod tracking;
 mod util;
 mod weapons;
 mod world;
@@ -87,6 +88,7 @@ fn main() {
             creatures::CreaturesPlugin,
             perception::PerceptionPlugin,
             weapons::WeaponsPlugin,
+            tracking::TrackingPlugin,
             session::SessionPlugin,
             audio::GameAudioPlugin,
             hud::HudPlugin,

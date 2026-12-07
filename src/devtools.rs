@@ -578,6 +578,304 @@ struct ShootTest {
 
 const SHOOT_TEST_PHASE_SECONDS: f32 = 20.0;
 
+/// `--track-test`: DESIGN.md's "a badly placed shot produces a wounded animal
+/// that runs and must be tracked", with Andrew's 2026-12-07 answer to how —
+/// a blood trail on the ground.
+///
+/// 1. **A round into the tail** of a Stegosaurus facing away: the bad shot.
+///    It takes half a round, runs 60–120 m, and bleeds.
+/// 2. **The trail**: a splash where it was hit, then drops every couple of
+///    metres along where it ran, ending near where it is. Photographed from
+///    the hit site, looking down the trail, to `track.png`.
+/// 3. **A round into the body** of the same animal: a full round.
+#[derive(Resource, Default)]
+struct TrackTest {
+    phase: u8,
+    started: f32,
+    target: Option<Entity>,
+    hit_site: Vec2,
+    health_before: f32,
+    failures: Vec<String>,
+}
+
+/// Seconds the animal is given to run before the trail is judged.
+const TRACK_TEST_RUN_SECONDS: f32 = 14.0;
+
+/// The animal `--track-test` wounds, and everything it reads off it.
+type TrackAnimals<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Transform,
+        &'static mut Creature,
+        &'static mut Behaviour,
+        &'static Species,
+        &'static Health,
+        Option<&'static crate::tracking::Bleeding>,
+        &'static Senses,
+    ),
+    Without<Player>,
+>;
+
+/// The drops on the ground.
+type TrackDrops<'w, 's> = Query<
+    'w,
+    's,
+    &'static Transform,
+    (
+        With<crate::tracking::BloodDrop>,
+        Without<Creature>,
+        Without<Player>,
+    ),
+>;
+
+/// Wound a Stegosaurus badly, follow its trail, then hit it properly.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test aims, fires, reads the wound and the trail it leaves, \
+              and moves the camera to photograph it"
+)]
+fn track_test(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    mut hunt: ResMut<crate::weapons::Hunt>,
+    weapon_params: Res<crate::weapons::WeaponParams>,
+    mut state: ResMut<TrackTest>,
+    mut fire: MessageWriter<crate::weapons::Fire>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: TrackAnimals,
+    drops: TrackDrops,
+    player: Single<(&mut Transform, &mut Player), Without<Creature>>,
+) {
+    use crate::weapons::{HuntType, Rifle, TAIL, body_capsules};
+
+    let now = time.elapsed_secs();
+    if now < 2.0 {
+        return;
+    }
+    let (mut hunter, mut hunter_state) = player.into_inner();
+    let elapsed = now - state.started;
+    let fail = |state: &mut TrackTest, what: String| {
+        warn!("--track-test: FAIL — {what}");
+        state.failures.push(what);
+    };
+
+    match state.phase {
+        0 => {
+            // On open ground near the drop zone, the animal 40 m east of the
+            // hunter, facing east — away, so the hunter is in its blind arc and
+            // it runs rather than turns on them.
+            let Some((entity, mut at, mut creature, mut behaviour, species, health, ..)) =
+                animals.iter_mut().next()
+            else {
+                return;
+            };
+            let ground = field.height_at(hunter.translation.x, hunter.translation.z);
+            hunter.translation.y = ground + 1.75;
+            hunter_state.noclip = false;
+            let spot = hunter.translation.xz() + Vec2::new(40.0, 0.0);
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + species.leg_length,
+                spot.y,
+            );
+            creature.heading = 90.0f32.to_radians();
+            behaviour.home = spot;
+            behaviour.errand = None;
+            hunt.kind = HuntType::Survival;
+            hunt.rifle = Rifle::SemiAuto;
+            state.target = Some(entity);
+            state.health_before = health.current;
+            state.phase = 1;
+            state.started = now;
+            info!("--track-test: 1 — a round into the tail of a Stegosaurus 40 m off, facing away");
+        }
+        1 => {
+            // Fire once it is settled, facing away, and not looking at the
+            // hunter — it may have turned while the world settled, and one
+            // that sees the shooter comes for them rather than running.
+            let Some(target) = state.target else { return };
+            let Ok((_, at, mut creature, mut behaviour, _, _, _, senses)) = animals.get_mut(target)
+            else {
+                return;
+            };
+            creature.heading = 90.0f32.to_radians();
+            behaviour.errand = None;
+            if elapsed < 0.5 || senses.sees {
+                if elapsed > 10.0 {
+                    fail(
+                        &mut state,
+                        "the animal would not stop looking at the hunter".into(),
+                    );
+                    state.phase = 9;
+                }
+                return;
+            }
+            let (a, b, _) = body_capsules(
+                at.translation,
+                creature.heading,
+                &Species::stegosaurus(),
+                weapon_params.hit_allowance,
+            )[TAIL];
+            // Two thirds of the way out along the tail, clear of the hips.
+            let point = a + (b - a) * 0.35;
+            fire.write(crate::weapons::Fire {
+                from: hunter.translation,
+                dir: (point - hunter.translation).normalize_or_zero(),
+            });
+            state.hit_site = at.translation.xz();
+            state.phase = 2;
+            state.started = now;
+        }
+        2 => {
+            if elapsed < 0.3 {
+                return;
+            }
+            let Some(target) = state.target else { return };
+            let Ok((_, _, _, behaviour, _, health, bleeding, _)) = animals.get(target) else {
+                fail(&mut state, "the animal is gone after a tail shot".into());
+                state.phase = 9;
+                return;
+            };
+            let took = state.health_before - health.current;
+            let wanted = crate::creatures::LETHAL_ROUND * weapon_params.limb_share;
+            let run = behaviour
+                .errand
+                .filter(|it| it.act == Act::Flee)
+                .map(|it| it.to.distance(state.hit_site));
+            let pass = (took - wanted).abs() < 1.0
+                && run.is_some_and(|it| it >= 55.0)
+                && bleeding.is_some();
+            info!(
+                "--track-test: 1 — {} — took {took:.0} (wanted {wanted:.0}, half a round), runs \
+                 {} m, bleeding: {}",
+                if pass { "PASS" } else { "FAIL" },
+                run.map_or("nowhere".into(), |it| format!("{it:.0}")),
+                bleeding.is_some(),
+            );
+            if !pass {
+                fail(&mut state, "the tail shot".into());
+            }
+            state.health_before = health.current;
+            state.phase = 3;
+            state.started = now;
+        }
+        3 => {
+            if elapsed < TRACK_TEST_RUN_SECONDS {
+                return;
+            }
+            let Some(target) = state.target else { return };
+            let Ok((_, at, ..)) = animals.get(target) else {
+                return;
+            };
+            let now_at = at.translation.xz();
+            let ran = now_at.distance(state.hit_site);
+            let at_site = drops
+                .iter()
+                .filter(|it| it.translation.xz().distance(state.hit_site) < 3.0)
+                .count();
+            let furthest = drops
+                .iter()
+                .map(|it| it.translation.xz().distance(state.hit_site))
+                .fold(0.0, f32::max);
+            let nearest_to_it = drops
+                .iter()
+                .map(|it| it.translation.xz().distance(now_at))
+                .fold(f32::MAX, f32::min);
+            let total = drops.iter().count();
+            let wanted = (ran / weapon_params.blood_spacing * 0.6) as usize;
+            let pass = at_site >= 4
+                && total >= wanted + at_site
+                && nearest_to_it <= weapon_params.blood_spacing * 2.0
+                && furthest >= ran * 0.8;
+            info!(
+                "--track-test: 2 — {} — it ran {ran:.0} m; {total} drops, {at_site} where it was \
+                 hit, the furthest {furthest:.0} m out, the last {nearest_to_it:.1} m from it",
+                if pass { "PASS" } else { "FAIL" },
+            );
+            if !pass {
+                fail(&mut state, "the blood trail".into());
+            }
+            // Stand at the hit site and look down the trail at the animal.
+            let site = state.hit_site;
+            let eye = Vec3::new(site.x, field.height_at(site.x, site.y) + 2.2, site.y);
+            hunter_state.noclip = true;
+            hunter.translation = eye;
+            let look = site + (now_at - site).normalize_or(Vec2::X) * 14.0;
+            hunter.look_at(
+                Vec3::new(look.x, field.height_at(look.x, look.y), look.y),
+                Vec3::Y,
+            );
+            state.phase = 4;
+            state.started = now;
+        }
+        4 => {
+            if elapsed < 1.0 {
+                return;
+            }
+            std::fs::create_dir_all(SHOT_DIR).ok();
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{SHOT_DIR}/track.png")));
+            info!("--track-test: the trail photographed to {SHOT_DIR}/track.png");
+            state.phase = 5;
+            state.started = now;
+        }
+        5 => {
+            if elapsed < SHOT_WRITE_GRACE {
+                return;
+            }
+            // Now a proper shot, from beside it, into the body.
+            let Some(target) = state.target else { return };
+            let Ok((_, at, ..)) = animals.get(target) else {
+                return;
+            };
+            let side = at.translation + Vec3::new(0.0, 0.0, 30.0);
+            hunter.translation = Vec3::new(side.x, field.height_at(side.x, side.z) + 1.75, side.z);
+            hunter_state.noclip = false;
+            fire.write(crate::weapons::Fire {
+                from: hunter.translation,
+                dir: (at.translation - hunter.translation).normalize_or_zero(),
+            });
+            state.phase = 6;
+            state.started = now;
+        }
+        6 => {
+            if elapsed < 0.3 {
+                return;
+            }
+            let took = state
+                .target
+                .and_then(|it| animals.get(it).ok())
+                .map_or(f32::NAN, |(.., health, _, _)| {
+                    state.health_before - health.current
+                });
+            let wanted = crate::creatures::LETHAL_ROUND;
+            let pass = (took - wanted).abs() < 1.0;
+            info!(
+                "--track-test: 3 — {} — a body shot took {took:.0} (wanted {wanted:.0}, a round)",
+                if pass { "PASS" } else { "FAIL" },
+            );
+            if !pass {
+                fail(&mut state, "the body shot".into());
+            }
+            state.phase = 9;
+        }
+        _ => {
+            if state.failures.is_empty() {
+                info!(
+                    "--track-test: PASS — a bad shot runs and bleeds, and the trail leads to it."
+                );
+            } else {
+                warn!("--track-test: FAIL — {}", state.failures.join(", "));
+            }
+            exit.write(AppExit::Success);
+        }
+    }
+}
+
 /// `--session-test`: every way a hunt ends, and the quarry rules.
 ///
 /// 1. **Hunt and survive** ends when the last predator is down.
@@ -627,6 +925,7 @@ pub fn is_automated() -> bool {
         "--climb-test",
         "--lake-test",
         "--shoot-test",
+        "--track-test",
         "--session-test",
     ]
     .iter()
@@ -1145,6 +1444,19 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<LakeTest>()
             .add_systems(Update, lake_test.after(crate::creatures::Deciding));
+        }
+        if has("--track-test") {
+            // One Stegosaurus and nothing to interfere: no predator to come
+            // for the hunter or the trail.
+            app.insert_resource(CreatureParams {
+                roster: vec![Population {
+                    species: Species::stegosaurus(),
+                    count: 1,
+                }],
+                enabled: true,
+            })
+            .init_resource::<TrackTest>()
+            .add_systems(Update, track_test.after(crate::creatures::Deciding));
         }
         if has("--shoot-test") {
             app.insert_resource(CreatureParams {

@@ -1208,6 +1208,20 @@ numbers above in doing so:
   on its side for the session, which is also the carcass visual.
 - First pass, deliberately: **hitscan, no bullet drop.** Each animal is four
   capsules — skull, torso, neck, legs — and the HUD has a crosshair.
+- **Hit regions and the blood trail, as built 2026-12-07.** Five capsules now:
+  skull, torso, neck, legs, tail. **The head kills outright** (Andrew's rule,
+  unchanged); **the body takes a round**; **a leg or the tail takes half a
+  round** — the badly placed shot, my number, a slider. Every rifle wound that
+  does not kill **bleeds for three minutes**, and the animal **runs 60–120 m**
+  from the shot (the dart's run, scored above the gunfire push so the shot
+  that hit it cannot shorten it) — unless it saw the shooter and is a
+  predator or bigger than a polar bear, in which case the wounded rule brings
+  it at you. Andrew chose **a blood trail followed by eye**: a spatter where
+  it was hit, then a drop every 2.5 m it travels, each gone after five
+  minutes, so a trail goes cold. Nothing on the HUD or the map. The darts
+  draw no blood. `--track-test` proves it and photographs the trail.
+  Not decided, and worth asking: whether a bleeding animal can **bleed out**,
+  and whether **predators follow a blood trail** by smell.
 - **Survival is the default hunt until the lodge exists**, so the gunfire rule
   is on show from the first click. `Tab` swaps hunt type during development.
 

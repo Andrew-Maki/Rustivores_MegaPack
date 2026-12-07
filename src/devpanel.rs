@@ -2048,6 +2048,38 @@ fn panel_ui(
                     "hit allowance",
                     "× body",
                 );
+                ui.label(
+                    "where it lands: head kills, body is a round, a leg or the tail is the \
+                     bad shot. A rifle wound bleeds a trail to follow.",
+                );
+                slide(
+                    ui,
+                    &mut arms.limb_share,
+                    0.0..=1.0,
+                    "a leg or tail shot does",
+                    "× a round",
+                );
+                slide(
+                    ui,
+                    &mut arms.bleed_seconds,
+                    0.0..=900.0,
+                    "a wound bleeds for",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.blood_spacing,
+                    0.5..=20.0,
+                    "a drop every",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut arms.blood_fade_seconds,
+                    10.0..=1800.0,
+                    "and each lasts",
+                    " s",
+                );
 
                 ui.add_space(4.0);
                 ui.label(

@@ -179,6 +179,21 @@ pub struct WeaponParams {
     pub dart_range: f32,
     /// How generous a hit is, as a multiple of the animal's body radius.
     pub hit_allowance: f32,
+
+    // --- Where a round lands, and the trail it leaves ---
+    /// What share of a round a hit in a leg or the tail does. DESIGN.md: "a
+    /// badly placed shot produces a wounded animal that runs and must be
+    /// tracked". The head is the absolute rule; the body is a round; this is
+    /// the bad shot. Half is mine, a slider.
+    pub limb_share: f32,
+    /// How long a rifle wound bleeds, in seconds. Long enough for the animal
+    /// to run its distance and some way beyond, so the trail leads somewhere.
+    pub bleed_seconds: f32,
+    /// Metres the animal travels between drops of blood.
+    pub blood_spacing: f32,
+    /// How long a drop stays on the ground before it is gone. A trail goes
+    /// cold: follow it now or lose it.
+    pub blood_fade_seconds: f32,
 }
 
 impl Default for WeaponParams {
@@ -200,6 +215,10 @@ impl Default for WeaponParams {
             dart_onset_seconds: 4.0,
             dart_range: 120.0,
             hit_allowance: 1.15,
+            limb_share: 0.5,
+            bleed_seconds: 180.0,
+            blood_spacing: 2.5,
+            blood_fade_seconds: 300.0,
         }
     }
 }
@@ -383,24 +402,24 @@ pub fn terrain_stops(field: &Heightfield, origin: Vec3, dir: Vec3, range: f32) -
 }
 
 /// An animal's body for hit-testing: the **head** on its own, so a head shot
-/// can be told apart, then the spine from tail to neck, then hip to ground for
-/// the legs. Generous on purpose — a hunter who put the crosshair on the
-/// animal should hit it.
+/// can be told apart, then the torso from hips to shoulders, the neck, hip to
+/// ground for the legs, and the tail. Generous on purpose — a hunter who put
+/// the crosshair on the animal should hit it.
 ///
-/// Andrew, 2026-12-04: **a head shot kills outright**, whatever the size. So
-/// the head capsule is the one place on the body where placement matters in
-/// this first pass, and it matters absolutely.
+/// Andrew, 2026-12-04: **a head shot kills outright**, whatever the size.
+/// Since 2026-12-07 the legs and tail are the bad shot — see [`Region`].
 pub fn body_capsules(
     at: Vec3,
     heading: f32,
     species: &Species,
     allowance: f32,
-) -> [(Vec3, Vec3, f32); 4] {
+) -> [(Vec3, Vec3, f32); 5] {
     let forward = heading_vector(heading);
     let forward = Vec3::new(forward.x, 0.0, forward.y);
     let lift = Vec3::Y * (species.eye_height() - species.leg_length);
     let shoulders = at + forward * species.body_length * 0.5;
-    let tail = at - forward * (species.body_length * 0.5 + species.tail_length);
+    let hips = at - forward * species.body_length * 0.5;
+    let tail = hips - forward * species.tail_length;
     let neck_top = shoulders + forward * species.neck_length + lift;
     let snout = neck_top + forward * species.head_length;
     let feet = at - Vec3::Y * species.leg_length;
@@ -408,17 +427,67 @@ pub fn body_capsules(
     [
         // The skull is narrower than the torso.
         (neck_top, snout, (radius * 0.45).max(0.35)),
-        (tail, shoulders, radius),
+        (hips, shoulders, radius),
         // The neck is its own, thinner capsule — the first version ran the
         // torso's full radius all the way to the skull, which swallowed every
         // head shot taken from the side.
         (shoulders, neck_top, radius * 0.5),
         (at, feet, radius * 0.6),
+        // The tail tapers from the hips; half the torso's width is a fair
+        // average along it.
+        (tail, hips, radius * 0.5),
     ]
 }
 
 /// Which capsule of [`body_capsules`] is the head.
 pub const HEAD: usize = 0;
+/// And the tail.
+pub const TAIL: usize = 4;
+
+/// Where a round went in, which is what it costs the animal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Region {
+    /// Andrew's absolute rule: a head shot kills outright.
+    Head,
+    /// Torso or neck: one round of the gun's power.
+    Body,
+    /// A leg or the tail: [`WeaponParams::limb_share`] of a round. The badly
+    /// placed shot, which leaves an animal on its feet and bleeding.
+    Leg,
+    Tail,
+}
+
+impl Region {
+    /// The capsule a ray entered first decides it, with two allowances for
+    /// where capsules overlap at the joints: the skull wins if the ray reaches
+    /// it within half a metre of first touching the animal — the first
+    /// version lost a dead-centre head shot to the neck by a few centimetres
+    /// — and the body beats a limb by the same margin, so a round into the
+    /// flank just above the leg is not called a leg shot.
+    pub fn of(entries: &[Option<f32>; 5]) -> Option<(Region, f32)> {
+        let first = entries.iter().flatten().copied().reduce(f32::min)?;
+        let within = |index: usize| entries[index].is_some_and(|it| it <= first + 0.5);
+        let region = if within(HEAD) {
+            Region::Head
+        } else if within(1) || within(2) {
+            Region::Body
+        } else if entries[TAIL] == Some(first) {
+            Region::Tail
+        } else {
+            Region::Leg
+        };
+        Some((region, first))
+    }
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Region::Head => "head",
+            Region::Body => "body",
+            Region::Leg => "leg",
+            Region::Tail => "tail",
+        }
+    }
+}
 
 pub struct WeaponsPlugin;
 
@@ -563,33 +632,23 @@ fn resolve_shots(
         let ground = terrain_stops(&field, shot.from, dir, range);
 
         // The nearest animal the ray passes through before the ground, and
-        // whether it went through the skull. The head and neck capsules
-        // overlap where they join, so "the head" is any shot that enters the
-        // skull within half a metre of first touching the animal — the first
-        // version took the nearest capsule and lost a dead-centre head shot to
-        // the neck by a few centimetres.
+        // where on it the round went in. See `Region::of`.
         let hit = animals
             .iter()
             .filter_map(|(entity, transform, creature, species, ..)| {
-                let entries: Vec<Option<f32>> = body_capsules(
+                let entries = body_capsules(
                     transform.translation,
                     creature.heading,
                     species,
                     params.hit_allowance,
                 )
-                .iter()
-                .map(|&(a, b, r)| ray_hits_capsule(shot.from, dir, range, a, b, r))
-                .collect();
-                let first = entries.iter().flatten().copied().reduce(f32::min)?;
-                if first >= ground {
-                    return None;
-                }
-                let head = entries[HEAD].is_some_and(|it| it <= first + 0.5);
-                Some((entity, first, head))
+                .map(|(a, b, r)| ray_hits_capsule(shot.from, dir, range, a, b, r));
+                let (region, first) = Region::of(&entries)?;
+                (first < ground).then_some((entity, first, region))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
 
-        let Some((entity, distance, head)) = hit else {
+        let Some((entity, distance, region)) = hit else {
             armoury.last_result = Some(("missed".into(), 0.0));
             continue;
         };
@@ -604,18 +663,51 @@ fn resolve_shots(
                 // The gun's power off the same pool the animals' teeth draw
                 // from — one round for the semi-auto, three for the double — or
                 // all of it, through the skull. Andrew, 2026-12-04: "head shot
-                // kills outright", whatever the size.
-                if head {
-                    health.current = 0.0;
-                } else {
-                    health.current -= LETHAL_ROUND * gun.power;
+                // kills outright", whatever the size. A leg or the tail takes
+                // a share of a round: the bad shot.
+                match region {
+                    Region::Head => health.current = 0.0,
+                    Region::Body => health.current -= LETHAL_ROUND * gun.power,
+                    Region::Leg | Region::Tail => {
+                        health.current -= LETHAL_ROUND * gun.power * params.limb_share.max(0.0)
+                    }
                 }
                 behaviour.wounded_for = behaviour_params.wounded_seconds;
                 if health.alive() {
+                    // It bleeds, and — unless it is coming for you — it runs.
+                    // DESIGN.md: "a badly placed shot produces a wounded
+                    // animal that runs and must be tracked". The run is the
+                    // dart's, for the same reason: an animal that was hit
+                    // goes a long way; one that only heard a shot goes the
+                    // gunfire rule's fifty metres.
+                    let comes = senses.sees
+                        && (species.temperament == Temperament::Dangerous
+                            || larger_than_a_polar_bear(species.total_length()));
+                    let here = transform.translation.xz();
+                    if !comes {
+                        behaviour.errand = Some(bolt(
+                            here,
+                            shot.from.xz(),
+                            &behaviour_params,
+                            unit(hash3(behaviour.id, armoury.kills + armoury.rounds, 0xB1EE)),
+                        ));
+                    }
+                    commands.entity(entity).insert(crate::tracking::Bleeding {
+                        left: params.bleed_seconds,
+                        last_drop: here,
+                        splashed: false,
+                    });
                     let left = (health.current / (LETHAL_ROUND * gun.power.max(0.01))).ceil();
                     let text = format!(
-                        "HIT {} at {distance:.0} m — wounded, {left:.0} more to drop it",
+                        "HIT {} in the {} at {distance:.0} m — bleeding, {left:.0} more to drop \
+                         it{}",
                         species.name,
+                        region.name(),
+                        if comes {
+                            ", and it saw you"
+                        } else {
+                            "; it runs"
+                        },
                     );
                     info!("{text}");
                     armoury.last_result = Some((text, 0.0));
@@ -623,7 +715,11 @@ fn resolve_shots(
                     let text = format!(
                         "KILLED {} at {distance:.0} m{}",
                         species.name,
-                        if head { " — head shot" } else { "" },
+                        if region == Region::Head {
+                            " — head shot"
+                        } else {
+                            ""
+                        },
                     );
                     info!("{text}");
                     armoury.last_result = Some((text, 0.0));
@@ -659,17 +755,13 @@ fn resolve_shots(
                 if species.temperament == Temperament::Dangerous && seen {
                     behaviour.provoked_for = params.dart_onset_seconds;
                 } else {
-                    let here = transform.translation.xz();
-                    let away = (here - shot.from.xz()).normalize_or(Vec2::X);
                     let roll = unit(hash3(behaviour.id, behaviour.darts, 0xDA27));
-                    let run = behaviour_params.dart_flee_min
-                        + roll * (behaviour_params.dart_flee_max - behaviour_params.dart_flee_min);
-                    behaviour.errand = Some(Errand {
-                        to: here + away * run,
-                        act: Act::Flee,
-                        score: 6.6,
-                        left: 20.0,
-                    });
+                    behaviour.errand = Some(bolt(
+                        transform.translation.xz(),
+                        shot.from.xz(),
+                        &behaviour_params,
+                        roll,
+                    ));
                 }
                 let text = format!(
                     "DART in {} at {distance:.0} m — {} of {needed}{}",
@@ -687,6 +779,22 @@ fn resolve_shots(
                 armoury.last_result = Some((text, 0.0));
             }
         }
+    }
+}
+
+/// The run an animal makes from something that hit it — a dart or a round —
+/// away from where it came from, `roll` (0–1) of the way between
+/// DESIGN.md's 60 and 120 m. Scored above the gunfire rule's push
+/// ([`crate::creatures::behaviour::BOLT_SCORE`]), so the shot that hit it
+/// cannot shorten the run to the fifty metres that hearing it would.
+pub fn bolt(here: Vec2, from: Vec2, params: &BehaviourParams, roll: f32) -> Errand {
+    let away = (here - from).normalize_or(Vec2::X);
+    let run = params.dart_flee_min + roll * (params.dart_flee_max - params.dart_flee_min);
+    Errand {
+        to: here + away * run,
+        act: Act::Flee,
+        score: crate::creatures::behaviour::BOLT_SCORE,
+        left: 20.0,
     }
 }
 
@@ -803,6 +911,35 @@ mod tests {
         };
         assert_eq!(semi.weapon(), Weapon::SemiAuto);
         assert_eq!(double.weapon(), Weapon::DoubleRifle);
+    }
+
+    /// Where a round goes in decides what it costs, read off real capsules: a
+    /// round through the skull from the side is the head, one into the flank
+    /// is the body, one up the tail from behind is the tail and one low
+    /// through the legs is a leg. An Allosaurus, for its long legs: a
+    /// Stegosaurus shows barely 0.4 m of leg below its belly.
+    #[test]
+    fn a_round_is_judged_by_where_it_went_in() {
+        let species = Species::allosaurus();
+        let at = Vec3::new(0.0, species.leg_length, 0.0);
+        // Facing +Z, so its flank faces -X.
+        let capsules = body_capsules(at, 0.0, &species, 1.15);
+        let judge = |from: Vec3, to: Vec3| {
+            let dir = (to - from).normalize();
+            let entries = capsules.map(|(a, b, r)| ray_hits_capsule(from, dir, 200.0, a, b, r));
+            Region::of(&entries).map(|(region, _)| region)
+        };
+        let side = |point: Vec3| judge(point - Vec3::X * 40.0, point);
+
+        let (skull_a, skull_b, _) = capsules[HEAD];
+        assert_eq!(side((skull_a + skull_b) * 0.5), Some(Region::Head));
+        assert_eq!(side(at + Vec3::Y * 0.2), Some(Region::Body));
+        let feet = at - Vec3::Y * species.leg_length;
+        assert_eq!(side(feet + Vec3::Y * 0.6), Some(Region::Leg));
+        let (tip, hips, _) = capsules[TAIL];
+        let tail = tip + (hips - tip) * 0.3;
+        assert_eq!(judge(tail - Vec3::Z * 40.0, tail), Some(Region::Tail));
+        assert_eq!(side(at + Vec3::Y * 20.0), None, "over its back is a miss");
     }
 
     /// `Tab` visits all three hunts and comes back: survival, a named trophy

@@ -299,6 +299,7 @@ cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
 cargo run -- --lake-test       # seed 2: an Allosaurus swims the lake after you, never the sea
 cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
+cargo run -- --track-test      # a tail shot: half a round, it runs, the blood trail leads to it
 cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
 cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle
@@ -828,8 +829,14 @@ as built". What matters for picking it up:
 - **Look at the bodies with `--shoot-test --bare`**; it ends by photographing
   the first kill to `userdata/screenshots/bodies.png`. Without `--bare` a palm
   is in the way.
-- **Not built:** bullet drop and travel time; any hit region but the head;
-  the trophy count feeding an armoury (M5); a dart or gun model on screen.
+- **Hit regions and blood, 2026-12-07:** `weapons::Region` (head kills, body
+  a round, leg or tail `limb_share`), five capsules with `TAIL` = 4; a wound
+  inserts `tracking::Bleeding`, which drops `BloodDrop`s every
+  `blood_spacing` metres until `bleed_seconds` run out. Tunables are in
+  `WeaponParams`. `--track-test`, photograph in
+  `userdata/screenshots/track.png`.
+- **Not built:** bullet drop and travel time; the trophy count feeding an
+  armoury (M5); a dart or gun model on screen.
 
 ### The session loop
 
