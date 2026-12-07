@@ -399,11 +399,10 @@ fn roll_for_the_sea(
     }
 }
 
-/// Whether a point is in the lake rather than the sea.
+/// Whether a point is in the lake rather than the sea. See
+/// [`Heightfield::in_lake`], which is the rule.
 pub fn in_a_lake(field: &Heightfield, at: Vec2) -> bool {
-    field
-        .lake()
-        .is_some_and(|lake| lake.center.distance(at) <= lake.radius)
+    field.in_lake(at)
 }
 
 /// `E` at the obelisk calls the pickup.

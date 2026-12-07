@@ -804,6 +804,19 @@ impl Heightfield {
         self.lake.as_ref()
     }
 
+    /// Whether a point lies in the lake's basin rather than the sea.
+    ///
+    /// The one answer to "lake or sea", because the two are both water at
+    /// `SEA_LEVEL` and differ only in what they mean: DESIGN.md, a lake does
+    /// not save you — a predator follows you in — and the sea might, at a
+    /// 1-in-5 risk of something worse. The sea's roll and the predators'
+    /// steering both ask here.
+    pub fn in_lake(&self, at: Vec2) -> bool {
+        self.lake
+            .as_ref()
+            .is_some_and(|lake| lake.center.distance(at) <= lake.radius)
+    }
+
     /// Height at a grid sample, clamped at the borders.
     #[inline]
     pub fn at(&self, i: usize, j: usize) -> f32 {

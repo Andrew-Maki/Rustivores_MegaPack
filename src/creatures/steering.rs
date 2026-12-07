@@ -108,6 +108,10 @@ impl Default for SteeringParams {
 /// Returns the heading the creature should turn *towards*; the caller limits
 /// how fast it actually turns. Also reports whether anything scored tolerably,
 /// so a cornered animal can stop rather than walk into the sea at full speed.
+///
+/// `wade` lets it into the **lake**, never the sea: DESIGN.md, "a lake does
+/// not save you, the ocean might". Behaviour sets it for a predator closing on
+/// something in the lake; everything else still treats all water alike.
 pub fn steer(
     field: &Heightfield,
     hazard: &LavaHazard,
@@ -115,6 +119,7 @@ pub fn steer(
     from: Vec2,
     heading: f32,
     goal: Goal,
+    wade: bool,
 ) -> f32 {
     let candidates = params.candidates.max(3);
     let mut best = (f32::MIN, heading);
@@ -127,9 +132,20 @@ pub fn steer(
         let mut score = 0.0;
 
         // --- Where it would end up ---
-        let altitude = field.height_at(ahead.x, ahead.y);
-        if altitude <= SEA_LEVEL {
-            score -= params.water_penalty;
+        //
+        // Water is judged half-way as well as at the end, and costs more the
+        // deeper it is. `--lake-test` found both: with only the end sampled a
+        // predator on a curving beach cut across the water to a dry point
+        // beyond it, and once it was wet every heading cost the same, so the
+        // goal won and it swam *out* after a hunter in the sea — the one place
+        // DESIGN.md says nothing follows you. Grading by depth makes the way
+        // back to the shore the cheapest way out of the water.
+        for (fraction, share) in [(0.5, 0.5), (1.0, 1.0)] {
+            let at = from + direction * params.look_ahead * fraction;
+            let depth = SEA_LEVEL - field.height_at(at.x, at.y);
+            if depth >= 0.0 && !(wade && field.in_lake(at)) {
+                score -= params.water_penalty * share * (1.0 + depth.min(10.0) * 0.1);
+            }
         }
         if hazard.touches(ahead) {
             score -= params.lava_penalty;
@@ -181,6 +197,22 @@ pub fn steer(
     }
 
     best.1
+}
+
+/// Whether a step from `from` to `to` is allowed at all.
+///
+/// The hard edge under [`steer`]'s soft one. Steering scores water as bad,
+/// but an animal turns at a limited rate, and `--lake-test` caught an
+/// Allosaurus charging a hunter in the sea: steering said turn back, and the
+/// turn took it a body-length out before it came round. So a step that goes
+/// **deeper into water it may not enter** is refused, and the animal turns on
+/// the spot instead. Coming *out* of water is always allowed, so nothing is
+/// ever stranded — a predator that waded a lake after the hunter can still
+/// walk back out once the hunter has left it.
+pub fn may_step(field: &Heightfield, from: Vec2, to: Vec2, wade: bool) -> bool {
+    let depth = |at: Vec2| SEA_LEVEL - field.height_at(at.x, at.y);
+    let forbidden = depth(to) > 0.0 && !(wade && field.in_lake(to));
+    !forbidden || depth(to) <= depth(from).max(0.0)
 }
 
 /// How many ways out an animal has, away from something it wants to escape.
@@ -363,7 +395,15 @@ mod tests {
 
         // Approach something due north (+Z).
         let target = Vec2::new(0.0, 200.0);
-        let chosen = steer(&field, &hazard, &params, here, 0.0, Goal::Approach(target));
+        let chosen = steer(
+            &field,
+            &hazard,
+            &params,
+            here,
+            0.0,
+            Goal::Approach(target),
+            false,
+        );
         let direction = heading_vector(chosen);
         assert!(
             direction.y > 0.8,
@@ -371,7 +411,15 @@ mod tests {
         );
 
         // Avoid the same thing, from a heading already pointing at it.
-        let chosen = steer(&field, &hazard, &params, here, 0.0, Goal::Avoid(target));
+        let chosen = steer(
+            &field,
+            &hazard,
+            &params,
+            here,
+            0.0,
+            Goal::Avoid(target),
+            false,
+        );
         let direction = heading_vector(chosen);
         assert!(
             direction.y < -0.5,
@@ -398,6 +446,7 @@ mod tests {
             far_out,
             east,
             Goal::Hold { centre, radius },
+            false,
         );
         let direction = heading_vector(chosen);
         assert!(
@@ -415,6 +464,7 @@ mod tests {
             inside,
             east,
             Goal::Hold { centre, radius },
+            false,
         );
         assert!(
             angle_between(east, chosen).abs() < 0.3,
@@ -504,11 +554,125 @@ mod tests {
             here,
             std::f32::consts::FRAC_PI_2,
             Goal::Approach(across),
+            false,
         );
         let ahead = here + heading_vector(chosen) * params.look_ahead;
         assert!(
             !hazard.touches(ahead),
             "steering walked into lava at {ahead:?} to reach {across:?}",
+        );
+    }
+
+    /// DESIGN.md: "a lake does not save you, the ocean might." So a predator
+    /// told to wade goes straight into the lake after its target — and still
+    /// will not take a step into the sea for one, wade or no wade.
+    #[test]
+    fn a_wading_predator_takes_the_lake_and_never_the_sea() {
+        // Seed 2 has no volcano, and so has a lake.
+        let field = Heightfield::generate(&TerrainParams {
+            seed: 2,
+            ..TerrainParams::default()
+        });
+        let hazard = LavaHazard::default();
+        let params = SteeringParams::default();
+        let lake = *field.lake().expect("seed 2 has a lake");
+        let dry = |at: Vec2| field.height_at(at.x, at.y) > SEA_LEVEL + 1.0;
+
+        // Walk out from the lake's middle until there is dry ground: the
+        // shore, with the water behind it.
+        let mut shore = None;
+        for bearing in 0..16 {
+            let way = heading_vector(bearing as f32 / 16.0 * std::f32::consts::TAU);
+            let found = (1..200)
+                .map(|step| lake.center + way * step as f32 * 2.0)
+                .find(|&at| dry(at));
+            if let Some(at) = found
+                && field.in_lake(at - way * params.look_ahead)
+            {
+                shore = Some(at + way * 2.0);
+                break;
+            }
+        }
+        let shore = shore.expect("a dry shore around the lake");
+        let target = lake.center;
+        let want = (target - shore).normalize();
+
+        let wading = steer(
+            &field,
+            &hazard,
+            &params,
+            shore,
+            0.0,
+            Goal::Approach(target),
+            true,
+        );
+        assert!(
+            heading_vector(wading).dot(want) > 0.7,
+            "told to wade, it still turned away from the lake",
+        );
+        let ahead = shore + heading_vector(wading) * params.look_ahead;
+        assert!(
+            field.height_at(ahead.x, ahead.y) <= SEA_LEVEL,
+            "it should be heading into the water, aiming at {ahead:?}",
+        );
+
+        // Not wading, the same goal does not take it in.
+        let dry_shod = steer(
+            &field,
+            &hazard,
+            &params,
+            shore,
+            0.0,
+            Goal::Approach(target),
+            false,
+        );
+        let ahead = shore + heading_vector(dry_shod) * params.look_ahead;
+        assert!(
+            field.height_at(ahead.x, ahead.y) > SEA_LEVEL,
+            "without wading it walked into the lake at {ahead:?}",
+        );
+
+        // The sea: from the coast, with the target out over open water, a
+        // wading predator still keeps its feet dry.
+        let edge = Vec2::new(WORLD_SIZE * 0.45, 0.0);
+        let coast = (0..700)
+            .map(|step| edge - Vec2::X * step as f32 * 2.0)
+            .find(|&at| dry(at))
+            .expect("a coast east of the middle");
+        assert!(
+            !field.in_lake(coast),
+            "that coast is the lake's, not the sea's"
+        );
+        let coast = coast - Vec2::X * 4.0;
+        let at_sea = steer(
+            &field,
+            &hazard,
+            &params,
+            coast,
+            std::f32::consts::FRAC_PI_2,
+            Goal::Approach(edge),
+            true,
+        );
+        let ahead = coast + heading_vector(at_sea) * params.look_ahead;
+        assert!(
+            field.height_at(ahead.x, ahead.y) > SEA_LEVEL || field.in_lake(ahead),
+            "it followed its target into the sea at {ahead:?}",
+        );
+
+        // And the hard edge under all of that: a step deeper into the sea is
+        // refused whatever, a step back out of it never is, and the lake
+        // takes a wading animal and refuses a dry-shod one.
+        let surf = (0..200)
+            .map(|step| coast + Vec2::X * step as f32)
+            .find(|&at| field.height_at(at.x, at.y) < SEA_LEVEL - 1.0)
+            .expect("the sea east of that coast");
+        assert!(!may_step(&field, coast, surf, true), "stepped into the sea");
+        assert!(may_step(&field, surf, coast, false), "stranded in the sea");
+        let water = shore + want * params.look_ahead;
+        assert!(may_step(&field, shore, water, true), "refused the lake");
+        assert!(
+            !may_step(&field, shore, water, false),
+            "waded without leave"
         );
     }
 }

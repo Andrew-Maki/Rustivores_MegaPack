@@ -456,6 +456,41 @@ const CLIMB_TEST_GIVE_UP: f32 = 10.0;
 /// Per half.
 const CLIMB_TEST_SECONDS: f32 = 60.0;
 
+/// `--lake-test`: DESIGN.md's "a lake does not save you, the ocean might",
+/// against one Allosaurus.
+///
+/// 1. **The lake.** The hunter swimming a little way out, the Allosaurus on
+///    the shore facing them. It must go into the water after them — swimming,
+///    not walking the bed — and bite.
+/// 2. **The sea.** The same, off the coast. It must come down to the shore
+///    and not one step further, and never bite.
+///
+/// On a volcano-free island, seed 2 unless `--seed` says otherwise. The
+/// sea's 1-in-5 roll is switched off, because what is being judged is the
+/// predator and a Mosasaurus would end the test on a coin toss.
+#[derive(Resource, Default)]
+struct LakeTest {
+    /// 0 setting up the lake, 1 the lake, 2 the sea, 3 done.
+    phase: u8,
+    started: f32,
+    reported: f32,
+    /// Where the hunter is held for the current half.
+    hold: Vec2,
+    health_at_start: f32,
+    /// Lake half: whether it was seen swimming, and photographed doing so.
+    saw_swimming: bool,
+    photographed: bool,
+    passed_lake: bool,
+    /// Sea half: how close it came, and the deepest water it stood in.
+    closest: f32,
+    deepest: f32,
+}
+
+/// Per half.
+const LAKE_TEST_SECONDS: f32 = 60.0;
+/// How far the sea half runs: long enough to come to the shore and pace it.
+const SEA_TEST_SECONDS: f32 = 30.0;
+
 /// `--shoot-test`: every weapon rule, in turn, through the same [`Fire`]
 /// message a mouse click writes.
 ///
@@ -540,6 +575,7 @@ pub fn is_automated() -> bool {
         "--clash-test",
         "--scatter-test",
         "--climb-test",
+        "--lake-test",
         "--shoot-test",
         "--session-test",
     ]
@@ -1037,6 +1073,28 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<ClimbTest>()
             .add_systems(Update, climb_test.after(crate::creatures::Deciding));
+        }
+        if has("--lake-test") {
+            if !has("--seed") {
+                // The first volcano-free seed, so there is a lake to swim in.
+                app.insert_resource(TerrainParams {
+                    seed: 2,
+                    ..default()
+                });
+            }
+            app.insert_resource(CreatureParams {
+                roster: vec![Population {
+                    species: Species::allosaurus(),
+                    count: 1,
+                }],
+                enabled: true,
+            })
+            .insert_resource(crate::session::SessionParams {
+                marine_chance: 0.0,
+                ..default()
+            })
+            .init_resource::<LakeTest>()
+            .add_systems(Update, lake_test.after(crate::creatures::Deciding));
         }
         if has("--shoot-test") {
             app.insert_resource(CreatureParams {
@@ -2180,6 +2238,242 @@ fn climb_test(
     } else {
         warn!("--climb-test: FAIL");
     }
+    exit.write(AppExit::Success);
+}
+
+/// A shore, the water beside it, and dry ground behind it: where to put the
+/// hunter and the predator for one half of [`lake_test`].
+///
+/// Along each of sixteen bearings, marches from `start(way)` along `way` to
+/// the first dry ground, and takes the first bearing where the predator would
+/// have room to stand behind the shore and the hunter is out of their depth
+/// in front of it — in the lake or the sea, as asked. Returns (hunter,
+/// predator).
+fn lake_test_site(
+    field: &Heightfield,
+    start: impl Fn(Vec2) -> Vec2,
+    lake: bool,
+    eye_height: f32,
+) -> Option<(Vec2, Vec2)> {
+    use crate::world::heightfield::SEA_LEVEL;
+    let usable = |at: Vec2| {
+        field.height_at(at.x, at.y) > SEA_LEVEL + 1.0 && 1.0 - field.normal_at(at.x, at.y).y < 0.2
+    };
+    let deep = |at: Vec2| SEA_LEVEL - field.height_at(at.x, at.y) > eye_height + 1.0;
+    for turn in 0..16 {
+        let way = heading_vector(turn as f32 / 16.0 * std::f32::consts::TAU);
+        let from = start(way);
+        let Some(shore) = (1..800)
+            .map(|n| from + way * n as f32 * 2.0)
+            .find(|&at| field.height_at(at.x, at.y) > SEA_LEVEL)
+        else {
+            continue;
+        };
+        // Back the way it came into the water, to the first spot over the
+        // hunter's head, and a little further.
+        let Some(water) = (1..60).map(|n| shore - way * n as f32).find(|&at| deep(at)) else {
+            continue;
+        };
+        let hunter = water - way * 4.0;
+        let predator = shore + way * 25.0;
+        if deep(hunter) && usable(predator) && field.in_lake(hunter) == lake {
+            return Some((hunter, predator));
+        }
+    }
+    None
+}
+
+/// Put the hunter in the lake, then the sea, with an Allosaurus on the shore.
+/// See [`LakeTest`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test places the hunter and the animal, watches the water \
+              under the animal, and judges against the hunter's health"
+)]
+fn lake_test(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    player_params: Res<PlayerParams>,
+    mut vitals: ResMut<PlayerVitals>,
+    mut state: ResMut<LakeTest>,
+    mut exit: MessageWriter<AppExit>,
+    mut animals: Query<(&mut Transform, &mut Creature, &mut Behaviour, &Species), Without<Player>>,
+    player: Single<(&mut Transform, &mut Player)>,
+) {
+    use crate::world::heightfield::SEA_LEVEL;
+
+    let now = time.elapsed_secs();
+    if now < 2.0 || state.phase >= 3 {
+        return;
+    }
+    let (mut hunter, mut hunter_state) = player.into_inner();
+
+    // Stand the predator at `spot`, facing the hunter, with the hunter fresh
+    // in its mind.
+    let send = |animals: &mut Query<
+        (&mut Transform, &mut Creature, &mut Behaviour, &Species),
+        Without<Player>,
+    >,
+                spot: Vec2,
+                hold: Vec2| {
+        for (mut at, mut creature, mut behaviour, species) in animals.iter_mut() {
+            at.translation = Vec3::new(
+                spot.x,
+                field.height_at(spot.x, spot.y) + species.leg_length,
+                spot.y,
+            );
+            let towards = hold - spot;
+            creature.heading = towards.x.atan2(towards.y);
+            behaviour.home = spot;
+            behaviour.errand = None;
+            behaviour.ignoring_hunter_for = 0.0;
+        }
+    };
+
+    if state.phase == 0 {
+        let Some(lake) = field.lake().copied() else {
+            warn!("--lake-test: FAIL — this island has a volcano and no lake; try --seed 2");
+            exit.write(AppExit::Success);
+            state.phase = 3;
+            return;
+        };
+        let Some((hold, spot)) = lake_test_site(
+            &field,
+            |_| lake.center,
+            true,
+            player_params.stand_eye_height,
+        ) else {
+            warn!("--lake-test: FAIL — no shore round the lake with room to stand");
+            exit.write(AppExit::Success);
+            state.phase = 3;
+            return;
+        };
+        state.hold = hold;
+        send(&mut animals, spot, hold);
+        state.health_at_start = vitals.health;
+        state.phase = 1;
+        state.started = now;
+        info!(
+            "--lake-test: hunter swimming in the lake at {:.0}, {:.0}; an Allosaurus {:.0} m \
+             off on the shore, facing them.",
+            hold.x,
+            hold.y,
+            hold.distance(spot),
+        );
+    }
+
+    // Hold the hunter where they were put: swimming, not drifting off.
+    hunter_state.noclip = false;
+    hunter.translation.x = state.hold.x;
+    hunter.translation.z = state.hold.y;
+    let elapsed = now - state.started;
+
+    let Some((at, _, behaviour, species)) = animals.iter().next() else {
+        return;
+    };
+    let here = at.translation.xz();
+    let ground = field.height_at(here.x, here.y);
+    let swimming = ground + species.leg_length < SEA_LEVEL;
+    let distance = here.distance(state.hold);
+    if elapsed > state.reported + 5.0 {
+        state.reported += 5.0;
+        info!(
+            "--lake-test: t+{elapsed:.0}s  {} {} {distance:.1} m from the hunter, ground {:.1} m \
+             {}  ·  hunter health {:.0}",
+            species.name,
+            behaviour.act.name(),
+            ground - SEA_LEVEL,
+            if swimming { "(swimming)" } else { "" },
+            vitals.health,
+        );
+    }
+    let bitten = vitals.health < state.health_at_start;
+
+    if state.phase == 1 {
+        if swimming {
+            state.saw_swimming = true;
+            // Photograph it from the hunter's eye, in the water, coming on.
+            if !state.photographed && distance < 25.0 {
+                let look = (at.translation + Vec3::Y * 1.0 - hunter.translation).normalize();
+                let flat = Vec2::new(look.x, look.z).normalize_or(Vec2::NEG_Y);
+                hunter_state.yaw = (-flat.x).atan2(-flat.y);
+                hunter_state.pitch = look.y.asin();
+                hunter.rotation = Quat::from_rotation_y(hunter_state.yaw)
+                    * Quat::from_rotation_x(hunter_state.pitch);
+                std::fs::create_dir_all(SHOT_DIR).ok();
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(format!("{SHOT_DIR}/lake.png")));
+                state.photographed = true;
+            }
+        }
+        if !bitten && elapsed < LAKE_TEST_SECONDS {
+            return;
+        }
+        state.passed_lake = state.saw_swimming && bitten;
+        info!(
+            "--lake-test: the lake — {} — swam out: {}, bit the hunter: {bitten} after {elapsed:.0} s",
+            if state.passed_lake { "PASS" } else { "FAIL" },
+            state.saw_swimming,
+        );
+
+        // The sea: in from the edge of the world to the coast.
+        let Some((hold, spot)) = lake_test_site(
+            &field,
+            |way| -way * WORLD_SIZE * 0.47,
+            false,
+            player_params.stand_eye_height,
+        ) else {
+            warn!("--lake-test: FAIL — no coast with room to stand");
+            exit.write(AppExit::Success);
+            state.phase = 3;
+            return;
+        };
+        vitals.health = player_params.max_health;
+        state.health_at_start = vitals.health;
+        state.hold = hold;
+        send(&mut animals, spot, hold);
+        state.phase = 2;
+        state.started = now;
+        state.reported = 0.0;
+        state.closest = f32::MAX;
+        state.deepest = 0.0;
+        info!(
+            "--lake-test: now the sea — hunter swimming at {:.0}, {:.0}, the Allosaurus {:.0} m \
+             off on the beach.",
+            hold.x,
+            hold.y,
+            hold.distance(spot),
+        );
+        return;
+    }
+
+    // The sea half.
+    state.closest = state.closest.min(distance);
+    state.deepest = state.deepest.max(SEA_LEVEL - ground);
+    if !bitten && elapsed < SEA_TEST_SECONDS {
+        return;
+    }
+    // It came for them — down to the water, not off somewhere else — and
+    // stopped at it: never out of its depth, which is where swimming starts.
+    let came = state.closest < 40.0;
+    let stayed_dry = state.deepest < species.leg_length;
+    let passed = came && stayed_dry && !bitten;
+    info!(
+        "--lake-test: the sea — {} — came within {:.1} m, deepest water stood in {:.1} m \
+         (swims past {:.1}), bit the hunter: {bitten}",
+        if passed { "PASS" } else { "FAIL" },
+        state.closest,
+        state.deepest,
+        species.leg_length,
+    );
+    if state.passed_lake && passed {
+        info!("--lake-test: PASS — a lake does not save you; the sea does.");
+    } else {
+        warn!("--lake-test: FAIL");
+    }
+    state.phase = 3;
     exit.write(AppExit::Success);
 }
 

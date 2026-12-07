@@ -33,7 +33,7 @@ use super::{Creature, Species};
 use crate::perception::{HunterSignals, Senses};
 use crate::player::{PlayerParams, PlayerVitals};
 use crate::util::{hash3, unit};
-use crate::world::heightfield::Heightfield;
+use crate::world::heightfield::{Heightfield, SEA_LEVEL};
 use crate::world::volcano::LavaHazard;
 
 /// Whether a species hunts or is hunted.
@@ -757,6 +757,12 @@ pub struct BehaviourParams {
     /// This is "unable to get away", as a number. A derivation rather than
     /// Andrew's instruction, flagged as such in DESIGN.md.
     pub wounded_speed: f32,
+    /// What fraction of its speed an animal keeps out of its depth.
+    ///
+    /// DESIGN.md: a carnivore follows you into a lake. The hunter swims at
+    /// 1.6 m/s, so at this share an Allosaurus's charge is still twice that —
+    /// a lake buys time, not safety, which is the rule.
+    pub swim_speed: f32,
     /// How close a predator closes before it rears up and warns.
     ///
     /// Comfortably outside its reach, so the warning arrives while the player
@@ -916,6 +922,7 @@ impl Default for BehaviourParams {
             carcass_meals: 5,
             wounded_seconds: 60.0,
             wounded_speed: 0.55,
+            swim_speed: 0.35,
             // Four times the Allosaurus's 3.2 m reach, so the warning comes
             // from far enough out to be worth something.
             threaten_distance: 13.0,
@@ -1273,8 +1280,28 @@ pub fn decide_and_move(
         }
 
         // Steering decides where to point; the creature turns at its own rate.
-        let wanted = steer(&field, &hazard, &steering, here, creature.heading, goal);
+        let wade = wades(
+            species.temperament == Temperament::Dangerous,
+            act,
+            goal,
+            &field,
+        );
+        let wanted = steer(
+            &field,
+            &hazard,
+            &steering,
+            here,
+            creature.heading,
+            goal,
+            wade,
+        );
         creature.heading = turn_towards(creature.heading, wanted, steering.turn_rate, dt);
+
+        // Out of its depth: hips below the surface, so it swims — slowly, and
+        // held up at the waterline rather than walking the bed of the lake
+        // with only its head showing, or none of it.
+        let ground = field.height_at(here.x, here.y);
+        let swimming = ground + species.leg_length < SEA_LEVEL;
 
         // Walk. Gait eases in so a creature that has just decided to run does
         // not snap from standing to flat out — and eases out while it holds
@@ -1289,15 +1316,22 @@ pub fn decide_and_move(
         } else {
             1.0
         };
-        let speed = act.speed(species) * hurt;
+        let speed = act.speed(species) * hurt * if swimming { params.swim_speed } else { 1.0 };
         let wanted_gait = if speed > 0.0 { 1.0 } else { 0.0 };
         creature.gait += (wanted_gait - creature.gait).clamp(-dt * 3.0, dt * 2.0);
         let step = speed * creature.gait * dt;
         let next = here + super::super::world::wind::heading_vector(creature.heading) * step;
+        // Refused at the water's edge it may not cross: it stands and turns.
+        let (next, step) = if super::steering::may_step(&field, here, next, wade) {
+            (next, step)
+        } else {
+            (here, 0.0)
+        };
 
         transform.translation.x = next.x;
         transform.translation.z = next.y;
-        transform.translation.y = field.height_at(next.x, next.y) + species.leg_length;
+        transform.translation.y =
+            (field.height_at(next.x, next.y) + species.leg_length).max(SEA_LEVEL);
         transform.rotation = Quat::from_rotation_y(creature.heading);
 
         // Phase advances with distance so the feet do not slide, whatever the
@@ -1308,6 +1342,19 @@ pub fn decide_and_move(
             creature.phase += step / stride.max(0.01);
         }
     }
+}
+
+/// Whether an animal goes into the lake after what it is closing on.
+///
+/// DESIGN.md: "a lake does not save you, the ocean might." So a **predator**
+/// closing on something **in the lake** — charging, stalking or
+/// investigating — wades in after it. Nothing else does: a herbivore never
+/// takes to the water for its own reasons, and nothing follows anyone into
+/// the sea, which [`steer`] keeps whatever this says.
+pub fn wades(dangerous: bool, act: Act, goal: Goal, field: &Heightfield) -> bool {
+    dangerous
+        && matches!(act, Act::Charge | Act::Stalk | Act::Investigate)
+        && matches!(goal, Goal::Approach(target) if field.in_lake(target))
 }
 
 /// Land bites on the player.
