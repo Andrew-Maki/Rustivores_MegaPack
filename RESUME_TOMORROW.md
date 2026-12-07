@@ -3,8 +3,9 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-07**. The three minimap loose ends and every small
-item queued behind them landed, plus one Andrew asked for on the day:
+Last session: **2026-12-07**, a long one. The three minimap loose ends and
+every small item queued behind them landed, plus what Andrew asked for on the
+day:
 
 - **Minimap loose ends** (`e184382`). The obelisk pinned to the rim was looked
   at on screen and is right. A radar checkbox and a local-range slider
@@ -42,13 +43,60 @@ item queued behind them landed, plus one Andrew asked for on the day:
     colour, halving the hide. Now `Rgba8Unorm`, plus brighter colours and a
     narrower teal stripe (its blend into orange was brown).
 
-**Pick up here.** All five open M3 items Andrew chose on 2026-12-07 are done:
-the HUD per hunt type and "any animal" (`42b290a`), boulders and ferns as
-cover (`87bee27`), hit regions with a blood trail (`dd3e66a`), and
-ballistics (the commit after). Cover lives in `foliage::Cover` beside
-`Trees`; the decision is `perception::cover_hides`. Open questions raised by
-the work, for Andrew: can a bleeding animal **bleed out**, and do predators
-**follow a blood trail**? Ask before pushing.
+**Then, the same day, the five open M3 items Andrew chose**, in his order:
+
+- **The HUD per hunt type, and "any animal"** (`42b290a`).
+  `session::island_lines` is the one rule: open hunt = `DANGER` and
+  `harmless` species with counts; named hunt = the quarry plus `DANGER`;
+  survival = `DANGER`. `Session::census` is the count everything reads. `Tab`
+  cycles survival → named → any; `--hunt any`; a checkbox in the panel. Only a
+  named quarry's capture is a trophy (`Session::trophies`).
+  `--session-test` has a 2b leg for it.
+- **Boulders and ferns as cover** (`87bee27`). `foliage::Cover` beside
+  `Trees`, sharing one `Grid` type; the decision is
+  `perception::cover_hides`. Boulders block as drawn (ellipsoids). **Ferns
+  hide a crouched hunter only** — Andrew's choice — inside one or with one
+  within 2 m in front. `HunterSignals::crouched`.
+- **Hit regions and a blood trail** (`dd3e66a`). `weapons::Region`: head
+  kills, body a round, leg or tail half (`limb_share`). A wound runs 60–120 m
+  (`weapons::bolt`, `BOLT_SCORE` above the gunfire push) and bleeds:
+  `tracking::Bleeding` lays `BloodDrop`s every 2.5 m, gone after 5 min.
+- **Ballistics** (`e18b360`). `fire_rounds` → `InFlight` → `fly_rounds`
+  stepping under gravity. Rifle 760 m/s zeroed at 100 m; dart 90 m/s zeroed
+  at 30 m. `launch` and `holdover` are the maths; the panel prints holdover
+  and flight time at four distances. `--shoot-test` holds over, leads, and
+  counts darts *landed*.
+- **Andrew's two answers on blood** (the last commit of the day):
+  - **"Animals will bleed to death if wounded more than 75% of life.
+    Otherwise, they stop bleeding."** `tracking::bleeds_out`; a mortal wound
+    drains what is left over `bleed_out_seconds` (120 s), drips heavier, and
+    the body counts as the hunter's kill, unclaimed so predators smell it.
+    A second hit does not reset a mortal wound's clock.
+  - **"Predators might follow blood trail if they haven't fed in the past 30
+    minutes."** `Behaviour::since_fed` (rolled 0–60 min at spawn so some are
+    hungry from the start), `Act::Trail` ("on a blood trail"),
+    `tracking::follow_blood` / `next_drop`: smells a drop downwind within
+    40 m × scent sensitivity, or any within 10 m once nose-down, and walks to
+    the freshest. Never its own blood.
+  - `--track-test` now runs five legs: tail shot, the trail (photographed to
+    `userdata/screenshots/track.png`), body shot, a mortal wound bleeding out,
+    and an unfed Allosaurus following the blood 67 m to the body.
+
+**Pick up here.** Nothing Andrew asked for is outstanding; 111 tests, every
+self-test passes, all pushed. Candidates, none chosen by Andrew yet:
+
+1. **A puff of dirt where a miss lands.** With drop and travel time, a miss
+   leaves no mark, so holdover cannot be learned by shooting. Readability.
+2. **The dart's numbers.** At 90 m/s it is a metre low at 60 m and two-thirds
+   of a second late; usable only inside ~50 m. Ask Andrew if that is the
+   stalk he wants or too punishing.
+3. **Whether the HUD should announce a bleed-out.** It does not (only the
+   kills counter ticks up), so the trail is the only way to find the body.
+4. **The trophy count feeding an armoury** is M5 (the lodge); a gun or dart
+   model on screen is visual debt.
+5. Re-run `cargo run --release -- --benchmark --igpu` — cover tests and the
+   trail now run every frame; the A2000 benchmark passed with half the
+   budget spare, the Intel UHD has not been re-measured today.
 
 Before that, **2026-12-04**. Seven things landed, and with them **a hunt is
 now playable from drop to departure**:
@@ -200,6 +248,13 @@ Local commits on `main`:
 | `b4f17e9` | A lake does not save you: predators wade and swim in, never the sea; `--lake-test` |
 | `3485f10` | Two skins: orange-red with a teal stripe, green with orange patches |
 | `c4905e9` | Climbing makes noise: 20 m on the trunk, silent on the perch |
+| `2aba9fe` | Record the 2026-12-07 session so far |
+| `0058f98` | Trees are cover; a treed carnivore leaves after 2 min and comes back; brighter skin |
+| `42b290a` | The HUD per hunt type, and an "any animal" trophy hunt that pays nothing |
+| `87bee27` | Boulders are cover as drawn; ferns hide a crouched hunter |
+| `dd3e66a` | Hit regions and a blood trail; `--track-test` |
+| `e18b360` | Ballistics: rounds fall and take time from a zeroed sight |
+| *(next)* | Bleeding out past 75%, and hungry predators following blood |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -207,8 +262,9 @@ Local commits on `main`:
 "nothing is pushed until all three settings play" decision, which is still
 recorded in DESIGN.md's locked decisions with the date it changed. Commit
 locally freely; **ask before pushing**. Pushed through `f8a9f8b` on 2026-12-03
-and through the minimap and these notes on 2026-12-04, both at Andrew's
-go-ahead.
+and through the minimap and these notes on 2026-12-04, and twice on
+2026-12-07 (through `0058f98`, then everything to the end of the day), all at
+Andrew's go-ahead.
 
 **`cargo fmt --check` is now part of the routine**, decided 2026-12-03: the
 whole repo was reformatted once in `e88afee` and the check is clean. Run it
@@ -241,9 +297,12 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**109** tests as of 2026-12-07 — the newest on teeth and gape, a wading
-predator taking the lake and never the sea, the skin texture tiling and the
-carnivore's stripe, a climb being heard, and a trunk and a conifer hiding the hunter. The breakdown below is as of
+**111** tests as of the end of 2026-12-07 — the newest on teeth and gape, a
+wading predator taking the lake and never the sea, the skin texture and the
+carnivore's stripe, a climb being heard, trees, boulders and ferns hiding the
+hunter, what each hunt's HUD shows, `Tab`'s cycle, where a round goes in,
+rounds falling from a zeroed sight, the blood trail's spacing and lie, the
+75% bleed-out line, and a predator walking a trail. The breakdown below is as of
 2026-12-04, when there were 96 —
 the two newest then on the minimap's compass and its water colour —
 9 on island generation and its coast field, 13 on the creature's
@@ -300,7 +359,7 @@ cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
 cargo run -- --lake-test       # seed 2: an Allosaurus swims the lake after you, never the sea
 cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
-cargo run -- --track-test      # a tail shot: half a round, it runs, the blood trail leads to it
+cargo run -- --track-test      # tail shot, trail, body shot, a bleed-out, a predator on the blood
 cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
 cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle

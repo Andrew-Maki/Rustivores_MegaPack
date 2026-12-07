@@ -1229,8 +1229,20 @@ numbers above in doing so:
   it was hit, then a drop every 2.5 m it travels, each gone after five
   minutes, so a trail goes cold. Nothing on the HUD or the map. The darts
   draw no blood. `--track-test` proves it and photographs the trail.
-  Not decided, and worth asking: whether a bleeding animal can **bleed out**,
-  and whether **predators follow a blood trail** by smell.
+  **Bleeding out and blood trails, Andrew 2026-12-07:** "animals will bleed
+  to death if wounded more than 75% of life. otherwise, they stop bleeding.
+  predators might follow blood trail if they haven't fed in the past 30
+  minutes." So a wound leaving an animal below a quarter of its health
+  bleeds until it dies — over **two minutes**, my number, dripping heavier as
+  it goes — and the body is the hunter's kill, left unclaimed for whatever
+  smells it. Any lesser wound stops bleeding after three minutes. A predator
+  unfed for **30 minutes** that is downwind of a drop within 40 m (times its
+  scent sensitivity), or within 10 m of one whatever the wind, walks the
+  trail towards the freshest blood — to the animal, which a wounded animal
+  cannot outrun, or to its body. Which closes another loop: a careless shot
+  that does not kill on the spot stocks the island with a predator's meal
+  and leads the predator to it, along the same trail the hunter is
+  following.
 - **Survival is the default hunt until the lodge exists**, so the gunfire rule
   is on show from the first click. `Tab` swaps hunt type during development.
 

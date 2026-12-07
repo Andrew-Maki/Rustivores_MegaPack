@@ -1558,6 +1558,20 @@ fn panel_ui(
                         "deaf to the hunter while turning away",
                         " s",
                     );
+                    slide(
+                        ui,
+                        &mut acts.trail_hunger_seconds,
+                        0.0..=7200.0,
+                        "a predator follows blood if unfed for",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.blood_scent_range,
+                        0.0..=300.0,
+                        "and smells it downwind from",
+                        " m",
+                    );
 
                     ui.add_space(4.0);
                     ui.label(
@@ -2078,6 +2092,20 @@ fn panel_ui(
                     &mut arms.blood_fade_seconds,
                     10.0..=1800.0,
                     "and each lasts",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.bleed_out_fraction,
+                    0.0..=1.0,
+                    "bleeds to death once it has lost more than",
+                    " of its life",
+                );
+                slide(
+                    ui,
+                    &mut arms.bleed_out_seconds,
+                    5.0..=900.0,
+                    "a mortal wound kills in",
                     " s",
                 );
                 ui.label(

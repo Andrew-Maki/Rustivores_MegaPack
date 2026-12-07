@@ -121,6 +121,10 @@ pub enum Act {
     /// ([`shake_the_tree`]). One that is not gives up after
     /// [`BehaviourParams::give_up_seconds`] and loses interest.
     Besiege,
+    /// Following a blood trail, nose down. Andrew, 2026-12-07: a predator
+    /// that has not fed in half an hour may pick up a wounded animal's trail
+    /// and follow it — to the animal, or to wherever it fell.
+    Trail,
 }
 
 impl Act {
@@ -138,6 +142,7 @@ impl Act {
             Act::Charge => "charging",
             Act::Regroup => "regrouping",
             Act::Besiege => "at the tree",
+            Act::Trail => "on a blood trail",
         }
     }
 
@@ -166,6 +171,8 @@ impl Act {
             Act::Withdraw => species.walk_speed * 1.2,
             Act::Investigate => species.walk_speed * 1.3,
             Act::Return => species.walk_speed * 1.5,
+            // Purposeful, not a chase: it is following its nose, not its quarry.
+            Act::Trail => species.walk_speed * 1.6,
             Act::Stalk => species.walk_speed * 1.8,
             Act::Flee => species.charge_speed * 0.85,
             Act::Charge => species.charge_speed,
@@ -448,6 +455,9 @@ pub struct Behaviour {
     /// A single step somewhere, then back to normal life: the gunfire rule.
     /// See [`Errand`].
     pub errand: Option<Errand>,
+    /// Seconds since it last ate at a carcass. Past
+    /// [`BehaviourParams::trail_hunger_seconds`], a predator will follow blood.
+    pub since_fed: f32,
     /// Tranquiliser darts that have landed. They do not wear off — the
     /// session has no clock for them to wear off against, and DESIGN.md's
     /// "the first dart commits you" means it.
@@ -664,6 +674,10 @@ impl Behaviour {
             leaving_tree: None,
             turning_away_for: 0.0,
             errand: None,
+            // Somewhere in its last hour, rolled per animal: an island where
+            // every predator had just eaten would never show a trail followed
+            // in a short hunt, and one where none had would send them all.
+            since_fed: unit(hash3(0xFED0_0001, index, 0x77)) * params.trail_hunger_seconds * 2.0,
             darts: 0,
             dart_onset_left: 0.0,
             provoked_for: 0.0,
@@ -895,6 +909,16 @@ pub struct BehaviourParams {
     /// it back: the time to turn its back on the tree.
     pub turn_away_seconds: f32,
 
+    // --- Blood ---
+    /// Andrew, 2026-12-07: "predators might follow blood trail if they
+    /// haven't fed in the past 30 minutes". Seconds since feeding before a
+    /// predator will.
+    pub trail_hunger_seconds: f32,
+    /// How far a predator smells a drop of blood, downwind of it, before
+    /// per-species scent sensitivity. Blood is a strong smell; this is half
+    /// again the hunter's own scent in still air.
+    pub blood_scent_range: f32,
+
     // --- Gunfire, and darts ---
     /// How far a shot is heard. DESIGN.md: 300 m, the loudest thing on the
     /// island by a factor of two.
@@ -981,6 +1005,8 @@ impl Default for BehaviourParams {
             give_up_seconds: 120.0,
             bored_seconds: 60.0,
             turn_away_seconds: 3.0,
+            trail_hunger_seconds: 1800.0,
+            blood_scent_range: 40.0,
             gunfire_radius: 300.0,
             gunfire_pull: 30.0,
             gunfire_push_min: 50.0,
@@ -1079,6 +1105,11 @@ pub fn decide_and_move(
         if behaviour.eating_for <= 0.0 {
             behaviour.hungry_in = (behaviour.hungry_in - dt).max(0.0);
         }
+        behaviour.since_fed = if behaviour.act == Act::Feed {
+            0.0
+        } else {
+            behaviour.since_fed + dt
+        };
 
         // Losing the hunter costs the animal its commitment, not just its
         // current move: it has to warn again before the next charge. That is
@@ -2537,6 +2568,7 @@ pub struct Activity {
     pub feeding: usize,
     pub regrouping: usize,
     pub besieging: usize,
+    pub trailing: usize,
 }
 
 impl Activity {
@@ -2556,6 +2588,7 @@ impl Activity {
                 Act::Feed => tally.feeding += 1,
                 Act::Regroup => tally.regrouping += 1,
                 Act::Besiege => tally.besieging += 1,
+                Act::Trail => tally.trailing += 1,
             }
         }
         tally
@@ -2576,6 +2609,7 @@ impl Activity {
             ("feeding", self.feeding),
             ("regrouping", self.regrouping),
             ("at the tree", self.besieging),
+            ("on a blood trail", self.trailing),
         ];
         let active: Vec<String> = counts
             .iter()

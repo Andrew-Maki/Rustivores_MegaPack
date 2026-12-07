@@ -200,6 +200,13 @@ pub struct WeaponParams {
     /// How long a drop stays on the ground before it is gone. A trail goes
     /// cold: follow it now or lose it.
     pub blood_fade_seconds: f32,
+    /// Andrew, 2026-12-07: "animals will bleed to death if wounded more than
+    /// 75% of life. otherwise, they stop bleeding."
+    pub bleed_out_fraction: f32,
+    /// How long a mortal wound takes to kill, from the moment it became one.
+    /// Long enough to run and be tracked; short enough that the trail ends in
+    /// a body while it is still fresh.
+    pub bleed_out_seconds: f32,
 
     // --- Ballistics ---
     /// DESIGN.md: "projectile ballistics with drop and travel time". A big-game
@@ -239,6 +246,8 @@ impl Default for WeaponParams {
             bleed_seconds: 180.0,
             blood_spacing: 2.5,
             blood_fade_seconds: 300.0,
+            bleed_out_fraction: 0.75,
+            bleed_out_seconds: 120.0,
             rifle_speed: 760.0,
             rifle_zero: 100.0,
             dart_speed: 90.0,
@@ -700,6 +709,22 @@ fn fire_rounds(
     }
 }
 
+/// Every animal a round might hit, and everything a hit changes on it.
+type Targets<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static Creature,
+        &'static Species,
+        &'static mut Health,
+        &'static mut Behaviour,
+        &'static Senses,
+        Option<&'static mut crate::tracking::Bleeding>,
+    ),
+>;
+
 /// Every round in the air moves on by this frame's worth of flight, falling
 /// as it goes, and stops in the first thing it meets: an animal, the ground,
 /// or the end of its range.
@@ -716,15 +741,7 @@ fn fly_rounds(
     behaviour_params: Res<BehaviourParams>,
     mut armoury: ResMut<Armoury>,
     mut in_flight: ResMut<InFlight>,
-    mut animals: Query<(
-        Entity,
-        &Transform,
-        &Creature,
-        &Species,
-        &mut Health,
-        &mut Behaviour,
-        &Senses,
-    )>,
+    mut animals: Targets,
 ) {
     let dt = time.delta_secs();
     let gravity = Vec3::NEG_Y * params.gravity;
@@ -781,7 +798,7 @@ fn fly_rounds(
             continue;
         };
         let distance = round.travelled + along;
-        let Ok((_, transform, _, species, mut health, mut behaviour, senses)) =
+        let Ok((_, transform, _, species, mut health, mut behaviour, senses, bleeding)) =
             animals.get_mut(entity)
         else {
             continue;
@@ -821,11 +838,21 @@ fn fly_rounds(
                             unit(hash3(behaviour.id, armoury.kills + armoury.rounds, 0xB1EE)),
                         ));
                     }
-                    commands.entity(entity).insert(crate::tracking::Bleeding {
-                        left: params.bleed_seconds,
-                        last_drop: here,
-                        splashed: false,
-                    });
+                    // A fresh wound, or a second one in an animal already
+                    // bleeding: a new spatter and the clock restarted — but a
+                    // mortal wound keeps its drain, so shooting it again does
+                    // not buy it time.
+                    if let Some(mut wound) = bleeding {
+                        wound.left = params.bleed_seconds;
+                        wound.splashed = false;
+                        wound.last_drop = here;
+                    } else {
+                        commands.entity(entity).insert(crate::tracking::Bleeding {
+                            left: params.bleed_seconds,
+                            last_drop: here,
+                            ..default()
+                        });
+                    }
                     let left = (health.current / (LETHAL_ROUND * round.power.max(0.01))).ceil();
                     let text = format!(
                         "HIT {} in the {} at {distance:.0} m — bleeding, {left:.0} more to drop \

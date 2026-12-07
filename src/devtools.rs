@@ -590,18 +590,32 @@ const SHOOT_TEST_PHASE_SECONDS: f32 = 20.0;
 ///    metres along where it ran, ending near where it is. Photographed from
 ///    the hit site, looking down the trail, to `track.png`.
 /// 3. **A round into the body** of the same animal: a full round.
+/// 4. **A mortal wound**: Andrew, 2026-12-07, "animals will bleed to death if
+///    wounded more than 75% of life". Brought to 30% and shot again, it
+///    runs and bleeds out — over 45 s for the test, two minutes in play.
+/// 5. **A hungry predator on the trail**: "predators might follow blood trail
+///    if they haven't fed in the past 30 minutes". An Allosaurus, unfed,
+///    downwind of where the mortal shot landed, follows the blood to the body.
 #[derive(Resource, Default)]
 struct TrackTest {
     phase: u8,
     started: f32,
     target: Option<Entity>,
+    allosaurus: Option<Entity>,
     hit_site: Vec2,
     health_before: f32,
+    /// Where the Stegosaurus was last seen standing — where it fell.
+    last_at: Vec2,
+    saw_trail: bool,
     failures: Vec<String>,
 }
 
 /// Seconds the animal is given to run before the trail is judged.
 const TRACK_TEST_RUN_SECONDS: f32 = 14.0;
+/// A mortal wound kills in this long, for the test.
+pub(crate) const TRACK_TEST_BLEED_OUT: f32 = 45.0;
+/// The phase every exit goes through.
+const TRACK_TEST_DONE: u8 = 20;
 
 /// The animal `--track-test` wounds, and everything it reads off it.
 type TrackAnimals<'w, 's> = Query<
@@ -613,7 +627,7 @@ type TrackAnimals<'w, 's> = Query<
         &'static mut Creature,
         &'static mut Behaviour,
         &'static Species,
-        &'static Health,
+        &'static mut Health,
         Option<&'static crate::tracking::Bleeding>,
         &'static Senses,
     ),
@@ -649,6 +663,7 @@ fn track_test(
     mut exit: MessageWriter<AppExit>,
     mut animals: TrackAnimals,
     drops: TrackDrops,
+    wind: Res<Wind>,
     player: Single<(&mut Transform, &mut Player), Without<Creature>>,
 ) {
     use crate::weapons::{HuntType, Rifle, TAIL, body_capsules};
@@ -666,18 +681,37 @@ fn track_test(
 
     match state.phase {
         0 => {
-            // On open ground near the drop zone, the animal 40 m east of the
-            // hunter, facing east — away, so the hunter is in its blind arc and
-            // it runs rather than turns on them.
-            let Some((entity, mut at, mut creature, mut behaviour, species, health, ..)) =
-                animals.iter_mut().next()
-            else {
-                return;
-            };
+            // The Allosaurus waits well away, fed and minding its own
+            // business, until phase 5 wants it.
             let ground = field.height_at(hunter.translation.x, hunter.translation.z);
             hunter.translation.y = ground + 1.75;
             hunter_state.noclip = false;
-            let spot = hunter.translation.xz() + Vec2::new(40.0, 0.0);
+            let anchor = hunter.translation.xz();
+            for (entity, mut at, _, mut behaviour, species, ..) in animals.iter_mut() {
+                if species.name != "Allosaurus" {
+                    continue;
+                }
+                let spot = anchor + Vec2::new(-700.0, 0.0);
+                at.translation = Vec3::new(
+                    spot.x,
+                    field.height_at(spot.x, spot.y) + species.leg_length,
+                    spot.y,
+                );
+                behaviour.home = spot;
+                behaviour.ignoring_hunter_for = 1e6;
+                behaviour.since_fed = 0.0;
+                state.allosaurus = Some(entity);
+            }
+            // On open ground near the drop zone, the animal 40 m east of the
+            // hunter, facing east — away, so the hunter is in its blind arc and
+            // it runs rather than turns on them.
+            let Some((entity, mut at, mut creature, mut behaviour, species, health, ..)) = animals
+                .iter_mut()
+                .find(|(.., species, _, _, _)| species.name == "Stegosaurus")
+            else {
+                return;
+            };
+            let spot = anchor + Vec2::new(40.0, 0.0);
             at.translation = Vec3::new(
                 spot.x,
                 field.height_at(spot.x, spot.y) + species.leg_length,
@@ -711,7 +745,7 @@ fn track_test(
                         &mut state,
                         "the animal would not stop looking at the hunter".into(),
                     );
-                    state.phase = 9;
+                    state.phase = TRACK_TEST_DONE;
                 }
                 return;
             }
@@ -738,7 +772,7 @@ fn track_test(
             let Some(target) = state.target else { return };
             let Ok((_, _, _, behaviour, _, health, bleeding, _)) = animals.get(target) else {
                 fail(&mut state, "the animal is gone after a tail shot".into());
-                state.phase = 9;
+                state.phase = TRACK_TEST_DONE;
                 return;
             };
             let took = state.health_before - health.current;
@@ -863,7 +897,117 @@ fn track_test(
             if !pass {
                 fail(&mut state, "the body shot".into());
             }
+            state.phase = 7;
+            state.started = now;
+            info!("--track-test: 4 — brought to 30% and shot again: a mortal wound");
+        }
+        7 => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let Some(target) = state.target else { return };
+            let Ok((_, at, mut creature, mut behaviour, _, mut health, ..)) =
+                animals.get_mut(target)
+            else {
+                return;
+            };
+            health.current = health.max * 0.3;
+            state.health_before = health.current;
+            // From behind, so it runs rather than comes — and lays a trail
+            // long enough that the body is out of smelling range of its start.
+            creature.heading = 90.0f32.to_radians();
+            behaviour.errand = None;
+            let behind = at.translation - Vec3::X * 30.0;
+            hunter.translation = Vec3::new(
+                behind.x,
+                field.height_at(behind.x, behind.z) + 1.75,
+                behind.z,
+            );
+            fire.write(crate::weapons::Fire {
+                from: hunter.translation,
+                dir: (at.translation - hunter.translation).normalize_or_zero(),
+            });
+            state.hit_site = at.translation.xz();
+            state.phase = 8;
+            state.started = now;
+        }
+        8 => {
+            let alive = state.target.and_then(|it| animals.get(it).ok());
+            if let Some((_, at, .., bleeding, _)) = &alive {
+                state.last_at = at.translation.xz();
+                if elapsed < TRACK_TEST_BLEED_OUT + 8.0 {
+                    // Still on its feet, and bleeding out — or it would not
+                    // be dying.
+                    if elapsed > 1.0 && bleeding.is_none_or(|it| it.drain <= 0.0) {
+                        fail(&mut state, "a wound past 75% is not mortal".into());
+                        state.phase = TRACK_TEST_DONE;
+                    }
+                    return;
+                }
+            }
+            let fell = alive.is_none();
+            info!(
+                "--track-test: 4 — {} — bled to death: {fell}, after {elapsed:.0} s (wanted about \
+                 {TRACK_TEST_BLEED_OUT:.0}), {:.0} m from where it was hit",
+                if fell { "PASS" } else { "FAIL" },
+                state.last_at.distance(state.hit_site),
+            );
+            if !fell {
+                fail(&mut state, "a mortal wound did not kill".into());
+                state.phase = TRACK_TEST_DONE;
+                return;
+            }
+            // A hungry Allosaurus, 20 m downwind of where the mortal shot
+            // landed, and the hunter out of the way overhead.
+            let Some(allosaurus) = state.allosaurus else {
+                fail(&mut state, "no Allosaurus".into());
+                state.phase = TRACK_TEST_DONE;
+                return;
+            };
+            if let Ok((_, mut at, _, mut behaviour, species, ..)) = animals.get_mut(allosaurus) {
+                let spot = state.hit_site + wind.flow() * 20.0;
+                at.translation = Vec3::new(
+                    spot.x,
+                    field.height_at(spot.x, spot.y) + species.leg_length,
+                    spot.y,
+                );
+                behaviour.home = spot;
+                behaviour.errand = None;
+                behaviour.carcass = None;
+                behaviour.since_fed = 1e5;
+            }
+            hunter_state.noclip = true;
+            hunter.translation += Vec3::new(0.0, 200.0, 300.0);
             state.phase = 9;
+            state.started = now;
+            info!("--track-test: 5 — an unfed Allosaurus 20 m downwind of the mortal shot");
+        }
+        9 => {
+            let Some((_, at, _, behaviour, ..)) =
+                state.allosaurus.and_then(|it| animals.get(it).ok())
+            else {
+                return;
+            };
+            state.saw_trail |= behaviour.act == Act::Trail;
+            let to_body = at.translation.xz().distance(state.last_at);
+            // Walked there: the carcass rule may finish the job once it is
+            // close, but only the trail can have brought it close.
+            let found = to_body < 14.0;
+            if !found && elapsed < 120.0 {
+                return;
+            }
+            let start = (state.hit_site + wind.flow() * 20.0).distance(state.last_at);
+            let pass = state.saw_trail && found;
+            info!(
+                "--track-test: 5 — {} — followed the blood: {}, reached the body: {found} \
+                 ({to_body:.0} m off it after {elapsed:.0} s, from {start:.0} m)",
+                if pass { "PASS" } else { "FAIL" },
+                state.saw_trail,
+            );
+            if !pass {
+                fail(&mut state, "the predator on the trail".into());
+            }
+            state.phase = TRACK_TEST_DONE;
         }
         _ => {
             if state.failures.is_empty() {
@@ -1448,14 +1592,24 @@ impl Plugin for DevToolsPlugin {
             .add_systems(Update, lake_test.after(crate::creatures::Deciding));
         }
         if has("--track-test") {
-            // One Stegosaurus and nothing to interfere: no predator to come
-            // for the hunter or the trail.
+            // One Stegosaurus to wound, and one Allosaurus parked far off
+            // until the last phase sends it after the blood.
             app.insert_resource(CreatureParams {
-                roster: vec![Population {
-                    species: Species::stegosaurus(),
-                    count: 1,
-                }],
+                roster: vec![
+                    Population {
+                        species: Species::stegosaurus(),
+                        count: 1,
+                    },
+                    Population {
+                        species: Species::allosaurus(),
+                        count: 1,
+                    },
+                ],
                 enabled: true,
+            })
+            .insert_resource(crate::weapons::WeaponParams {
+                bleed_out_seconds: TRACK_TEST_BLEED_OUT,
+                ..default()
             })
             .init_resource::<TrackTest>()
             .add_systems(Update, track_test.after(crate::creatures::Deciding));
