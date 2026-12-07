@@ -1060,13 +1060,23 @@ fn panel_ui(
                     );
 
                     ui.add_space(4.0);
-                    ui.label("sight lines are blocked by terrain and trees; ferns and rocks are not cover");
+                    ui.label(
+                        "sight lines are blocked by terrain, trees and boulders as drawn; \
+                         ferns hide a crouched hunter only",
+                    );
                     slide(
                         ui,
                         &mut senses.tree_cover_margin,
                         0.0..=2.0,
-                        "a tree hides you within",
+                        "cover hides you within",
                         " m of its edge",
+                    );
+                    slide(
+                        ui,
+                        &mut senses.fern_reach,
+                        0.0..=6.0,
+                        "crouched, a fern hides you up to",
+                        " m in front",
                     );
                     slide(
                         ui,

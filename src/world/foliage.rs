@@ -128,8 +128,56 @@ impl TreeSpot {
 /// mesh's first layer at 0.22, drooping a little. Below it, only the trunk.
 const CONIFER_SKIRT: f32 = 0.18;
 
-/// Metres per side of a cell of the trees' spatial index.
+/// A fern's reach from its crown at unit scale, in metres.
+const FERN_REACH: f32 = 1.0;
+
+/// Metres per side of a cell of the cover's spatial index.
 const CELL: f32 = 16.0;
+
+/// A coarse grid over points on the island, for asking which of thousands of
+/// things lie near a sight line without testing all of them.
+#[derive(Default)]
+struct Grid {
+    /// Indices into the owner's list, per cell, row-major from `WORLD_MIN`.
+    cells: Vec<Vec<u32>>,
+    side: i32,
+}
+
+impl Grid {
+    fn build(points: impl Iterator<Item = Vec2>) -> Self {
+        let side = (WORLD_SIZE / CELL).ceil() as i32;
+        let mut grid = Self {
+            cells: vec![Vec::new(); (side * side) as usize],
+            side,
+        };
+        for (i, at) in points.enumerate() {
+            let (x, z) = grid.coords(at);
+            if x >= 0 && z >= 0 && x < side && z < side {
+                grid.cells[(z * side + x) as usize].push(i as u32);
+            }
+        }
+        grid
+    }
+
+    fn coords(&self, at: Vec2) -> (i32, i32) {
+        let c = (at - Vec2::splat(WORLD_MIN)) / CELL;
+        (c.x.floor() as i32, c.y.floor() as i32)
+    }
+
+    /// Everything filed in a cell the segment's box touches, widened by one
+    /// cell for things whose centre is next door but whose edge reaches over.
+    fn near(&self, a: Vec2, b: Vec2) -> impl Iterator<Item = usize> + '_ {
+        let (lo_i, lo_j) = self.coords(a.min(b));
+        let (hi_i, hi_j) = self.coords(a.max(b));
+        let side = self.side;
+        let rows = (lo_j - 1).max(0)..=(hi_j + 1).min(side - 1);
+        rows.flat_map(move |j| {
+            ((lo_i - 1).max(0)..=(hi_i + 1).min(side - 1))
+                .flat_map(move |i| self.cells[(j * side + i) as usize].iter())
+        })
+        .map(|&index| index as usize)
+    }
+}
 
 /// Every tree on the island, rebuilt with it, plus a coarse grid over them.
 ///
@@ -140,9 +188,7 @@ const CELL: f32 = 16.0;
 #[derive(Resource, Default)]
 pub struct Trees {
     pub spots: Vec<TreeSpot>,
-    /// Indices into `spots` per cell, row-major from `WORLD_MIN`.
-    grid: Vec<Vec<u32>>,
-    cells: i32,
+    grid: Grid,
 }
 
 impl Trees {
@@ -160,24 +206,7 @@ impl Trees {
 
     /// Rebuild the grid from `spots`. Called once the scatter is done.
     pub fn index(&mut self) {
-        self.cells = (WORLD_SIZE / CELL).ceil() as i32;
-        self.grid = vec![Vec::new(); (self.cells * self.cells) as usize];
-        for (i, tree) in self.spots.iter().enumerate() {
-            if let Some(cell) = self.cell_of(tree.base.xz()) {
-                self.grid[cell].push(i as u32);
-            }
-        }
-    }
-
-    fn cell_coords(&self, at: Vec2) -> (i32, i32) {
-        let c = (at - Vec2::splat(WORLD_MIN)) / CELL;
-        (c.x.floor() as i32, c.y.floor() as i32)
-    }
-
-    fn cell_of(&self, at: Vec2) -> Option<usize> {
-        let (i, j) = self.cell_coords(at);
-        (i >= 0 && j >= 0 && i < self.cells && j < self.cells)
-            .then(|| (j * self.cells + i) as usize)
+        self.grid = Grid::build(self.spots.iter().map(|tree| tree.base.xz()));
     }
 
     /// Whether a tree stands between two eyes and hides one from the other.
@@ -189,45 +218,131 @@ impl Trees {
     /// standing behind hides them. `except` is the tree the hunter is in,
     /// which never hides them — DESIGN.md: up a tree, they can see you.
     pub fn hides(&self, from: Vec3, to: Vec3, margin: f32, except: Option<Entity>) -> bool {
-        if self.grid.is_empty() {
-            return false;
-        }
-        let (a, b) = (from.xz(), to.xz());
+        self.grid.near(from.xz(), to.xz()).any(|index| {
+            let tree = &self.spots[index];
+            Some(tree.entity) != except
+                && blocks(from, to, tree.base, margin, |up| tree.radius_at(up))
+        })
+    }
+}
+
+/// Whether something standing at `base`, `radius_at(up)` wide at each height
+/// above it, lies across the line from `from` to `to`, strictly between them.
+fn blocks(
+    from: Vec3,
+    to: Vec3,
+    base: Vec3,
+    margin: f32,
+    radius_at: impl Fn(f32) -> Option<f32>,
+) -> bool {
+    let (a, span) = (from.xz(), to.xz() - from.xz());
+    let length_sq = span.length_squared();
+    if length_sq < 1e-4 {
+        return false;
+    }
+    let centre = base.xz();
+    let t = (centre - a).dot(span) / length_sq;
+    // Strictly between, so a thing right at an eye is judged by which side of
+    // it the eye is on.
+    if t <= 0.0 || t >= 1.0 {
+        return false;
+    }
+    let up = from.y + (to.y - from.y) * t - base.y;
+    radius_at(up).is_some_and(|radius| (a + span * t).distance(centre) < radius + margin)
+}
+
+/// A boulder: an ellipsoid, as drawn — an icosphere scaled `size` across,
+/// `0.72 size` tall and centred `0.35 size` up, so most of it is above ground.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rock {
+    /// The ground under its centre.
+    pub base: Vec3,
+    pub size: f32,
+}
+
+impl Rock {
+    /// How wide it is `up` metres above `base`. The horizontal radius is the
+    /// smaller of the two it was scaled by, so cover is never promised where
+    /// a rotated rock might not give it.
+    pub fn radius_at(&self, up: f32) -> Option<f32> {
+        let along = (up - 0.35 * self.size) / (0.72 * self.size);
+        (along.abs() < 1.0).then(|| self.size * (1.0 - along * along).sqrt())
+    }
+}
+
+/// A fern, as far as hiding in it goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Fern {
+    pub base: Vec3,
+    /// How far its fronds reach out, measured off the drawn mesh.
+    pub radius: f32,
+}
+
+/// The cover that is not a tree: boulders, which hide anyone behind them as
+/// drawn, and ferns, which hide only a crouched hunter.
+#[derive(Resource, Default)]
+pub struct Cover {
+    pub rocks: Vec<Rock>,
+    pub ferns: Vec<Fern>,
+    rock_grid: Grid,
+    fern_grid: Grid,
+}
+
+impl Cover {
+    /// Cover made of these, indexed and ready to ask.
+    #[cfg(test)]
+    pub fn of(rocks: Vec<Rock>, ferns: Vec<Fern>) -> Self {
+        let mut cover = Self {
+            rocks,
+            ferns,
+            ..default()
+        };
+        cover.index();
+        cover
+    }
+
+    /// Rebuild both grids. Called once the scatter is done.
+    pub fn index(&mut self) {
+        self.rock_grid = Grid::build(self.rocks.iter().map(|rock| rock.base.xz()));
+        self.fern_grid = Grid::build(self.ferns.iter().map(|fern| fern.base.xz()));
+    }
+
+    /// Whether a boulder lies across the line between two eyes.
+    pub fn rock_hides(&self, from: Vec3, to: Vec3, margin: f32) -> bool {
+        self.rock_grid.near(from.xz(), to.xz()).any(|index| {
+            let rock = &self.rocks[index];
+            blocks(from, to, rock.base, margin, |up| rock.radius_at(up))
+        })
+    }
+
+    /// Whether a crouched hunter at `hunter`, seen from `watcher`, is in the
+    /// ferns: inside one, or with one on the line within `reach` metres in
+    /// front of them. Andrew, 2026-12-07: "hide you only when crouched" — so
+    /// it is a rule, not a height test. The drawn ferns stand 0.5–1.4 m and a
+    /// crouched eye is at 1.05 m, so geometry would hide the hunter in some
+    /// ferns and not others for no reason the player could see.
+    pub fn in_the_ferns(&self, watcher: Vec3, hunter: Vec3, reach: f32) -> bool {
+        let (a, b) = (watcher.xz(), hunter.xz());
         let span = b - a;
-        let length_sq = span.length_squared();
-        if length_sq < 1e-4 {
+        let length = span.length();
+        if length < 1e-3 {
             return false;
         }
-        // Every cell the segment's box touches, widened by one for trees
-        // whose base is in the next cell but whose skirt reaches over.
-        let (lo_i, lo_j) = self.cell_coords(a.min(b));
-        let (hi_i, hi_j) = self.cell_coords(a.max(b));
-        for j in (lo_j - 1).max(0)..=(hi_j + 1).min(self.cells - 1) {
-            for i in (lo_i - 1).max(0)..=(hi_i + 1).min(self.cells - 1) {
-                for &index in &self.grid[(j * self.cells + i) as usize] {
-                    let tree = &self.spots[index as usize];
-                    if Some(tree.entity) == except {
-                        continue;
-                    }
-                    let centre = tree.base.xz();
-                    let t = (centre - a).dot(span) / length_sq;
-                    // Strictly between, with a little room at each end so a
-                    // tree right at an eye is judged by which side it is on.
-                    if t <= 0.0 || t >= 1.0 {
-                        continue;
-                    }
-                    let closest = a + span * t;
-                    let up = from.y + (to.y - from.y) * t - tree.base.y;
-                    let Some(radius) = tree.radius_at(up) else {
-                        continue;
-                    };
-                    if closest.distance(centre) < radius + margin {
-                        return true;
-                    }
-                }
+        let towards = span / length;
+        // Only the last `reach` metres of the line matter, so only that end's
+        // cells are searched.
+        let near_end = b - towards * reach.min(length);
+        self.fern_grid.near(near_end, b).any(|index| {
+            let fern = &self.ferns[index];
+            let centre = fern.base.xz();
+            if centre.distance(b) <= fern.radius {
+                return true;
             }
-        }
-        false
+            // How far in front of the hunter, along the line, and how far off
+            // it.
+            let ahead = (b - centre).dot(towards);
+            ahead > 0.0 && ahead <= reach && (b - towards * ahead).distance(centre) <= fern.radius
+        })
     }
 }
 
@@ -253,7 +368,8 @@ pub struct FoliagePlugin;
 impl Plugin for FoliagePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<FoliageParams>()
-            .init_resource::<Trees>();
+            .init_resource::<Trees>()
+            .init_resource::<Cover>();
     }
 }
 
@@ -274,8 +390,11 @@ pub(super) fn scatter(
     params: &FoliageParams,
     drop_zone: Vec3,
     trees: &mut Vec<TreeSpot>,
+    cover: &mut Cover,
 ) -> ScatterStats {
     trees.clear();
+    cover.rocks.clear();
+    cover.ferns.clear();
     // --- Mesh variants ---
     let palms: Vec<PalmVariant> = [7.5_f32, 9.5, 11.5, 13.5]
         .iter()
@@ -474,13 +593,14 @@ pub(super) fn scatter(
                 continue;
             }
 
+            let fern_scale = 0.85 + unit(hash_grid(i, j, 0xe5e5)) * 0.95;
             commands.spawn((
                 Mesh3d(ferns[(hash_grid(i, j, 0xc3c3) as usize) % ferns.len()].clone()),
                 MeshMaterial3d(fern_green.clone()),
                 Transform {
                     translation: Vec3::new(x, y, z),
                     rotation: Quat::from_rotation_y(unit(hash_grid(i, j, 0xd4d4)) * TAU),
-                    scale: Vec3::splat(0.85 + unit(hash_grid(i, j, 0xe5e5)) * 0.95),
+                    scale: Vec3::splat(fern_scale),
                 },
                 VisibilityRange::abrupt(0.0, params.undergrowth_draw_distance),
                 // Undergrowth does not cast shadows: there are more ferns than
@@ -496,6 +616,12 @@ pub(super) fn scatter(
                 Foliage,
                 WorldEntity,
             ));
+            cover.ferns.push(Fern {
+                base: Vec3::new(x, y, z),
+                // The fronds are 1.3 m at a 20–50° rise, drooping at the tip:
+                // about a metre out from the crown at unit scale.
+                radius: FERN_REACH * fern_scale,
+            });
             stats.ferns += 1;
         }
     }
@@ -527,6 +653,10 @@ pub(super) fn scatter(
                 Foliage,
                 WorldEntity,
             ));
+            cover.rocks.push(Rock {
+                base: Vec3::new(x, y, z),
+                size,
+            });
             stats.boulders += 1;
         }
     }

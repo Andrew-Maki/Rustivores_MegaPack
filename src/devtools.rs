@@ -131,6 +131,10 @@ struct PerceptionTest {
     /// The animal under test, fixed on the first frame so that every placement
     /// is judged against the same one.
     target: Option<Entity>,
+    /// The tree both tree placements use, chosen by the first.
+    tree: Option<Vec3>,
+    /// The heading to turn the animal to next frame, facing that tree.
+    turn: Option<f32>,
 }
 
 /// One placement, and what the animal ought to make of it.
@@ -223,6 +227,19 @@ const PERCEPTION_CASES: [PerceptionCase; 6] = [
         expect_see: Some(true),
     },
 ];
+
+/// The animals `--perception-test` reads.
+type PerceivingAnimals<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static Transform,
+        &'static Creature,
+        &'static Senses,
+        &'static Species,
+    ),
+>;
 
 /// How long each placement is held before it is judged. Long enough for the
 /// hunter to be teleported, the senses to run, and any residual movement speed
@@ -1186,6 +1203,8 @@ impl Plugin for DevToolsPlugin {
                 started: 0.0,
                 all_passed: true,
                 target: None,
+                tree: None,
+                turn: None,
             })
             // After perception, so the senses judged are this frame's rather
             // than the ones from before the hunter was placed.
@@ -1472,7 +1491,10 @@ fn perception_test(
     trees: Res<crate::world::foliage::Trees>,
     mut state: ResMut<PerceptionTest>,
     mut exit: MessageWriter<AppExit>,
-    creatures: Query<(Entity, &Transform, &Creature, &Senses, &Species)>,
+    // The animals to read, and — for the tree placements, which turn the
+    // animal to face the tree — the same animals to write. A `ParamSet`, as
+    // the two may not be borrowed at once.
+    mut queries: ParamSet<(PerceivingAnimals, Query<&mut Creature>)>,
     // `Without<Creature>` is load-bearing: both queries touch `Transform`, and
     // Bevy rejects a system holding one mutably and one immutably unless it
     // can prove they cannot overlap. It panics at startup rather than at the
@@ -1485,6 +1507,14 @@ fn perception_test(
     if now < 1.0 {
         return;
     }
+
+    // Last frame's turn, for a tree placement: face the tree.
+    if let (Some(target), Some(heading)) = (state.target, state.turn)
+        && let Ok(mut creature) = queries.p1().get_mut(target)
+    {
+        creature.heading = heading;
+    }
+    let creatures = queries.p0();
 
     let target = match state.target {
         Some(target) => target,
@@ -1525,32 +1555,39 @@ fn perception_test(
     let here = animal.translation.xz();
     let eye_above_root = species.eye_height() - species.leg_length;
     let animal_eye = animal.translation + Vec3::Y * eye_above_root;
+    let mut turn_to = None;
     let stand = match case.placement {
         PerceptionPlacement::BehindTree | PerceptionPlacement::BesideTree => {
-            // The nearest tree 15–60 m off, well inside the cone, with the
-            // ground clear between: the only thing that can hide the hunter
-            // there is the tree.
-            let cone = (species.senses.sight_cone * 0.5 * 0.7).to_radians().cos();
-            let Some(tree) = trees
-                .spots
-                .iter()
-                .filter(|tree| {
-                    let to = tree.base.xz() - here;
-                    let at_eye = tree.base + Vec3::Y * player_params.stand_eye_height;
-                    (15.0..60.0).contains(&to.length())
-                        && to.normalize_or_zero().dot(facing) >= cone
-                        && crate::perception::line_of_sight_clear(
-                            &field,
-                            animal_eye,
-                            at_eye,
-                            perception.sight_step,
-                        )
-                })
-                .min_by(|a, b| {
-                    here.distance(a.base.xz())
-                        .total_cmp(&here.distance(b.base.xz()))
-                })
-            else {
+            // The nearest tree 12–200 m off with the ground clear between,
+            // and the animal turned to face it: the only thing that can hide
+            // the hunter there is the tree. Turning the animal rather than
+            // searching its cone, because what was in its cone depended on
+            // where the session's rolled wind had walked it, and one run in
+            // three found nothing.
+            //
+            // Both tree placements use the same tree: the control is only a
+            // control if it is the other side of the one that hid the hunter.
+            let found = state.tree.or_else(|| {
+                trees
+                    .spots
+                    .iter()
+                    .filter(|tree| {
+                        let at_eye = tree.base + Vec3::Y * player_params.stand_eye_height;
+                        (12.0..200.0).contains(&tree.base.xz().distance(here))
+                            && crate::perception::line_of_sight_clear(
+                                &field,
+                                animal_eye,
+                                at_eye,
+                                perception.sight_step,
+                            )
+                    })
+                    .min_by(|a, b| {
+                        here.distance(a.base.xz())
+                            .total_cmp(&here.distance(b.base.xz()))
+                    })
+                    .map(|tree| tree.base)
+            });
+            let Some(tree) = found else {
                 warn!(
                     "--perception-test: {} [FAIL] — no tree in the animal's view",
                     case.what
@@ -1560,13 +1597,15 @@ fn perception_test(
                 state.started = now;
                 return;
             };
-            let away = (tree.base.xz() - here).normalize_or(Vec2::X);
+            state.tree = Some(tree);
+            let away = (tree.xz() - here).normalize_or(Vec2::X);
+            turn_to = Some(away.x.atan2(away.y));
             let side = if matches!(case.placement, PerceptionPlacement::BehindTree) {
                 1.0
             } else {
                 -1.0
             };
-            tree.base.xz() + away * side * 0.8
+            tree.xz() + away * side * 0.8
         }
         _ => {
             let offset = match case.placement {
@@ -1590,6 +1629,7 @@ fn perception_test(
         stand.y,
     );
 
+    state.turn = turn_to;
     if now - state.started < PERCEPTION_PHASE_SECONDS {
         return;
     }

@@ -42,8 +42,12 @@ item queued behind them landed, plus one Andrew asked for on the day:
     colour, halving the hide. Now `Rgba8Unorm`, plus brighter colours and a
     narrower teal stripe (its blend into orange was brown).
 
-**Pick up here.** Nothing queued. Candidates, none chosen by Andrew: ferns and
-boulders as cover, and whatever M3 has left in section 6. Ask before pushing.
+**Pick up here.** Andrew chose five open M3 items on 2026-12-07, in order: the
+HUD per hunt type and the "any animal" quarry (`42b290a`), boulders and ferns
+as cover (the commit after), then **hit regions with a blood trail to track a
+wounded animal**, then **ballistics with drop and travel time**. Cover lives
+in `foliage::Cover` beside `Trees`, sharing one grid type; the decision is
+`perception::cover_hides`. Ask before pushing.
 
 Before that, **2026-12-04**. Seven things landed, and with them **a hunt is
 now playable from drop to departure**:

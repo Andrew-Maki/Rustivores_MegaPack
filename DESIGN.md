@@ -567,7 +567,15 @@ conifer foliage it passes through at the height it passes, widened by 0.2 m
 (a slider) for the body around the eye. Cover is what is drawn: a palm's
 trunk, a conifer's trunk and skirts, and not the air under a skirt beside the
 trunk — conifers gained a drawn trunk the same day so that this is true.
-Ferns and boulders are not cover yet.
+
+**Boulders and ferns, as built 2026-12-07.** A boulder hides what is behind it
+as drawn — an ellipsoid, so crouching behind a 1.3 m rock hides you and
+standing shows your head over it. **Ferns hide a crouched hunter only**
+(Andrew's choice): crouched inside a fern, or with one within 2 m in front on
+the sight line, you are not seen; standing in one, you are. A rule rather than
+a height test on purpose — drawn ferns stand 0.5–1.4 m and a crouched eye is
+at 1.05 m, so geometry would hide you in some ferns and not others for no
+reason the player could see. Both are sliders.
 
 - **Herbivores flee on sight**, and *how far* varies by individual, not just by
   species: some break and run a long way, some stop and resume feeding not far

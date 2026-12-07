@@ -133,6 +133,7 @@ fn build_world(
     mut grass_generation: ResMut<grass::GrassGeneration>,
     mut creature_generation: ResMut<crate::creatures::CreatureGeneration>,
     mut trees: ResMut<foliage::Trees>,
+    mut cover: ResMut<foliage::Cover>,
     terrain_params: Res<TerrainParams>,
     foliage_params: Res<FoliageParams>,
     lava_params: Res<LavaParams>,
@@ -176,8 +177,10 @@ fn build_world(
         &foliage_params,
         drop_zone.0,
         &mut trees.spots,
+        &mut cover,
     );
     trees.index();
+    cover.index();
     *hazard = volcano::spawn_lava(
         &mut commands,
         &mut meshes,

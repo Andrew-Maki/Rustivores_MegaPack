@@ -33,7 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::creatures::{Creature, Species};
 use crate::player::Player;
-use crate::world::foliage::Trees;
+use crate::world::foliage::{Cover, Trees};
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams};
 use crate::world::wind::{Wind, WindParams, heading_vector};
 
@@ -99,6 +99,11 @@ pub struct PerceptionParams {
     /// standing squarely behind one hides you, without making a sapling a
     /// wall.
     pub tree_cover_margin: f32,
+    /// How far in front of a crouched hunter a fern still hides them, in
+    /// metres along the sight line. Andrew, 2026-12-07: ferns hide you "only
+    /// when crouched". Inside a fern always counts; this is how close one has
+    /// to be to count when the hunter is just behind it.
+    pub fern_reach: f32,
 }
 
 impl Default for PerceptionParams {
@@ -115,6 +120,7 @@ impl Default for PerceptionParams {
             memory_seconds: 8.0,
             climb_noise: 20.0,
             tree_cover_margin: 0.2,
+            fern_reach: 2.0,
         }
     }
 }
@@ -251,6 +257,8 @@ pub struct HunterSignals {
     /// The tree the hunter is in — on the trunk or perched — which hides them
     /// from nothing. Andrew, 2026-12-07: up a tree, a carnivore can see you.
     pub in_tree: Option<Entity>,
+    /// Crouched on the ground — which is what lets the ferns hide them.
+    pub crouched: bool,
     /// Previous frame's position, for the speed measurement.
     last_eye: Vec3,
 }
@@ -353,7 +361,7 @@ fn measure_hunter(
     terrain: Res<TerrainParams>,
     climb: Res<crate::player::Climb>,
     session: Res<crate::session::Session>,
-    player: Option<Single<&Transform, With<Player>>>,
+    player: Option<Single<(&Transform, &Player)>>,
 ) {
     // A hunt that is over has no hunter in it: dead, or beamed up. Every
     // animal forgets them at once, which is also what stops a predator
@@ -362,7 +370,8 @@ fn measure_hunter(
         signals.present = false;
         return;
     };
-    let eye = player.translation;
+    let (transform, hunter) = *player;
+    let eye = transform.translation;
 
     // Measured from movement, not from PlayerParams: the controller's walk
     // speed is what it would do if unobstructed, and what matters here is what
@@ -401,6 +410,9 @@ fn measure_hunter(
         treed: climb.perched(),
         tree_base: climb.tree().map_or(Vec2::ZERO, |tree| tree.base.xz()),
         in_tree: climb.tree().map(|tree| tree.entity),
+        crouched: hunter.gait == crate::player::Gait::Crouching
+            && climb.state == crate::player::climb::ClimbState::Ground
+            && !hunter.noclip,
         last_eye: eye,
     };
 }
@@ -476,6 +488,11 @@ fn noise_radius(
 }
 
 /// Fill in every creature's [`Senses`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "sensing reads the hunter, the thresholds, the wind, and the three \
+              things that block a line of sight: ground, trees and other cover"
+)]
 fn sense_hunter(
     time: Res<Time>,
     signals: Res<HunterSignals>,
@@ -483,6 +500,7 @@ fn sense_hunter(
     wind: Res<Wind>,
     field: Res<Heightfield>,
     trees: Res<Trees>,
+    cover: Res<Cover>,
     mut creatures: Query<(&Transform, &Creature, &Species, &mut Senses)>,
 ) {
     let dt = time.delta_secs();
@@ -526,18 +544,13 @@ fn sense_hunter(
             && distance <= signals.noise_radius * senses.hearing_sensitivity;
 
         // Sight. In range, inside the cone of its facing, and with neither
-        // terrain nor a tree in the way — the trees last, as the dearest test.
+        // terrain nor cover in the way — cover last, as the dearest test.
         let facing = heading_vector(creature.heading);
         let animal_eye = transform.translation + Vec3::Y * eye_above_root;
         let sees = distance <= senses.sight_range
             && (bearing == Vec2::ZERO || bearing.dot(facing) >= cone_cosine)
             && line_of_sight_clear(&field, animal_eye, signals.eye, perception.sight_step)
-            && !trees.hides(
-                animal_eye,
-                signals.eye,
-                perception.tree_cover_margin,
-                signals.in_tree,
-            );
+            && !cover_hides(&trees, &cover, &perception, animal_eye, &signals);
 
         sensed.smells = smells;
         sensed.hears = hears;
@@ -559,6 +572,23 @@ fn sense_hunter(
             }
         }
     }
+}
+
+/// Whether something on the island hides the hunter from an eye: a tree or a
+/// boulder in the way as drawn, or — crouched only — the ferns.
+///
+/// Terrain is [`line_of_sight_clear`], tested first because it is cheaper.
+pub fn cover_hides(
+    trees: &Trees,
+    cover: &Cover,
+    perception: &PerceptionParams,
+    watcher: Vec3,
+    signals: &HunterSignals,
+) -> bool {
+    let margin = perception.tree_cover_margin;
+    (signals.crouched && cover.in_the_ferns(watcher, signals.eye, perception.fern_reach))
+        || cover.rock_hides(watcher, signals.eye, margin)
+        || trees.hides(watcher, signals.eye, margin, signals.in_tree)
 }
 
 /// Whether an animal is downwind of the hunter, and close enough to smell them.
@@ -599,9 +629,8 @@ pub fn scent_reaches(
 /// limit of what the terrain can represent: sampling finer than the grid
 /// spacing cannot find a hill that is not in the grid.
 ///
-/// **Terrain only** — the trees are [`Trees::hides`], tested after this
-/// because this is the cheaper of the two. Ferns and boulders still do not
-/// block sight.
+/// **Terrain only** — trees, boulders and ferns are [`cover_hides`], tested
+/// after this because this is the cheaper of the two.
 pub fn line_of_sight_clear(field: &Heightfield, from: Vec3, to: Vec3, step: f32) -> bool {
     let span = to.xz() - from.xz();
     let distance = span.length();
@@ -818,6 +847,81 @@ mod tests {
         assert_eq!(
             in_a_gale, 0.0,
             "a gale should cover a climb, left {in_a_gale} m"
+        );
+    }
+
+    /// Andrew, 2026-12-07: ferns hide you **only when crouched**, and a
+    /// boulder hides whoever is behind it as drawn — so crouching behind a
+    /// waist-high rock hides you, and standing up shows your head over it.
+    #[test]
+    fn ferns_hide_a_crouched_hunter_and_boulders_hide_what_is_behind_them() {
+        use crate::world::foliage::{Fern, Rock};
+        let (perception, ..) = params();
+        let player = PlayerParams::default();
+        let ground = 10.0;
+        let watcher = Vec3::new(0.0, ground + 3.5, 0.0);
+        let hunter_at = |x: f32, crouched: bool| HunterSignals {
+            crouched,
+            ..HunterSignals::standing_at(Vec3::new(
+                x,
+                ground
+                    + if crouched {
+                        player.crouch_eye_height
+                    } else {
+                        player.stand_eye_height
+                    },
+                0.0,
+            ))
+        };
+
+        let ferns = Cover::of(
+            Vec::new(),
+            vec![Fern {
+                base: Vec3::new(30.0, ground, 0.0),
+                radius: 1.0,
+            }],
+        );
+        let trees = Trees::default();
+        let hidden = |cover: &Cover, signals: &HunterSignals| {
+            cover_hides(&trees, cover, &perception, watcher, signals)
+        };
+        assert!(
+            hidden(&ferns, &hunter_at(30.3, true)),
+            "crouched in a fern and still seen"
+        );
+        assert!(
+            hidden(&ferns, &hunter_at(31.5, true)),
+            "crouched just behind a fern and seen"
+        );
+        assert!(
+            !hidden(&ferns, &hunter_at(30.3, false)),
+            "standing in a fern should be seen"
+        );
+        assert!(
+            !hidden(&ferns, &hunter_at(36.0, true)),
+            "a fern 6 m in front is no cover"
+        );
+
+        // A rock 1.07 × 1.2 ≈ 1.3 m tall: above a crouched eye at 1.05 m,
+        // below a standing one at 1.75 m.
+        let rocks = Cover::of(
+            vec![Rock {
+                base: Vec3::new(30.0, ground, 0.0),
+                size: 1.2,
+            }],
+            Vec::new(),
+        );
+        assert!(
+            hidden(&rocks, &hunter_at(31.2, true)),
+            "crouched behind a rock and seen"
+        );
+        assert!(
+            !hidden(&rocks, &hunter_at(31.2, false)),
+            "a standing head should show over it"
+        );
+        assert!(
+            !hidden(&rocks, &hunter_at(28.8, true)),
+            "hidden by a rock at your back"
         );
     }
 
