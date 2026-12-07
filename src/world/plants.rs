@@ -22,6 +22,10 @@ use crate::util::{hash3, unit};
 pub struct MeshBuilder {
     positions: Vec<Vec3>,
     uvs: Vec<Vec2>,
+    /// Per-vertex colour, for generators that paint one. Either every vertex
+    /// has one or none does — a mesh with a colour attribute on half its
+    /// vertices is not a thing the GPU can draw.
+    colours: Vec<[f32; 4]>,
     indices: Vec<u32>,
 }
 
@@ -36,6 +40,13 @@ impl MeshBuilder {
         (self.positions.len() - 1) as u32
     }
 
+    /// [`push`](Self::push) with a vertex colour, which the standard material
+    /// multiplies into its base colour and texture.
+    pub fn push_painted(&mut self, p: Vec3, uv: Vec2, colour: LinearRgba) -> u32 {
+        self.colours.push(colour.to_f32_array());
+        self.push(p, uv)
+    }
+
     pub fn tri(&mut self, a: u32, b: u32, c: u32) {
         self.indices.extend_from_slice(&[a, b, c]);
     }
@@ -46,23 +57,60 @@ impl MeshBuilder {
     }
 
     pub fn build(self) -> Mesh {
+        let normals = self.face_normals(|i| i);
+        self.finish(normals)
+    }
+
+    /// Build with normals shared between vertices at the **same position**.
+    ///
+    /// For a textured tube: the seam has to be two vertices — one at the
+    /// start of the texture, one at the end — or the last face would squeeze
+    /// the whole texture into itself backwards. Two vertices means two normals,
+    /// each seeing only its own side, and a visible crease down the seam. This
+    /// averages them back into one.
+    pub fn build_welded(self) -> Mesh {
+        let mut slot: std::collections::HashMap<[u32; 3], usize> = Default::default();
+        let key = |p: Vec3| [p.x.to_bits(), p.y.to_bits(), p.z.to_bits()];
+        let shared: Vec<usize> = self
+            .positions
+            .iter()
+            .enumerate()
+            .map(|(i, &p)| *slot.entry(key(p)).or_insert(i))
+            .collect();
+        let normals = self.face_normals(|i| shared[i]);
+        let normals = (0..self.positions.len())
+            .map(|i| normals[shared[i]])
+            .collect();
+        self.finish(normals)
+    }
+
+    /// Area-weighted face normals summed onto `slot(vertex)`, normalised.
+    fn face_normals(&self, slot: impl Fn(usize) -> usize) -> Vec<[f32; 3]> {
         let mut normals = vec![Vec3::ZERO; self.positions.len()];
 
         for &[a, b, c] in self.indices.as_chunks::<3>().0 {
             let (a, b, c) = (a as usize, b as usize, c as usize);
             let face = (self.positions[b] - self.positions[a])
                 .cross(self.positions[c] - self.positions[a]);
-            normals[a] += face;
-            normals[b] += face;
-            normals[c] += face;
+            normals[slot(a)] += face;
+            normals[slot(b)] += face;
+            normals[slot(c)] += face;
         }
 
-        let normals: Vec<[f32; 3]> = normals
+        normals
             .into_iter()
             .map(|n| n.normalize_or(Vec3::Y).to_array())
-            .collect();
+            .collect()
+    }
 
-        Mesh::new(
+    fn finish(self, normals: Vec<[f32; 3]>) -> Mesh {
+        assert!(
+            self.colours.is_empty() || self.colours.len() == self.positions.len(),
+            "painted {} of {} vertices",
+            self.colours.len(),
+            self.positions.len(),
+        );
+        let mut mesh = Mesh::new(
             PrimitiveTopology::TriangleList,
             RenderAssetUsages::RENDER_WORLD,
         )
@@ -77,8 +125,11 @@ impl MeshBuilder {
         .with_inserted_attribute(
             Mesh::ATTRIBUTE_UV_0,
             self.uvs.iter().map(|uv| uv.to_array()).collect::<Vec<_>>(),
-        )
-        .with_inserted_indices(Indices::U32(self.indices))
+        );
+        if !self.colours.is_empty() {
+            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, self.colours);
+        }
+        mesh.with_inserted_indices(Indices::U32(self.indices))
     }
 }
 

@@ -10,10 +10,10 @@
 //! can reshape an animal without a recompile, and so a second species is a
 //! different set of numbers rather than a different mesh generator.
 //!
-//! Triangle budget is deliberately tiny. Six sides and a handful of rings puts
-//! a whole animal at roughly 500 triangles, against the ~200 the original games
-//! used for the same job — at the ranges this game is played at, the silhouette
-//! is what carries, not the surface.
+//! Triangle budget is deliberately small. Twelve sides and a handful of rings
+//! puts a whole animal under a thousand triangles — at the ranges this game is
+//! played at, the silhouette is what carries, and the sides are there for the
+//! skin pattern rather than the shape.
 //!
 //! Every part grows along local **+Z** and is placed by a `Mat4`, the same
 //! convention `plants::add_frond` uses. Limbs are rotated to hang downward at
@@ -24,11 +24,16 @@ use bevy::prelude::*;
 
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
+use crate::creatures::skin::{Region, Skin};
 use crate::world::plants::MeshBuilder;
 
-/// Sides around a tube. Six reads as round enough at any distance a creature is
-/// actually seen from, and keeps the whole animal cheap.
-const SIDES: usize = 6;
+/// Sides around a tube.
+///
+/// Twelve, not the six the silhouette alone needed: since 2026-12-07 the
+/// skin pattern is painted per vertex, and six vertices round a body cannot
+/// carry a flank stripe — the first screenshot of one was a blue-grey smear
+/// over the whole side. Still under a thousand triangles an animal.
+const SIDES: usize = 12;
 
 /// Torso profile, as fractions of `body_radius`: thickness at the hips, at the
 /// shoulder, and how much the ribcage swells between them.
@@ -52,10 +57,19 @@ pub fn torso_radius(body_radius: f32, t: f32) -> f32 {
     body_radius * profile(TORSO_HIP, TORSO_SHOULDER, TORSO_BULGE, t)
 }
 
-/// A tapered, capped tube grown along local +Z and placed by `transform`.
+/// A tapered, capped tube grown along local +Z and placed by `transform`,
+/// painted by `skin` as part of `region`.
 ///
 /// `bulge` shapes the profile along its length: 0 is a straight cone, higher
 /// values swell the middle, which is what turns a tube into a ribcage.
+///
+/// Texture coordinates are in **metres of hide over the skin's tile**, so a
+/// scale is the same size on a toe as on a flank; around the tube the repeat
+/// is rounded to a whole number so the pattern closes on itself. The seam
+/// needs its own column of vertices for that — the last face would otherwise
+/// run the texture backwards — and [`MeshBuilder::build_welded`] shares their
+/// normals so the seam does not show as a crease.
+#[allow(clippy::too_many_arguments)]
 fn tube(
     builder: &mut MeshBuilder,
     transform: Mat4,
@@ -64,9 +78,20 @@ fn tube(
     tip_radius: f32,
     bulge: f32,
     rings: usize,
+    skin: &Skin,
+    region: Region,
 ) {
+    let mean = profile(base_radius, tip_radius, bulge, 0.5);
+    let around = (TAU * mean / skin.tile).round().max(1.0);
+    let along = length / skin.tile;
+    let paint = |angle: f32, ring: usize, side: usize| skin.colour(region, angle, ring, side);
+
     let mut previous: Option<Vec<u32>> = None;
-    let base_cap = builder.push(transform.transform_point3(Vec3::ZERO), Vec2::new(0.5, 0.0));
+    let base_cap = builder.push_painted(
+        transform.transform_point3(Vec3::ZERO),
+        Vec2::new(0.0, 0.0),
+        paint(-FRAC_PI_2, 0, 0),
+    );
 
     for ring in 0..=rings {
         let t = ring as f32 / rings as f32;
@@ -74,13 +99,17 @@ fn tube(
         // cone. Without this a torso reads as a traffic bollard.
         let radius = profile(base_radius, tip_radius, bulge, t);
 
-        let row: Vec<u32> = (0..SIDES)
+        // One more vertex than there are sides: the seam twin.
+        let row: Vec<u32> = (0..=SIDES)
             .map(|s| {
-                let angle = s as f32 / SIDES as f32 * TAU;
+                // The twin's angle is the first vertex's, not TAU: sin(TAU)
+                // is not quite zero, and the weld matches exact positions.
+                let angle = (s % SIDES) as f32 / SIDES as f32 * TAU;
                 let local = Vec3::new(angle.cos() * radius, angle.sin() * radius, t * length);
-                builder.push(
+                builder.push_painted(
                     transform.transform_point3(local),
-                    Vec2::new(s as f32 / SIDES as f32, t),
+                    Vec2::new(s as f32 / SIDES as f32 * around, t * along),
+                    paint(angle, ring, s % SIDES),
                 )
             })
             .collect();
@@ -88,13 +117,12 @@ fn tube(
         match &previous {
             None => {
                 for s in 0..SIDES {
-                    builder.tri(base_cap, row[s], row[(s + 1) % SIDES]);
+                    builder.tri(base_cap, row[s], row[s + 1]);
                 }
             }
             Some(prev) => {
                 for s in 0..SIDES {
-                    let next = (s + 1) % SIDES;
-                    builder.quad(prev[s], prev[next], row[next], row[s]);
+                    builder.quad(prev[s], prev[s + 1], row[s + 1], row[s]);
                 }
             }
         }
@@ -102,12 +130,13 @@ fn tube(
     }
 
     if let Some(last) = previous {
-        let tip = builder.push(
+        let tip = builder.push_painted(
             transform.transform_point3(Vec3::new(0.0, 0.0, length)),
-            Vec2::new(0.5, 1.0),
+            Vec2::new(0.0, along),
+            paint(FRAC_PI_2, rings, 0),
         );
         for s in 0..SIDES {
-            builder.tri(tip, last[(s + 1) % SIDES], last[s]);
+            builder.tri(tip, last[s + 1], last[s]);
         }
     }
 }
@@ -121,9 +150,12 @@ fn hanging() -> Mat4 {
 ///
 /// This is the creature's root mesh, so its origin is the pivot the whole
 /// animal turns and bobs around.
-pub fn torso(length: f32, radius: f32) -> Mesh {
+pub fn torso(length: f32, radius: f32, skin: &Skin) -> Mesh {
     let mut builder = MeshBuilder::new();
     // Tapering from shoulder to hip, with a swollen middle for the ribcage.
+    // Eight rings rather than the five the silhouette needs, because the
+    // stripe and the patches are painted per ring and five was too coarse
+    // to break a stripe up.
     tube(
         &mut builder,
         Mat4::IDENTITY,
@@ -131,13 +163,15 @@ pub fn torso(length: f32, radius: f32) -> Mesh {
         radius * TORSO_HIP,
         radius * TORSO_SHOULDER,
         TORSO_BULGE,
-        5,
+        8,
+        skin,
+        Region::Torso,
     );
-    builder.build()
+    builder.build_welded()
 }
 
 /// The neck, grown forward from the shoulder.
-pub fn neck(length: f32, radius: f32) -> Mesh {
+pub fn neck(length: f32, radius: f32, skin: &Skin) -> Mesh {
     let mut builder = MeshBuilder::new();
     tube(
         &mut builder,
@@ -146,9 +180,11 @@ pub fn neck(length: f32, radius: f32) -> Mesh {
         radius,
         radius * 0.62,
         0.10,
-        3,
+        4,
+        skin,
+        Region::Neck,
     );
-    builder.build()
+    builder.build_welded()
 }
 
 /// Skull profile, as fractions of the head radius: the snout's thickness and
@@ -179,7 +215,7 @@ fn jaw_transform(radius: f32, gape: f32) -> Mat4 {
 /// all times — DESIGN.md, "a carnivore shows its teeth, always" — and a
 /// herbivore's is all but shut, so the difference survives to ranges where
 /// the teeth themselves are below a pixel.
-pub fn head(length: f32, radius: f32, gape: f32) -> Mesh {
+pub fn head(length: f32, radius: f32, gape: f32, skin: &Skin) -> Mesh {
     let mut builder = MeshBuilder::new();
 
     // Skull: deepest behind the eye, tapering to the snout.
@@ -191,6 +227,8 @@ pub fn head(length: f32, radius: f32, gape: f32) -> Mesh {
         radius * SKULL_TIP,
         SKULL_BULGE,
         3,
+        skin,
+        Region::Head,
     );
 
     tube(
@@ -201,9 +239,11 @@ pub fn head(length: f32, radius: f32, gape: f32) -> Mesh {
         radius * JAW_TIP,
         0.0,
         2,
+        skin,
+        Region::Jaw,
     );
 
-    builder.build()
+    builder.build_welded()
 }
 
 /// Teeth per side, in the upper and the lower jaw.
@@ -252,8 +292,8 @@ pub fn teeth(length: f32, radius: f32, gape: f32) -> Mesh {
     let mut builder = MeshBuilder::new();
     let skull = |t: f32| profile(radius, radius * SKULL_TIP, SKULL_BULGE, t);
 
-    // Six-sided tubes have a flat underside at 0.866 of their radius; the
-    // teeth root just inside it so no gap shows at the gum.
+    // The teeth root inside the tube's surface, so no gap shows at the gum:
+    // 0.8 of the radius is inside any tube of six sides or more.
     for row in 0..UPPER_TEETH {
         let t = 0.28 + 0.64 * row as f32 / (UPPER_TEETH - 1) as f32;
         let r = skull(t);
@@ -291,7 +331,7 @@ pub fn teeth(length: f32, radius: f32, gape: f32) -> Mesh {
 }
 
 /// One tail segment, grown backward along -Z.
-pub fn tail_segment(length: f32, radius: f32, tip_radius: f32) -> Mesh {
+pub fn tail_segment(length: f32, radius: f32, tip_radius: f32, segment: u8, skin: &Skin) -> Mesh {
     let mut builder = MeshBuilder::new();
     tube(
         &mut builder,
@@ -300,21 +340,33 @@ pub fn tail_segment(length: f32, radius: f32, tip_radius: f32) -> Mesh {
         radius,
         tip_radius,
         0.0,
-        3,
+        4,
+        skin,
+        Region::Tail(segment),
     );
-    builder.build()
+    builder.build_welded()
 }
 
 /// One limb bone, hanging downward from its joint.
-pub fn limb_segment(length: f32, radius: f32, tip_radius: f32) -> Mesh {
+pub fn limb_segment(length: f32, radius: f32, tip_radius: f32, skin: &Skin) -> Mesh {
     let mut builder = MeshBuilder::new();
-    tube(&mut builder, hanging(), length, radius, tip_radius, 0.12, 2);
-    builder.build()
+    tube(
+        &mut builder,
+        hanging(),
+        length,
+        radius,
+        tip_radius,
+        0.12,
+        2,
+        skin,
+        Region::Limb,
+    );
+    builder.build_welded()
 }
 
 /// A foot: a short wedge forward from the ankle, so the animal stands on
 /// something that reads as toes rather than a stump.
-pub fn foot(length: f32, radius: f32) -> Mesh {
+pub fn foot(length: f32, radius: f32, skin: &Skin) -> Mesh {
     let mut builder = MeshBuilder::new();
     tube(
         &mut builder,
@@ -324,6 +376,8 @@ pub fn foot(length: f32, radius: f32) -> Mesh {
         radius * 0.55,
         0.0,
         2,
+        skin,
+        Region::Foot,
     );
-    builder.build()
+    builder.build_welded()
 }

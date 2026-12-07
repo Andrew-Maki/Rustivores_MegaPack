@@ -21,6 +21,7 @@
 
 pub mod behaviour;
 mod body;
+pub mod skin;
 pub mod steering;
 
 use bevy::prelude::*;
@@ -547,6 +548,17 @@ impl Species {
         self.temperament == behaviour::Temperament::Dangerous
     }
 
+    /// Which skin it wears — Andrew, 2026-12-07: one pattern for the
+    /// carnivores and another for the herbivores. Read off the same fact as
+    /// the teeth, so the two can never disagree about what an animal is.
+    pub fn pattern(&self) -> skin::Pattern {
+        if self.shows_teeth() {
+            skin::Pattern::Carnivore
+        } else {
+            skin::Pattern::Herbivore
+        }
+    }
+
     /// How many lethal rounds it takes to put this animal down.
     ///
     /// Straight off DESIGN.md's table — 1 below polar-bear size, 2 to
@@ -833,6 +845,8 @@ fn maintain_herd(
     generation: Res<CreatureGeneration>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
+    mut images: ResMut<Assets<Image>>,
+    mut textures: Local<std::collections::HashMap<skin::Pattern, Handle<Image>>>,
 ) {
     // A rebuild despawned every creature along with the rest of the world, so
     // drop the stale ids rather than trying to despawn them again.
@@ -883,10 +897,18 @@ fn maintain_herd(
         if population.count == 0 {
             continue;
         }
-        let parts = Parts::build(&mut meshes, species);
+        let skin = skin::Skin::new(species.pattern());
+        let parts = Parts::build(&mut meshes, species, &skin);
+        // The scale texture, one per pattern and made once: a respawn reuses
+        // it rather than regenerating 350 KB of pixels.
+        let scales = textures
+            .entry(skin.pattern)
+            .or_insert_with(|| images.add(skin::scale_texture(skin.pattern)))
+            .clone();
         let hide = materials.add(StandardMaterial {
             base_color: hide_colour(species, slot),
-            perceptual_roughness: 0.90,
+            base_color_texture: Some(scales),
+            perceptual_roughness: 0.80,
             ..default()
         });
 
@@ -930,33 +952,25 @@ fn maintain_herd(
     );
 }
 
-/// A species' hide colour.
+/// A species' hide tint, laid over its skin pattern.
 ///
-/// Browns and olives, because the animals are supposed to be hard to pick out
-/// of vegetation — the silhouette is what the readability requirement rests
-/// on, not the colour. But a mixed island needs the species *distinguishable*
-/// once seen, so the hue is hashed off the name rather than the slot: adding an
-/// animal to the middle of the roster then does not recolour everything after
-/// it, and the same species looks the same from session to session.
+/// The colour itself is the pattern's — see [`skin`], one for carnivores and
+/// one for herbivores — so this is only a light wash, enough that two species
+/// sharing a pattern are not quite identical once seen. The silhouette is
+/// still what readability rests on, not the colour.
 ///
-/// The slot is still mixed in, so two species that happened to hash alike are
-/// pulled apart rather than left identical.
+/// The hue is hashed off the name rather than the slot: adding an animal to
+/// the middle of the roster then does not recolour everything after it, and
+/// the same species looks the same from session to session. The slot is
+/// still mixed in, so two species that happened to hash alike are pulled
+/// apart rather than left identical.
 fn hide_colour(species: &Species, slot: usize) -> Color {
     let seed = species
         .name
         .bytes()
         .fold(0x9E37_79B9u32, |acc, b| acc.rotate_left(5) ^ u32::from(b));
-    // Carnivores darker, herbivores lighter: not a readability mechanism — the
-    // stance is that — but it costs nothing and helps at dusk.
-    let dark = species.temperament == behaviour::Temperament::Dangerous;
-    let warmth = unit(hash3(seed, slot as u32, 0x11));
-    let base = if dark { 0.22 } else { 0.34 };
-    let lift = unit(hash3(seed, slot as u32, 0x22)) * 0.10;
-    Color::srgb(
-        base + lift + warmth * 0.10,
-        base + lift + warmth * 0.04,
-        base + lift * 0.5,
-    )
+    let shade = |salt: u32| 0.90 + 0.10 * unit(hash3(seed, slot as u32, salt));
+    Color::srgb(shade(0x11), shade(0x22), shade(0x33))
 }
 
 /// Push dev-panel edits out to the animals that are already standing.
@@ -999,40 +1013,48 @@ struct Parts {
 }
 
 impl Parts {
-    fn build(meshes: &mut Assets<Mesh>, species: &Species) -> Self {
+    fn build(meshes: &mut Assets<Mesh>, species: &Species, skin: &skin::Skin) -> Self {
         let tail_piece = species.tail_length / 3.0;
         let r = species.body_radius;
         let head_radius = r * 0.40;
 
         Self {
-            torso: meshes.add(body::torso(species.body_length, r)),
-            neck: meshes.add(body::neck(species.neck_length, r * 0.52)),
-            head: meshes.add(body::head(species.head_length, head_radius, species.gape)),
+            torso: meshes.add(body::torso(species.body_length, r, skin)),
+            neck: meshes.add(body::neck(species.neck_length, r * 0.52, skin)),
+            head: meshes.add(body::head(
+                species.head_length,
+                head_radius,
+                species.gape,
+                skin,
+            )),
             teeth: species
                 .shows_teeth()
                 .then(|| meshes.add(body::teeth(species.head_length, head_radius, species.gape))),
             // Tapering down the tail, so it comes to a point rather than
             // stopping like a cut rope.
             tail: [
-                meshes.add(body::tail_segment(tail_piece, r * 0.66, r * 0.48)),
-                meshes.add(body::tail_segment(tail_piece, r * 0.48, r * 0.30)),
-                meshes.add(body::tail_segment(tail_piece, r * 0.30, r * 0.06)),
+                meshes.add(body::tail_segment(tail_piece, r * 0.66, r * 0.48, 0, skin)),
+                meshes.add(body::tail_segment(tail_piece, r * 0.48, r * 0.30, 1, skin)),
+                meshes.add(body::tail_segment(tail_piece, r * 0.30, r * 0.06, 2, skin)),
             ],
             thigh: meshes.add(body::limb_segment(
                 species.leg_length * THIGH_OF_LEG,
                 r * 0.40,
                 r * 0.28,
+                skin,
             )),
             shin: meshes.add(body::limb_segment(
                 species.leg_length * SHIN_OF_LEG,
                 r * 0.26,
                 r * 0.17,
+                skin,
             )),
-            foot: meshes.add(body::foot(r * 0.58, r * 0.17)),
+            foot: meshes.add(body::foot(r * 0.58, r * 0.17, skin)),
             arm: meshes.add(body::limb_segment(
                 species.foreleg_length,
                 r * 0.20,
                 r * 0.12,
+                skin,
             )),
         }
     }
