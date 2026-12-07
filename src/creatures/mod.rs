@@ -81,6 +81,16 @@ pub struct Species {
     /// carnivore recognisable at 150 m, and the stance does more of that work
     /// than any amount of detail.
     pub foreleg_length: f32,
+    /// How far the lower jaw hangs open, in radians, at all times.
+    ///
+    /// **A carnivore shows its teeth, always** — Andrew, 2026-12-03, so the
+    /// hunter can "be sure that they want to eat the hunter" from the
+    /// silhouette alone. Wide on a carnivore and all but shut on a herbivore;
+    /// at 150 m the gape is what carries, and the teeth only once closer. The
+    /// teeth themselves are drawn for every `Dangerous` species and nothing
+    /// else, so they cannot be switched off independently of what the animal
+    /// does. Baked into the head mesh, so a change respawns the herd.
+    pub gape: f32,
     /// What this species can see, smell and hear. Nested rather than flattened
     /// because it is the unit that becomes per-species data when there is more
     /// than one species — the same shape `VolcanoParams` has inside
@@ -139,6 +149,8 @@ impl Species {
             head_bob: 0.09,
             // Short, held clear of the ground. A biped.
             foreleg_length: 0.75,
+            // Wide open: a carnivore shows its teeth.
+            gape: 0.48,
             // Comfortably over the player's 8 m/s sprint, and under the
             // ~11 m/s a Tyrannosaur will get: the entry-level carnivore should
             // catch you in the open but not instantly.
@@ -183,6 +195,8 @@ impl Species {
             head_bob: 0.05,
             // Reaching the ground and carrying weight. A quadruped.
             foreleg_length: 1.05,
+            // A grazer's mouth, shut.
+            gape: 0.05,
             // Slower than the Allosaurus's 9.5, so it can be run down. It is
             // the armour that is supposed to save a Stegosaurus, not speed.
             charge_speed: 7.5,
@@ -222,6 +236,7 @@ impl Species {
             head_bob: 0.08,
             // Famously vestigial, and the clearest biped on the roster.
             foreleg_length: 0.7,
+            gape: 0.42,
             // Comfortably the fastest thing on the island, and the number
             // DESIGN.md's "~11 m/s a Tyrannosaur will get" already named.
             charge_speed: 11.0,
@@ -274,6 +289,7 @@ impl Species {
             // Reaching the ground and carrying weight. A quadruped, and more
             // squarely one than the Stegosaurus.
             foreleg_length: 1.45,
+            gape: 0.05,
             // Over the Allosaurus's 9.5 and under the Tyrannosaur's 11: it
             // outruns the entry-level carnivore and not the apex one.
             charge_speed: 9.8,
@@ -387,6 +403,13 @@ struct SpeciesShape {
     tail_length: f32,
     leg_length: f32,
     foreleg_length: f32,
+    gape: f32,
+    /// Whether it wears teeth. Read off the temperament, so flipping a
+    /// species' temperament in the panel respawns it with or without them —
+    /// the one live setting that changes the mesh, because the look of a
+    /// carnivore is the readability rule. `--behaviour-test` flips the
+    /// component, not this, and so never respawns.
+    toothed: bool,
 }
 
 /// Damage a bite does at the shortest body length that bites at all, and at
@@ -514,7 +537,14 @@ impl Species {
             tail_length: self.tail_length,
             leg_length: self.leg_length,
             foreleg_length: self.foreleg_length,
+            gape: self.gape,
+            toothed: self.shows_teeth(),
         }
+    }
+
+    /// A carnivore shows its teeth, always; nothing else does.
+    pub fn shows_teeth(&self) -> bool {
+        self.temperament == behaviour::Temperament::Dangerous
     }
 
     /// How many lethal rounds it takes to put this animal down.
@@ -833,6 +863,20 @@ fn maintain_herd(
     // would be 25 times the draw batches for identical geometry.
     let mut placed: Vec<Vec2> = Vec::new();
     let mut index = 0u32;
+    // Ivory, shared by every carnivore: the contrast against a dark hide is
+    // what lets teeth read at all. Double-sided because each tooth is an open
+    // three-sided spike, and a spike seen from inside would vanish. A little
+    // self-lit, because teeth point down into the head's own shadow and the
+    // first screenshot showed them sky-blue-grey in it: readability over
+    // realism, which is the exception this rule lives under.
+    let ivory = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.88, 0.84, 0.72),
+        emissive: LinearRgba::rgb(0.50, 0.46, 0.38),
+        perceptual_roughness: 0.55,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
 
     for (slot, population) in params.roster.iter().enumerate() {
         let species = &population.species;
@@ -858,6 +902,7 @@ fn maintain_herd(
                 &mut commands,
                 &parts,
                 &hide,
+                &ivory,
                 species,
                 Vec3::new(spot.x, ground + species.leg_length, spot.y),
                 heading,
@@ -948,17 +993,24 @@ struct Parts {
     shin: Handle<Mesh>,
     foot: Handle<Mesh>,
     arm: Handle<Mesh>,
+    /// A carnivore's teeth, worn by the head in a pale material of their own.
+    /// `None` on a herbivore.
+    teeth: Option<Handle<Mesh>>,
 }
 
 impl Parts {
     fn build(meshes: &mut Assets<Mesh>, species: &Species) -> Self {
         let tail_piece = species.tail_length / 3.0;
         let r = species.body_radius;
+        let head_radius = r * 0.40;
 
         Self {
             torso: meshes.add(body::torso(species.body_length, r)),
             neck: meshes.add(body::neck(species.neck_length, r * 0.52)),
-            head: meshes.add(body::head(species.head_length, r * 0.40)),
+            head: meshes.add(body::head(species.head_length, head_radius, species.gape)),
+            teeth: species
+                .shows_teeth()
+                .then(|| meshes.add(body::teeth(species.head_length, head_radius, species.gape))),
             // Tapering down the tail, so it comes to a point rather than
             // stopping like a cut rope.
             tail: [
@@ -1186,6 +1238,7 @@ fn spawn_one(
     commands: &mut Commands,
     parts: &Parts,
     hide: &Handle<StandardMaterial>,
+    ivory: &Handle<StandardMaterial>,
     species: &Species,
     position: Vec3,
     heading: f32,
@@ -1245,6 +1298,18 @@ fn spawn_one(
                 ))
                 .id(),
         };
+
+        // The teeth ride on the head, so they nod, turn and fall with it.
+        if bone.part == Part::Head
+            && let Some(teeth) = &parts.teeth
+        {
+            commands.spawn((
+                ChildOf(entity),
+                Mesh3d(teeth.clone()),
+                MeshMaterial3d(ivory.clone()),
+                Transform::IDENTITY,
+            ));
+        }
 
         entities.push(entity);
     }
@@ -1813,6 +1878,23 @@ mod tests {
                 "{name} warns for only {:.1} s",
                 animal.threaten_seconds,
             );
+            // A carnivore shows its teeth, always, and a herbivore does not
+            // gape: the open mouth is the half of that rule that still reads
+            // at 150 m, after the teeth are below a pixel. Copying a carnivore
+            // to make a herbivore, or the reverse, would quietly break it.
+            if animal.shows_teeth() {
+                assert!(
+                    animal.gape > 0.3,
+                    "{name} is a carnivore with its mouth all but shut ({:.2} rad)",
+                    animal.gape,
+                );
+            } else {
+                assert!(
+                    animal.gape < 0.15,
+                    "{name} is a herbivore gaping like a predator ({:.2} rad)",
+                    animal.gape,
+                );
+            }
         }
 
         // The roster's difficulty ordering has to be in the numbers, not just

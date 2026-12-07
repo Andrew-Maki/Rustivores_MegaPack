@@ -735,6 +735,9 @@ fn panel_ui(
                 );
                 slide(ui, &mut species.neck_length, 0.2..=5.0, "neck", " m");
                 slide(ui, &mut species.head_length, 0.2..=3.0, "head", " m");
+                // Baked into the head, so it respawns. Carnivores wear teeth
+                // whatever this says: they show them always.
+                slide(ui, &mut species.gape, 0.0..=0.9, "mouth open", " rad");
                 slide(ui, &mut species.tail_length, 0.5..=12.0, "tail", " m");
                 slide(ui, &mut species.leg_length, 0.3..=6.0, "hip height", " m");
 

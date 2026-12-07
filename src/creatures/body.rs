@@ -151,11 +151,35 @@ pub fn neck(length: f32, radius: f32) -> Mesh {
     builder.build()
 }
 
-/// The head: a tapered skull with a lower jaw hung under it.
+/// Skull profile, as fractions of the head radius: the snout's thickness and
+/// how much the skull swells behind the eye.
+const SKULL_TIP: f32 = 0.44;
+const SKULL_BULGE: f32 = 0.16;
+/// The lower jaw: its length as a share of the skull's, and its thickness at
+/// the hinge and at the chin, as fractions of the head radius.
+const JAW_LENGTH: f32 = 0.86;
+const JAW_BASE: f32 = 0.40;
+const JAW_TIP: f32 = 0.20;
+
+/// Where the lower jaw hangs, in the head's own space, `gape` radians open.
 ///
-/// Two tubes rather than one, because a slightly open mouth is most of what
-/// makes a predator read as a predator in silhouette.
-pub fn head(length: f32, radius: f32) -> Mesh {
+/// One function because two meshes are placed by it — the jaw and the lower
+/// row of teeth — and a tooth row that disagreed with its jaw would float in
+/// the open mouth, which is the limb-length bug again in a new place.
+fn jaw_transform(radius: f32, gape: f32) -> Mat4 {
+    // A positive X rotation pitches +Z downward: the mouth opens down.
+    Mat4::from_translation(Vec3::new(0.0, -radius * 0.42, 0.0)) * Mat4::from_rotation_x(gape)
+}
+
+/// The head: a tapered skull with a lower jaw hung under it, `gape` radians
+/// open.
+///
+/// Two tubes rather than one, because an open mouth is most of what makes a
+/// predator read as a predator in silhouette. A carnivore's hangs wide open at
+/// all times — DESIGN.md, "a carnivore shows its teeth, always" — and a
+/// herbivore's is all but shut, so the difference survives to ranges where
+/// the teeth themselves are below a pixel.
+pub fn head(length: f32, radius: f32, gape: f32) -> Mesh {
     let mut builder = MeshBuilder::new();
 
     // Skull: deepest behind the eye, tapering to the snout.
@@ -164,23 +188,104 @@ pub fn head(length: f32, radius: f32) -> Mesh {
         Mat4::IDENTITY,
         length,
         radius,
-        radius * 0.44,
-        0.16,
+        radius * SKULL_TIP,
+        SKULL_BULGE,
         3,
     );
 
-    // Jaw, dropped under the skull and angled down so the mouth is ajar.
-    let jaw =
-        Mat4::from_translation(Vec3::new(0.0, -radius * 0.42, 0.0)) * Mat4::from_rotation_x(0.16);
     tube(
         &mut builder,
-        jaw,
-        length * 0.86,
-        radius * 0.40,
-        radius * 0.20,
+        jaw_transform(radius, gape),
+        length * JAW_LENGTH,
+        radius * JAW_BASE,
+        radius * JAW_TIP,
         0.0,
         2,
     );
+
+    builder.build()
+}
+
+/// Teeth per side, in the upper and the lower jaw.
+const UPPER_TEETH: usize = 7;
+const LOWER_TEETH: usize = 6;
+/// How long a tooth is, as a share of the skull's radius where it grows. Far
+/// longer than life on purpose: at 40 m a real tooth is a pixel, and the whole
+/// point of these is to be seen.
+const TOOTH_LENGTH: f32 = 0.75;
+
+/// One tooth: a three-sided spike from `base` along `direction`, placed by
+/// `transform`. Three triangles, so a full mouth is under a hundred.
+fn tooth(builder: &mut MeshBuilder, transform: Mat4, base: Vec3, direction: Vec3, length: f32) {
+    let width = length * 0.30;
+    // Two axes square to the spike, to spread its base on.
+    let side = direction.any_orthonormal_vector();
+    let across = direction.cross(side);
+    let corners: Vec<u32> = (0..3)
+        .map(|k| {
+            let angle = k as f32 / 3.0 * TAU;
+            let at = base + (side * angle.cos() + across * angle.sin()) * width;
+            builder.push(
+                transform.transform_point3(at),
+                Vec2::new(k as f32 / 3.0, 0.0),
+            )
+        })
+        .collect();
+    let tip = builder.push(
+        transform.transform_point3(base + direction * length),
+        Vec2::new(0.5, 1.0),
+    );
+    for k in 0..3 {
+        builder.tri(corners[k], corners[(k + 1) % 3], tip);
+    }
+}
+
+/// A carnivore's teeth, in the head's own space, for a head built by [`head`]
+/// with the same three numbers.
+///
+/// A separate mesh rather than part of the head, because they are a separate
+/// *colour*: pale against a dark hide is what lets them read at all. The upper
+/// row hangs from the skull's underside, the lower stands up from the jaw and
+/// is placed by the same [`jaw_transform`], so the two always frame the open
+/// mouth whatever the gape slider says.
+pub fn teeth(length: f32, radius: f32, gape: f32) -> Mesh {
+    let mut builder = MeshBuilder::new();
+    let skull = |t: f32| profile(radius, radius * SKULL_TIP, SKULL_BULGE, t);
+
+    // Six-sided tubes have a flat underside at 0.866 of their radius; the
+    // teeth root just inside it so no gap shows at the gum.
+    for row in 0..UPPER_TEETH {
+        let t = 0.28 + 0.64 * row as f32 / (UPPER_TEETH - 1) as f32;
+        let r = skull(t);
+        for sign in [-1.0, 1.0] {
+            tooth(
+                &mut builder,
+                Mat4::IDENTITY,
+                Vec3::new(sign * 0.40 * r, -0.80 * r, t * length),
+                Vec3::NEG_Y,
+                r * TOOTH_LENGTH,
+            );
+        }
+    }
+
+    let jaw = jaw_transform(radius, gape);
+    let jaw_length = length * JAW_LENGTH;
+    for row in 0..LOWER_TEETH {
+        let t = 0.30 + 0.62 * row as f32 / (LOWER_TEETH - 1) as f32;
+        let r = profile(radius * JAW_BASE, radius * JAW_TIP, 0.0, t);
+        // Sized off the skull above rather than the slender jaw, so the two
+        // rows match and the bottom one is not a row of pins.
+        let length = skull(t * JAW_LENGTH) * TOOTH_LENGTH * 0.85;
+        for sign in [-1.0, 1.0] {
+            tooth(
+                &mut builder,
+                jaw,
+                Vec3::new(sign * 0.45 * r, 0.80 * r, t * jaw_length),
+                Vec3::Y,
+                length,
+            );
+        }
+    }
 
     builder.build()
 }
