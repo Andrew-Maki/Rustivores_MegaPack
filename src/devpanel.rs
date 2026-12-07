@@ -61,6 +61,9 @@ struct PlayerPanel<'w> {
     hunt: ResMut<'w, crate::weapons::Hunt>,
     weapons: ResMut<'w, crate::weapons::WeaponParams>,
     session: ResMut<'w, crate::session::SessionParams>,
+    /// The minimap and the radar assist. Here rather than its own parameter
+    /// because `panel_ui` is at the ceiling, and the radar is the player's.
+    map: ResMut<'w, crate::map::MapParams>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -2058,6 +2061,26 @@ fn panel_ui(
                     "",
                 );
                 slide(ui, &mut human.swim_speed, 0.2..=6.0, "swim speed", " m/s");
+
+                ui.add_space(4.0);
+                ui.label(
+                    "the minimap: M swaps local and whole island. The radar assist \
+                     (F2) rings each animal by what it knows of you; saved to \
+                     userdata/assists.ron.",
+                );
+                let map = &mut *movement.map;
+                let mut save = ui.checkbox(&mut map.radar_assist, "radar assist").changed();
+                // Saved once the drag ends, or on a typed or clicked change,
+                // so a drag does not write the file every frame.
+                let span = ui.add(
+                    egui::Slider::new(&mut map.local_metres, 150.0..=1500.0)
+                        .text("local view spans")
+                        .suffix(" m"),
+                );
+                save |= span.drag_stopped() || (span.changed() && !span.dragged());
+                if save {
+                    map.save();
+                }
 
                 ui.add_space(4.0);
                 slide(ui, &mut human.max_health, 10.0..=500.0, "max health", "");

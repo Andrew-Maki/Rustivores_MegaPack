@@ -271,7 +271,8 @@ fn update_hud(
 
     out.push_str(
         "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   E climb   \
-         LMB fire   R reload   Tab switch hunt   F1 dev panel   Esc release mouse",
+         LMB fire   R reload   M map   F2 radar   Tab switch hunt   F1 dev panel   \
+         Esc release mouse",
     );
 
     hud.into_inner().0 = glyph_safe(&out);

@@ -69,7 +69,8 @@ impl MapParams {
             .unwrap_or_default()
     }
 
-    fn save(&self) {
+    /// Written by `F2` and by the dev panel, so both leave the same file.
+    pub fn save(&self) {
         let path = PathBuf::from(ASSISTS_FILE);
         if let Some(dir) = path.parent() {
             let _ = fs::create_dir_all(dir);
