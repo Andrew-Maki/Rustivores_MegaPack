@@ -581,6 +581,18 @@ it, because in a trophy hunt there is no weapon to correct the mistake with. A
 toothed jaw is also almost free procedurally: the skull and jaw are already
 separate parts with their own joint.
 
+**As built (2026-12-07).** Every carnivore's lower jaw hangs open (Allosaurus
+0.48 rad, Tyrannosaurus 0.42; herbivores 0.05) with 13 ivory teeth a side,
+oversized and slightly self-lit so they read in the head's own shadow.
+
+**Two skins, Andrew 2026-12-07,** from two chameleon close-ups he supplied as
+reference ("it doesn't need to be perfect"): carnivores wear orange-red beaded
+scale with a **broken teal stripe down each flank**, herbivores green and lime
+beads of mixed sizes **washed with orange patches**. Generated in code, nothing
+from the photographs shipped. Which skin is read off the same fact as the
+teeth, so the two cannot disagree. The colour is a bonus to readability, not
+the basis of it — the silhouette and the open mouth still are.
+
 ### What an attack is
 
 Settled by Andrew 2026-12-03, and built the same day for the player-facing
@@ -1619,6 +1631,12 @@ the player could never leave. At 12 m and over (the Tyrannosaurus) it
 falls at its feet, **10 health down and stunned for 1.5 s**. All of those are
 sliders. `--climb-test` runs both halves on one tree.
 
+**Climbing is heard (2026-12-07).** Up or down the trunk carries **20 m** in
+still air — a fast walk through brush, bark and a thrashing crown — and the
+wind covers it as it covers footsteps. Sitting on the perch is silent. A
+slider; until then the climb was silent, because noise was measured from
+ground speed and a climb has none.
+
 #### Water as an escape route
 
 Settled 2026-12-03, and the two bodies of water behave differently on purpose:
@@ -1639,6 +1657,14 @@ gameplay meaning it did not have.
 It also sits correctly beside lava, which kills the player in ~1.5 s: lava is
 the hard wall that is lethal to touch, the ocean is the soft wall that is
 *probably* survivable, and a lake is not a wall at all.
+
+**As built (2026-12-07).** A predator charging, stalking or investigating the
+hunter — or approaching anything in a lake — **wades in after them and swims**
+at 0.35 of its pace once out of its depth, holding at the waterline. Nothing
+ever steps deeper into the sea: steering refuses that step outright rather
+than merely scoring it badly, which is what it used to do, and an animal
+already in the sea may always leave it. `--lake-test` runs both halves on seed
+2's lake and its coast.
 
 **When the roll happens, confirmed by Andrew 2026-12-03:** once per commitment
 to deep water, **re-armed on reaching dry land**. Not repeatedly while

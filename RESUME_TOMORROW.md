@@ -3,8 +3,37 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-04**. Seven things landed, and with them **a hunt is now
-playable from drop to departure**:
+Last session: **2026-12-07**. The three minimap loose ends and every small
+item queued behind them landed, plus one Andrew asked for on the day:
+
+- **Minimap loose ends** (`e184382`). The obelisk pinned to the rim was looked
+  at on screen and is right. A radar checkbox and a local-range slider
+  (150–1500 m) are in the dev panel's Player section, saved on change; `M map`
+  and `F2 radar` are on the HUD's controls line.
+- **A carnivore shows its teeth** (`c2c389a`). Open lower jaw, 13 ivory teeth
+  a side, a "mouth open" slider per species. `SpeciesShape` carries `gape`
+  and `toothed`, so flipping temperament in the panel respawns the herd —
+  intentional.
+- **A lake does not save you** (`b4f17e9`). Predators after the hunter wade
+  and swim into a lake and never step deeper into the sea.
+  `steering::may_step` is the refusal; `--lake-test` proves both halves.
+- **Two skin patterns** (`3485f10`), Andrew's request with two chameleon
+  photographs: carnivores orange-red with a broken teal flank stripe,
+  herbivores green with orange patches. `creatures/skin.rs`. Tubes went from
+  6 sides to 12 to carry it. Known cosmetic nits, not chased: the carnivore
+  orange reads a little maroon in shade, and a thin light line shows where
+  tail segments join (the end caps).
+- **Climbing makes noise** (`c4905e9`): 20 m on the trunk, silent on the
+  perch, `PerceptionParams::climb_noise`.
+
+**Pick up here.** Nothing is queued from the small list. Candidates, none yet
+chosen by Andrew: **trees blocking sight** (the other half of the old climbing
+note — foliage is still not cover), the tail-joint line and the maroon cast on
+the carnivore skin, and whatever M3 has left in section 6. Ask before
+pushing; nothing from 2026-12-07 has been pushed.
+
+Before that, **2026-12-04**. Seven things landed, and with them **a hunt is
+now playable from drop to departure**:
 
 - **The corner minimap and the radar assist** (`86fc49d`), the last large
   piece of M3. Turns with the hunter, 600 m across, `M` for the whole island,
@@ -41,7 +70,7 @@ is the enemy of progress. Game play is more important than aesthetics."** A
 terrain edge case in the scatter (animals boxed into a bowl) was accepted and
 recorded rather than chased.
 
-**Pick up here — three small loose ends of the minimap, then on:**
+**Then on 2026-12-04 the pick-up list was — all three done 2026-12-07:**
 
 1. **Look at the obelisk pinned to the rim.** Not yet seen on screen: every
    screenshot so far had it within 300 m. Walk or noclip (`F8`) well away
@@ -53,10 +82,9 @@ recorded rather than chased.
 3. **`M map` and `F2 radar` on the HUD's controls line** (`hud.rs`). Both
    keys work; nothing tells the player they exist.
 
-Then the small items that can go in anywhere: the carnivore's permanent
-toothed jaw (readability), predators following the hunter into a lake
-(DESIGN.md says they do; steering still avoids all water), and climbing making
-some noise.
+Then the small items that can go in anywhere — **also all done 2026-12-07**:
+the carnivore's permanent toothed jaw (readability), predators following the
+hunter into a lake, and climbing making some noise.
 
 Previous session, **2026-12-03**, closed **M1 and M2**: the island, the dev
 tuning panel, randomised volcanoes or lakes, lethal lava, four procedural
@@ -149,6 +177,11 @@ Local commits on `main`:
 | `027df81` | The session loop: obelisk and ship, death ends the hunt, quarry, the sea |
 | `428cf2b` | Record the session loop as built |
 | `86fc49d` | Minimap: turns with the hunter, `M` island view, `F2` radar, obelisk beacon |
+| `e184382` | Radar checkbox and map range in the dev panel; `M map` `F2 radar` on the HUD |
+| `c2c389a` | A carnivore shows its teeth: open jaw, ivory teeth, "mouth open" slider |
+| `b4f17e9` | A lake does not save you: predators wade and swim in, never the sea; `--lake-test` |
+| `3485f10` | Two skins: orange-red with a teal stripe, green with orange patches |
+| `c4905e9` | Climbing makes noise: 20 m on the trunk, silent on the perch |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -190,7 +223,11 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**96** tests — the two newest on the minimap's compass and its water colour —
+**100** tests as of 2026-12-07 — the newest on teeth and gape, a wading
+predator taking the lake and never the sea, the skin texture tiling and the
+carnivore's stripe, and a climb being heard. The breakdown below is as of
+2026-12-04, when there were 96 —
+the two newest then on the minimap's compass and its water colour —
 9 on island generation and its coast field, 13 on the creature's
 anatomy, proportions, stance, bite scale and the roster's playability, 8 on
 wind, 8 on perception, 25 on behaviour, predation, carnivore fights, rival
@@ -243,6 +280,7 @@ cargo run -- --predation-test  # the kill loop: carnivores against the herd
 cargo run -- --clash-test      # carnivores against each other: fights, retreat, rank
 cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
+cargo run -- --lake-test       # seed 2: an Allosaurus swims the lake after you, never the sea
 cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
 cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
@@ -738,8 +776,9 @@ built". What matters for picking it up:
 - **`--climb-test`** runs an Allosaurus (comes, waits, gives up, leaves) then a
   Tyrannosaurus (comes, shakes, tree sways, hunter falls) on one tree, with
   the wait cut to 10 s.
-- **Not built:** climbing makes no noise (the climb is vertical, and noise is
-  measured from horizontal speed); trees still do not block sight.
+- **Climbing makes noise since 2026-12-07** — 20 m on the trunk, nothing on
+  the perch (`noise_radius` in `perception.rs`). **Still not built:** trees
+  do not block sight.
 
 ### Weapons
 
