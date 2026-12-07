@@ -561,6 +561,14 @@ with 0.0% late frames on the Intel UHD, ≥50% of the frame budget spare.
 
 Sight cones with occlusion, so cover and terrain genuinely hide the player.
 
+**Trees are cover, as built 2026-12-07.** Andrew: "hiding behind a tree
+should hide you from an animal." A sight line is blocked by any trunk or
+conifer foliage it passes through at the height it passes, widened by 0.2 m
+(a slider) for the body around the eye. Cover is what is drawn: a palm's
+trunk, a conifer's trunk and skirts, and not the air under a skirt beside the
+trunk — conifers gained a drawn trunk the same day so that this is true.
+Ferns and boulders are not cover yet.
+
 - **Herbivores flee on sight**, and *how far* varies by individual, not just by
   species: some break and run a long way, some stop and resume feeding not far
   off. A single flee distance per species would make every encounter play the
@@ -588,7 +596,9 @@ oversized and slightly self-lit so they read in the head's own shadow.
 **Two skins, Andrew 2026-12-07,** from two chameleon close-ups he supplied as
 reference ("it doesn't need to be perfect"): carnivores wear orange-red beaded
 scale with a **broken teal stripe down each flank**, herbivores green and lime
-beads of mixed sizes **washed with orange patches**. Generated in code, nothing
+beads of mixed sizes **washed with orange patches**. The first carnivore read
+maroon; Andrew asked for "more orange or brighter red", and it is now a
+bright orange-red with a narrower stripe. Generated in code, nothing
 from the photographs shipped. Which skin is read off the same fact as the
 teeth, so the two cannot disagree. The colour is a bonus to readability, not
 the basis of it — the silhouette and the open mouth still are.
@@ -1630,6 +1640,16 @@ the player could never leave. At 12 m and over (the Tyrannosaurus) it
 **shakes**: the tree sways harder for **4 s**, the HUD says so, and the hunter
 falls at its feet, **10 health down and stunned for 1.5 s**. All of those are
 sliders. `--climb-test` runs both halves on one tree.
+
+**Revised by Andrew 2026-12-07:** "if you are up a tree to escape a carnivore
+hunting you .. they can see you. After two minutes they will start to wander
+away. but if they see, smell or hear you before they are out of range .. they
+are coming back." So the wait is **120 s**, and the walk away is no longer
+deafness: for its 60 s, anything the animal **sees, smells or hears** of the
+hunter brings it back to the trunk to wait again (after 3 s to turn its back,
+or it would give up and return in the same frame). Walking off with its back
+to the tree, sight rarely does it; **the wind and a noisy climb down are what
+give the hunter away**. The tree the hunter is in never hides them.
 
 **Climbing is heard (2026-12-07).** Up or down the trunk carries **20 m** in
 still air — a fast walk through brush, bark and a thrashing crown — and the

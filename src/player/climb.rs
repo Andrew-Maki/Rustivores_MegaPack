@@ -354,6 +354,8 @@ mod tests {
             base: Vec3::new(10.0, 5.0, 0.0),
             height: 10.0,
             entity: Entity::PLACEHOLDER,
+            kind: crate::world::foliage::TreeKind::Palm,
+            radius: 0.3,
         }
     }
 

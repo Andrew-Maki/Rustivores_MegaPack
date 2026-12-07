@@ -328,9 +328,40 @@ pub fn palm_trunk(height: f32, base_radius: f32, tip_radius: f32, lean_dir: Vec2
 
 /// A layered conifer, in the shape of the araucarias that actually shared the
 /// landscape with these animals. Reads far better than a single cone.
+///
+/// Painted per vertex — needles and bark in one mesh, drawn with a white
+/// material — so the trunk costs no extra entity across five thousand trees.
+/// The trunk exists since 2026-12-07, when trees started hiding the hunter:
+/// before it the lowest skirt hung over nothing, and "hide behind the tree"
+/// would have meant crouching under a floating cone.
 pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
     const SIDES: usize = 9;
     let mut builder = MeshBuilder::new();
+    let needles = Color::srgb(0.13, 0.27, 0.15).to_linear();
+    let bark = Color::srgb(0.34, 0.27, 0.20).to_linear();
+
+    // The trunk, up into the first skirt.
+    let trunk_radius = radius * CONIFER_TRUNK;
+    let trunk_top = height * 0.40;
+    let rows: Vec<Vec<u32>> = [(0.0, trunk_radius), (trunk_top, trunk_radius * 0.6)]
+        .iter()
+        .map(|&(y, r)| {
+            (0..SIDES)
+                .map(|side| {
+                    let angle = side as f32 / SIDES as f32 * TAU;
+                    builder.push_painted(
+                        Vec3::new(angle.cos() * r, y, angle.sin() * r),
+                        Vec2::new(side as f32 / SIDES as f32, y),
+                        bark,
+                    )
+                })
+                .collect()
+        })
+        .collect();
+    for side in 0..SIDES {
+        let next = (side + 1) % SIDES;
+        builder.quad(rows[0][side], rows[0][next], rows[1][next], rows[1][side]);
+    }
 
     for layer in 0..layers {
         let f = layer as f32 / layers as f32;
@@ -338,9 +369,10 @@ pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
         let layer_height = height * 0.34 * (1.0 - f * 0.45);
         let layer_radius = radius * (1.0 - f * 0.62);
 
-        let apex = builder.push(
+        let apex = builder.push_painted(
             Vec3::new(0.0, base_y + layer_height, 0.0),
             Vec2::new(0.5, 1.0),
+            needles,
         );
 
         let rim: Vec<u32> = (0..SIDES)
@@ -352,7 +384,7 @@ pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
                     base_y - layer_height * 0.12,
                     angle.sin() * layer_radius,
                 );
-                builder.push(p, Vec2::new(side as f32 / SIDES as f32, 0.0))
+                builder.push_painted(p, Vec2::new(side as f32 / SIDES as f32, 0.0), needles)
             })
             .collect();
 
@@ -364,3 +396,8 @@ pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
 
     builder.build()
 }
+
+/// A conifer's trunk radius at the ground, as a share of its foliage radius.
+/// Shared with `foliage::TreeSpot::radius_at`, which hides the hunter behind
+/// exactly the trunk that is drawn.
+pub const CONIFER_TRUNK: f32 = 0.12;

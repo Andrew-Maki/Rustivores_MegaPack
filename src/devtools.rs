@@ -122,7 +122,7 @@ struct LavaTest {
 /// check, and it is the same answer `--lava-test` is to lethal lava.
 #[derive(Resource)]
 struct PerceptionTest {
-    /// Which of the four placements is being held.
+    /// Which of the placements is being held.
     phase: usize,
     /// When the current placement began.
     started: f32,
@@ -163,16 +163,23 @@ enum PerceptionPlacement {
     InFront,
     /// Directly behind it.
     Behind,
+    /// Standing behind the nearest tree in the animal's view — Andrew,
+    /// 2026-12-07, "hiding behind a tree should hide you".
+    BehindTree,
+    /// The same tree, on the animal's side of it: the control, so that a
+    /// tree which hid the hunter from every side would fail.
+    BesideTree,
 }
 
-/// The four placements.
+/// The six placements.
 ///
 /// Each isolates one rule, and each is a rule that would fail silently. The
 /// scent pair catches a flipped wind direction — which would invert the whole
-/// stalking mechanic while looking entirely normal — and the sight pair catches
+/// stalking mechanic while looking entirely normal — the sight pair catches
 /// a cone measured from the wrong axis, the mistake that had six Allosaurus
-/// walking sideways in the previous pass.
-const PERCEPTION_CASES: [PerceptionCase; 4] = [
+/// walking sideways in the previous pass, and the tree pair catches cover that
+/// is not cover, or cover from every side.
+const PERCEPTION_CASES: [PerceptionCase; 6] = [
     PerceptionCase {
         what: "animal downwind of the hunter, 18 m",
         placement: PerceptionPlacement::AnimalDownwind,
@@ -200,6 +207,20 @@ const PERCEPTION_CASES: [PerceptionCase; 4] = [
         distance: 30.0,
         expect_smell: None,
         expect_see: Some(false),
+    },
+    PerceptionCase {
+        what: "hunter behind a tree in the animal's view",
+        placement: PerceptionPlacement::BehindTree,
+        distance: 0.0,
+        expect_smell: None,
+        expect_see: Some(false),
+    },
+    PerceptionCase {
+        what: "hunter on the animal's side of the same tree",
+        placement: PerceptionPlacement::BesideTree,
+        distance: 0.0,
+        expect_smell: None,
+        expect_see: Some(true),
     },
 ];
 
@@ -431,12 +452,17 @@ const SCATTER_TEST_SECONDS: f32 = 200.0;
 /// one tree:
 ///
 /// 1. **An Allosaurus** comes to the trunk, cannot reach the perch, waits,
-///    gives up and walks away — the tree as an escape.
+///    gives up and walks away — the tree as an escape. Then Andrew's rule of
+///    2026-12-07: the hunter shifts on the trunk while it is still in
+///    earshot, it **hears and comes back**, waits again, gives up again — and
+///    this time, with the hunter keeping still, it gets away for good.
 /// 2. **A Tyrannosaurus** comes to the trunk and shakes it; the tree sways
 ///    before the hunter falls — the tree as a trap, with a telegraph.
 ///
 /// The wait is cut to ten seconds for the test, because what is being checked
-/// is that the animal gives up at all.
+/// is that the animal gives up at all. The wind is pinned from the east, the
+/// side the Allosaurus walks off to, so its leaving is decided by what it
+/// hears and not by where the session's wind happened to blow the scent.
 #[derive(Resource, Default)]
 struct ClimbTest {
     /// 0 setting up, 1 the Allosaurus, 2 the Tyrannosaurus.
@@ -447,14 +473,21 @@ struct ClimbTest {
     health_at_start: f32,
     saw_besieged: bool,
     saw_give_up: bool,
+    /// The hunter made a noise on the trunk while it was walking away.
+    made_noise: bool,
+    /// And it came back for it.
+    came_back: bool,
+    /// Then gave up a second time.
+    gave_up_again: bool,
     saw_shaking: bool,
     saw_sway: bool,
     passed_first: bool,
 }
 
 const CLIMB_TEST_GIVE_UP: f32 = 10.0;
-/// Per half.
+/// Per half. The first is longer: it waits out the tree twice.
 const CLIMB_TEST_SECONDS: f32 = 60.0;
+const CLIMB_TEST_FIRST_SECONDS: f32 = 150.0;
 
 /// `--lake-test`: DESIGN.md's "a lake does not save you, the ocean might",
 /// against one Allosaurus.
@@ -1436,6 +1469,7 @@ fn perception_test(
     player_params: Res<PlayerParams>,
     perception: Res<PerceptionParams>,
     wind: Res<Wind>,
+    trees: Res<crate::world::foliage::Trees>,
     mut state: ResMut<PerceptionTest>,
     mut exit: MessageWriter<AppExit>,
     creatures: Query<(Entity, &Transform, &Creature, &Senses, &Species)>,
@@ -1476,7 +1510,7 @@ fn perception_test(
         info!(
             "--perception-test: {}",
             if state.all_passed {
-                "all four placements behaved as specified."
+                "all six placements behaved as specified."
             } else {
                 "FAILED — see the placements above."
             }
@@ -1489,15 +1523,63 @@ fn perception_test(
     let flow = wind.flow();
     let facing = heading_vector(creature.heading);
     let here = animal.translation.xz();
-    let offset = match case.placement {
-        // For the animal to be downwind of the hunter, the hunter stands
-        // *against* the flow from the animal — upwind of it.
-        PerceptionPlacement::AnimalDownwind => -flow,
-        PerceptionPlacement::AnimalUpwind => flow,
-        PerceptionPlacement::InFront => facing,
-        PerceptionPlacement::Behind => -facing,
+    let eye_above_root = species.eye_height() - species.leg_length;
+    let animal_eye = animal.translation + Vec3::Y * eye_above_root;
+    let stand = match case.placement {
+        PerceptionPlacement::BehindTree | PerceptionPlacement::BesideTree => {
+            // The nearest tree 15–60 m off, well inside the cone, with the
+            // ground clear between: the only thing that can hide the hunter
+            // there is the tree.
+            let cone = (species.senses.sight_cone * 0.5 * 0.7).to_radians().cos();
+            let Some(tree) = trees
+                .spots
+                .iter()
+                .filter(|tree| {
+                    let to = tree.base.xz() - here;
+                    let at_eye = tree.base + Vec3::Y * player_params.stand_eye_height;
+                    (15.0..60.0).contains(&to.length())
+                        && to.normalize_or_zero().dot(facing) >= cone
+                        && crate::perception::line_of_sight_clear(
+                            &field,
+                            animal_eye,
+                            at_eye,
+                            perception.sight_step,
+                        )
+                })
+                .min_by(|a, b| {
+                    here.distance(a.base.xz())
+                        .total_cmp(&here.distance(b.base.xz()))
+                })
+            else {
+                warn!(
+                    "--perception-test: {} [FAIL] — no tree in the animal's view",
+                    case.what
+                );
+                state.all_passed = false;
+                state.phase += 1;
+                state.started = now;
+                return;
+            };
+            let away = (tree.base.xz() - here).normalize_or(Vec2::X);
+            let side = if matches!(case.placement, PerceptionPlacement::BehindTree) {
+                1.0
+            } else {
+                -1.0
+            };
+            tree.base.xz() + away * side * 0.8
+        }
+        _ => {
+            let offset = match case.placement {
+                // For the animal to be downwind of the hunter, the hunter
+                // stands *against* the flow from the animal — upwind of it.
+                PerceptionPlacement::AnimalDownwind => -flow,
+                PerceptionPlacement::AnimalUpwind => flow,
+                PerceptionPlacement::InFront => facing,
+                _ => -facing,
+            };
+            here + offset * case.distance
+        }
     };
-    let stand = here + offset * case.distance;
 
     let (mut player_state, mut transform) = player.into_inner();
     player_state.noclip = false;
@@ -1515,12 +1597,17 @@ fn perception_test(
     // Judge it. Reported with the geometry that produced it, because a failure
     // here is nearly always the terrain or the animal's heading rather than
     // the rule under test.
-    let eye_above_root = species.eye_height() - species.leg_length;
     let clear = crate::perception::line_of_sight_clear(
         &field,
-        animal.translation + Vec3::Y * eye_above_root,
+        animal_eye,
         transform.translation,
         perception.sight_step,
+    );
+    let tree_hides = trees.hides(
+        animal_eye,
+        transform.translation,
+        perception.tree_cover_margin,
+        None,
     );
     let met = |actual: bool, expected: Option<bool>| expected.is_none_or(|want| actual == want);
     let passed = met(senses.smells, case.expect_smell) && met(senses.sees, case.expect_see);
@@ -1531,13 +1618,14 @@ fn perception_test(
         None => format!("{actual} (not asserted)"),
     };
     info!(
-        "--perception-test: {} [{}] — smells {}, sees {}, hears {}; line of sight {}",
+        "--perception-test: {} [{}] — smells {}, sees {}, hears {}; terrain {}, trees {}",
         case.what,
         if passed { "PASS" } else { "FAIL" },
         stated(senses.smells, case.expect_smell),
         stated(senses.sees, case.expect_see),
         senses.hears,
         if clear { "clear" } else { "blocked" },
+        if tree_hides { "in the way" } else { "clear" },
     );
 
     state.phase += 1;
@@ -2080,8 +2168,14 @@ fn climb_test(
     mut exit: MessageWriter<AppExit>,
     mut animals: Query<(&mut Transform, &mut Creature, &mut Behaviour, &Species)>,
     swaying: Query<(&crate::world::foliage::Tree, &Transform), Without<Creature>>,
+    mut wind: ResMut<crate::world::wind::Wind>,
+    perception: Res<crate::perception::PerceptionParams>,
 ) {
     use crate::player::climb::ClimbState;
+
+    // From the east, so the hunter's scent blows west — away from the side
+    // the Allosaurus is sent from and walks back off to.
+    wind.from_bearing = 90.0;
 
     let now = time.elapsed_secs();
     if now < 1.5 {
@@ -2100,6 +2194,7 @@ fn climb_test(
             } else {
                 // Well away, and told to forget the hunter so it stays there.
                 behaviour.ignoring_hunter_for = 600.0;
+                behaviour.leaving_tree = None;
                 tree.xz() + Vec2::new(-700.0, 0.0)
             };
             at.translation = Vec3::new(
@@ -2122,13 +2217,23 @@ fn climb_test(
         let usable = |at: Vec2| {
             field.height_at(at.x, at.y) > 3.0 && 1.0 - field.normal_at(at.x, at.y).y < 0.2
         };
-        let Some(tree) = trees.0.iter().copied().find(|tree| {
+        // And a clear view of the perch from where the Allosaurus starts:
+        // since 2026-12-07 trees block sight, and one in the way would leave
+        // it never knowing the hunter was there.
+        let in_view = |tree: &crate::world::foliage::TreeSpot| {
+            let start = tree.base.xz() + Vec2::new(35.0, 0.0);
+            let eye = Vec3::new(start.x, field.height_at(start.x, start.y) + 3.0, start.y);
+            let perch = tree.base + Vec3::Y * climb_params.perch_height;
+            !trees.hides(eye, perch, perception.tree_cover_margin, Some(tree.entity))
+        };
+        let Some(tree) = trees.spots.iter().copied().find(|tree| {
             let at = tree.base.xz();
             tree.height >= climb_params.min_tree_height()
                 && at.length() < 900.0
                 && usable(at)
                 && usable(at + Vec2::new(35.0, 0.0))
                 && usable(at + Vec2::new(-700.0, 0.0))
+                && in_view(tree)
         }) else {
             if now > 5.0 {
                 warn!("--climb-test: FAIL — no climbable tree with room around it");
@@ -2156,6 +2261,7 @@ fn climb_test(
     };
     let elapsed = now - state.started;
 
+    let mut make_noise = false;
     for (at, _, behaviour, species) in animals.iter() {
         let wanted = (species.name == "Tyrannosaurus") == (state.phase == 2);
         if !wanted {
@@ -2164,8 +2270,32 @@ fn climb_test(
         if behaviour.act == Act::Besiege {
             state.saw_besieged = true;
         }
-        if state.phase == 1 && behaviour.ignoring_hunter_for > 0.0 {
-            state.saw_give_up = true;
+        if state.phase == 1 {
+            let leaving = behaviour.leaving_tree.is_some();
+            if leaving && !state.saw_give_up {
+                state.saw_give_up = true;
+                info!("--climb-test: the Allosaurus gave up and is walking away");
+            }
+            // Walking off, back turned, still in earshot: shift on the trunk.
+            if leaving && !state.made_noise && behaviour.turning_away_for <= 0.0 {
+                make_noise = true;
+                state.made_noise = true;
+                info!(
+                    "--climb-test: hunter shifts on the trunk with the Allosaurus {:.1} m off",
+                    at.translation.xz().distance(tree.base.xz()),
+                );
+            }
+            if state.made_noise && !state.came_back && !leaving && !make_noise {
+                state.came_back = true;
+                info!(
+                    "--climb-test: it heard, and is coming back ({})",
+                    behaviour.act.name()
+                );
+            }
+            if state.came_back && leaving && !state.gave_up_again {
+                state.gave_up_again = true;
+                info!("--climb-test: it gave up a second time; the hunter keeps still");
+            }
         }
         if elapsed > state.reported + 5.0 {
             state.reported += 5.0;
@@ -2180,6 +2310,11 @@ fn climb_test(
                 climb.shaken_for,
             );
         }
+    }
+    if make_noise {
+        // Most of the way up again: a third of a second of climb noise, then
+        // the perch.
+        climb.state = ClimbState::Climbing { tree, t: 0.9 };
     }
     if climb.shaken_for > 0.0 {
         state.saw_shaking = true;
@@ -2196,16 +2331,25 @@ fn climb_test(
             .find(|(.., species)| species.name == "Allosaurus")
             .is_some_and(|(at, ..)| at.translation.xz().distance(tree.base.xz()) > 30.0);
         let bitten = vitals.health < state.health_at_start;
-        let done = state.saw_give_up && allosaurus_away;
-        if !done && !bitten && elapsed < CLIMB_TEST_SECONDS {
+        let done = state.gave_up_again && allosaurus_away;
+        if !done && !bitten && elapsed < CLIMB_TEST_FIRST_SECONDS {
             return;
         }
-        state.passed_first = state.saw_besieged && done && !bitten && climb.perched();
+        state.passed_first = state.saw_besieged
+            && state.saw_give_up
+            && state.made_noise
+            && state.came_back
+            && done
+            && !bitten
+            && climb.perched();
         info!(
             "--climb-test: Allosaurus — {} — came to the trunk: {}, bit the hunter: {bitten}, \
-             gave up and left: {done}, hunter still up: {}",
+             gave up: {}, heard the hunter and came back: {}, gave up again and left: {done}, \
+             hunter still up: {}",
             if state.passed_first { "PASS" } else { "FAIL" },
             state.saw_besieged,
+            state.saw_give_up,
+            state.made_noise && state.came_back,
             climb.perched(),
         );
         // Back up the tree if anything moved the hunter, then the next one.

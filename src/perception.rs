@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::creatures::{Creature, Species};
 use crate::player::Player;
+use crate::world::foliage::Trees;
 use crate::world::heightfield::{Heightfield, Surface, TerrainParams};
 use crate::world::wind::{Wind, WindParams, heading_vector};
 
@@ -91,6 +92,13 @@ pub struct PerceptionParams {
     /// "footsteps and rustling" tier, so a climb near an animal that has not
     /// noticed you is a gamble; sitting on the perch afterwards is silent.
     pub climb_noise: f32,
+    /// How much of a body around the eye a tree has to cover to hide it, in
+    /// metres added to the tree's own width. Andrew, 2026-12-07: "hiding
+    /// behind a tree should hide you from an animal." Sight is tested eye to
+    /// eye, a single line; this widens a 0.3 m palm trunk enough that
+    /// standing squarely behind one hides you, without making a sapling a
+    /// wall.
+    pub tree_cover_margin: f32,
 }
 
 impl Default for PerceptionParams {
@@ -106,6 +114,7 @@ impl Default for PerceptionParams {
             sight_step: 4.0,
             memory_seconds: 8.0,
             climb_noise: 20.0,
+            tree_cover_margin: 0.2,
         }
     }
 }
@@ -239,6 +248,9 @@ pub struct HunterSignals {
     pub treed: bool,
     /// The foot of that tree, when `treed`.
     pub tree_base: Vec2,
+    /// The tree the hunter is in — on the trunk or perched — which hides them
+    /// from nothing. Andrew, 2026-12-07: up a tree, a carnivore can see you.
+    pub in_tree: Option<Entity>,
     /// Previous frame's position, for the speed measurement.
     last_eye: Vec3,
 }
@@ -388,6 +400,7 @@ fn measure_hunter(
         ),
         treed: climb.perched(),
         tree_base: climb.tree().map_or(Vec2::ZERO, |tree| tree.base.xz()),
+        in_tree: climb.tree().map(|tree| tree.entity),
         last_eye: eye,
     };
 }
@@ -469,6 +482,7 @@ fn sense_hunter(
     perception: Res<PerceptionParams>,
     wind: Res<Wind>,
     field: Res<Heightfield>,
+    trees: Res<Trees>,
     mut creatures: Query<(&Transform, &Creature, &Species, &mut Senses)>,
 ) {
     let dt = time.delta_secs();
@@ -511,16 +525,18 @@ fn sense_hunter(
         let hears = signals.noise_radius > 0.0
             && distance <= signals.noise_radius * senses.hearing_sensitivity;
 
-        // Sight. In range, inside the cone of its facing, and with terrain not
-        // in the way.
+        // Sight. In range, inside the cone of its facing, and with neither
+        // terrain nor a tree in the way — the trees last, as the dearest test.
         let facing = heading_vector(creature.heading);
+        let animal_eye = transform.translation + Vec3::Y * eye_above_root;
         let sees = distance <= senses.sight_range
             && (bearing == Vec2::ZERO || bearing.dot(facing) >= cone_cosine)
-            && line_of_sight_clear(
-                &field,
-                transform.translation + Vec3::Y * eye_above_root,
+            && line_of_sight_clear(&field, animal_eye, signals.eye, perception.sight_step)
+            && !trees.hides(
+                animal_eye,
                 signals.eye,
-                perception.sight_step,
+                perception.tree_cover_margin,
+                signals.in_tree,
             );
 
         sensed.smells = smells;
@@ -583,11 +599,9 @@ pub fn scent_reaches(
 /// limit of what the terrain can represent: sampling finer than the grid
 /// spacing cannot find a hill that is not in the grid.
 ///
-/// **Terrain only.** Trees, ferns and boulders do not block sight yet, which
-/// is a real gap — DESIGN.md promises "cover and terrain genuinely hide the
-/// player" and this delivers half of it. Foliage occlusion means testing
-/// against 20,000 scattered entities rather than one grid, so it wants its own
-/// pass and probably a coarse occupancy grid baked at scatter time.
+/// **Terrain only** — the trees are [`Trees::hides`], tested after this
+/// because this is the cheaper of the two. Ferns and boulders still do not
+/// block sight.
 pub fn line_of_sight_clear(field: &Heightfield, from: Vec3, to: Vec3, step: f32) -> bool {
     let span = to.xz() - from.xz();
     let distance = span.length();

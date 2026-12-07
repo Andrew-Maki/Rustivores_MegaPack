@@ -82,6 +82,15 @@ pub struct Tree {
     pub planted: Quat,
 }
 
+/// What kind of tree, because they hide a hunter differently: a palm is a
+/// bare trunk with a crown far overhead, a conifer is a skirt of foliage from
+/// head height up with nothing below it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TreeKind {
+    Palm,
+    Conifer,
+}
+
 /// One climbable tree, as the player and the creatures need to know it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TreeSpot {
@@ -90,25 +99,135 @@ pub struct TreeSpot {
     /// Top of the tree above `base`.
     pub height: f32,
     pub entity: Entity,
+    pub kind: TreeKind,
+    /// The palm's trunk, or the conifer's lowest skirt, at its widest.
+    pub radius: f32,
 }
 
-/// Every tree on the island, rebuilt with it. A plain list: the player looks
-/// for the nearest one only when they press the climb key, and ten thousand
-/// distance checks once is nothing.
+impl TreeSpot {
+    /// How wide the tree is `up` metres above its base, or `None` where there
+    /// is nothing to hide behind. Read off the meshes in `plants.rs`: a palm
+    /// trunk tapers 0.30 to 0.18 of its base; a conifer is a trunk below its
+    /// lowest skirt and foliage narrowing to a point above it.
+    pub fn radius_at(&self, up: f32) -> Option<f32> {
+        if up < 0.0 || up > self.height {
+            return None;
+        }
+        let f = up / self.height.max(0.01);
+        Some(match self.kind {
+            TreeKind::Palm => self.radius * (1.0 - 0.4 * f),
+            TreeKind::Conifer if f >= CONIFER_SKIRT => {
+                self.radius * (1.0 - (f - CONIFER_SKIRT) / (1.0 - CONIFER_SKIRT))
+            }
+            TreeKind::Conifer => self.radius * plants::CONIFER_TRUNK,
+        })
+    }
+}
+
+/// Where a conifer's lowest skirt hangs, as a share of its height — the
+/// mesh's first layer at 0.22, drooping a little. Below it, only the trunk.
+const CONIFER_SKIRT: f32 = 0.18;
+
+/// Metres per side of a cell of the trees' spatial index.
+const CELL: f32 = 16.0;
+
+/// Every tree on the island, rebuilt with it, plus a coarse grid over them.
+///
+/// The list is enough for the player looking for the nearest tree once, when
+/// they press the climb key. Sight is the other thing: every animal, every
+/// frame, asking whether any of ten thousand trees stands between it and the
+/// hunter — which is what the grid is for.
 #[derive(Resource, Default)]
-pub struct Trees(pub Vec<TreeSpot>);
+pub struct Trees {
+    pub spots: Vec<TreeSpot>,
+    /// Indices into `spots` per cell, row-major from `WORLD_MIN`.
+    grid: Vec<Vec<u32>>,
+    cells: i32,
+}
 
 impl Trees {
     /// The nearest tree within `reach` of `at` that is tall enough to perch
     /// in at `perch` metres.
     pub fn climbable_near(&self, at: Vec2, reach: f32, min_height: f32) -> Option<TreeSpot> {
-        self.0
+        self.spots
             .iter()
             .filter(|tree| tree.height >= min_height)
             .map(|tree| (tree.base.xz().distance(at), tree))
             .filter(|(distance, _)| *distance <= reach)
             .min_by(|a, b| a.0.total_cmp(&b.0))
             .map(|(_, tree)| *tree)
+    }
+
+    /// Rebuild the grid from `spots`. Called once the scatter is done.
+    pub fn index(&mut self) {
+        self.cells = (WORLD_SIZE / CELL).ceil() as i32;
+        self.grid = vec![Vec::new(); (self.cells * self.cells) as usize];
+        for (i, tree) in self.spots.iter().enumerate() {
+            if let Some(cell) = self.cell_of(tree.base.xz()) {
+                self.grid[cell].push(i as u32);
+            }
+        }
+    }
+
+    fn cell_coords(&self, at: Vec2) -> (i32, i32) {
+        let c = (at - Vec2::splat(WORLD_MIN)) / CELL;
+        (c.x.floor() as i32, c.y.floor() as i32)
+    }
+
+    fn cell_of(&self, at: Vec2) -> Option<usize> {
+        let (i, j) = self.cell_coords(at);
+        (i >= 0 && j >= 0 && i < self.cells && j < self.cells)
+            .then(|| (j * self.cells + i) as usize)
+    }
+
+    /// Whether a tree stands between two eyes and hides one from the other.
+    ///
+    /// A tree blocks the line if it passes within the tree's width — plus
+    /// `margin`, for the body around the eye — at the height the line is at
+    /// as it passes. Only trees **between** the two ends count: one the
+    /// hunter is leaning on from the near side hides nothing, one they are
+    /// standing behind hides them. `except` is the tree the hunter is in,
+    /// which never hides them — DESIGN.md: up a tree, they can see you.
+    pub fn hides(&self, from: Vec3, to: Vec3, margin: f32, except: Option<Entity>) -> bool {
+        if self.grid.is_empty() {
+            return false;
+        }
+        let (a, b) = (from.xz(), to.xz());
+        let span = b - a;
+        let length_sq = span.length_squared();
+        if length_sq < 1e-4 {
+            return false;
+        }
+        // Every cell the segment's box touches, widened by one for trees
+        // whose base is in the next cell but whose skirt reaches over.
+        let (lo_i, lo_j) = self.cell_coords(a.min(b));
+        let (hi_i, hi_j) = self.cell_coords(a.max(b));
+        for j in (lo_j - 1).max(0)..=(hi_j + 1).min(self.cells - 1) {
+            for i in (lo_i - 1).max(0)..=(hi_i + 1).min(self.cells - 1) {
+                for &index in &self.grid[(j * self.cells + i) as usize] {
+                    let tree = &self.spots[index as usize];
+                    if Some(tree.entity) == except {
+                        continue;
+                    }
+                    let centre = tree.base.xz();
+                    let t = (centre - a).dot(span) / length_sq;
+                    // Strictly between, with a little room at each end so a
+                    // tree right at an eye is judged by which side it is on.
+                    if t <= 0.0 || t >= 1.0 {
+                        continue;
+                    }
+                    let closest = a + span * t;
+                    let up = from.y + (to.y - from.y) * t - tree.base.y;
+                    let Some(radius) = tree.radius_at(up) else {
+                        continue;
+                    };
+                    if closest.distance(centre) < radius + margin {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 }
 
@@ -197,7 +316,8 @@ pub(super) fn scatter(
         ..default()
     });
     let needles = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.13, 0.27, 0.15),
+        // White: the conifer mesh paints its own needles and bark.
+        base_color: Color::WHITE,
         perceptual_roughness: 0.85,
         double_sided: true,
         cull_mode: None,
@@ -288,6 +408,8 @@ pub(super) fn scatter(
                     base: ground,
                     height: variant.top.y * scale,
                     entity: trunk,
+                    kind: TreeKind::Palm,
+                    radius: 0.30 * scale,
                 });
                 stats.palms += 1;
             } else {
@@ -310,6 +432,8 @@ pub(super) fn scatter(
                     base: ground,
                     height: CONIFER_SIZES[variant].0 * scale,
                     entity: trunk,
+                    kind: TreeKind::Conifer,
+                    radius: CONIFER_SIZES[variant].1 * scale,
                 });
                 stats.conifers += 1;
             }
@@ -430,4 +554,83 @@ pub(super) fn candidate(
     }
 
     Some((x, z, field.height_at(x, z)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn island_of(kind: TreeKind, radius: f32, height: f32) -> Trees {
+        let mut trees = Trees {
+            spots: vec![TreeSpot {
+                base: Vec3::new(100.0, 10.0, 50.0),
+                height,
+                entity: Entity::PLACEHOLDER,
+                kind,
+                radius,
+            }],
+            ..default()
+        };
+        trees.index();
+        trees
+    }
+
+    /// Andrew, 2026-12-07: "hiding behind a tree should hide you from an
+    /// animal." Standing behind a palm hides the hunter; leaning on it from
+    /// the animal's side does not; and the tree the hunter has climbed hides
+    /// them from nothing.
+    #[test]
+    fn a_trunk_hides_whoever_stands_behind_it() {
+        let trees = island_of(TreeKind::Palm, 0.3, 10.0);
+        let animal = Vec3::new(70.0, 13.0, 50.0);
+        let behind = Vec3::new(100.6, 11.7, 50.1);
+        let in_front = Vec3::new(99.4, 11.7, 50.1);
+        let beside = Vec3::new(100.0, 11.7, 53.0);
+
+        assert!(
+            trees.hides(animal, behind, 0.2, None),
+            "behind the trunk and still seen"
+        );
+        assert!(
+            !trees.hides(animal, in_front, 0.2, None),
+            "hidden by a trunk at your back"
+        );
+        assert!(
+            !trees.hides(animal, beside, 0.2, None),
+            "hidden by a trunk 3 m to one side"
+        );
+
+        let perched = Vec3::new(100.6, 16.0, 50.0);
+        assert!(
+            !trees.hides(animal, perched, 0.2, Some(Entity::PLACEHOLDER)),
+            "up a tree, a carnivore can see you — the tree you are in is no cover",
+        );
+    }
+
+    /// A conifer hides you behind its trunk, and from head height up with its
+    /// foliage — but not under the skirt beside the trunk, where the mesh
+    /// draws nothing. Cover has to be what the player can see is cover.
+    #[test]
+    fn a_conifer_hides_with_its_trunk_and_foliage_and_not_beside_them() {
+        let trees = island_of(TreeKind::Conifer, 3.0, 12.0);
+        let hunter = Vec3::new(130.0, 11.7, 50.0);
+        // Lines passing the trunk 1 m off the ground: straight through it,
+        // and 1.5 m to one side of it, under the skirt.
+        let through_trunk = Vec3::new(70.0, 10.3, 50.0);
+        let beside_trunk = Vec3::new(70.0, 10.3, 53.0);
+        // And one passing it 5 m up, through the foliage.
+        let high = Vec3::new(70.0, 18.3, 50.0);
+        assert!(
+            trees.hides(through_trunk, hunter, 0.2, None),
+            "seen through a trunk"
+        );
+        assert!(
+            !trees.hides(beside_trunk, hunter, 0.2, None),
+            "hidden by empty air under a skirt"
+        );
+        assert!(
+            trees.hides(high, hunter, 0.2, None),
+            "seen straight through a conifer's foliage"
+        );
+    }
 }

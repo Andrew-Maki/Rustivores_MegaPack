@@ -175,8 +175,9 @@ fn build_world(
         &terrain_params,
         &foliage_params,
         drop_zone.0,
-        &mut trees.0,
+        &mut trees.spots,
     );
+    trees.index();
     *hazard = volcano::spawn_lava(
         &mut commands,
         &mut meshes,

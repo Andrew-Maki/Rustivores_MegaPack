@@ -1060,7 +1060,14 @@ fn panel_ui(
                     );
 
                     ui.add_space(4.0);
-                    ui.label("sight lines are blocked by terrain only; foliage is not cover yet");
+                    ui.label("sight lines are blocked by terrain and trees; ferns and rocks are not cover");
+                    slide(
+                        ui,
+                        &mut senses.tree_cover_margin,
+                        0.0..=2.0,
+                        "a tree hides you within",
+                        " m of its edge",
+                    );
                     slide(
                         ui,
                         &mut senses.sight_step,
@@ -1531,7 +1538,14 @@ fn panel_ui(
                         ui,
                         &mut acts.bored_seconds,
                         1.0..=600.0,
-                        "and ignores the hunter for",
+                        "then walks away for",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut acts.turn_away_seconds,
+                        0.0..=15.0,
+                        "deaf to the hunter while turning away",
                         " s",
                     );
 

@@ -433,6 +433,18 @@ pub struct Behaviour {
     /// animal behaves as though it had never noticed them — which is how a
     /// tree ends a chase rather than merely pausing it.
     pub ignoring_hunter_for: f32,
+    /// Walking away from the hunter's tree after giving up on it, and from
+    /// where. Andrew, 2026-12-07: "after two minutes they will start to wander
+    /// away. but if they see, smell or hear you before they are out of range
+    /// .. they are coming back." So unlike a plain [`Self::ignoring_hunter_for`]
+    /// — which the self-tests also use to park animals out of the way — this
+    /// one is cancelled by any real detection once it has turned its back.
+    pub leaving_tree: Option<Vec2>,
+    /// Seconds left of turning away from the trunk, during which what it
+    /// senses does not call it back — it was looking straight at the hunter a
+    /// moment ago, and without this it would give up and come back in the
+    /// same frame.
+    pub turning_away_for: f32,
     /// A single step somewhere, then back to normal life: the gunfire rule.
     /// See [`Errand`].
     pub errand: Option<Errand>,
@@ -649,6 +661,8 @@ impl Behaviour {
             fled_from: None,
             besieged_for: 0.0,
             ignoring_hunter_for: 0.0,
+            leaving_tree: None,
+            turning_away_for: 0.0,
             errand: None,
             darts: 0,
             dart_onset_left: 0.0,
@@ -869,12 +883,17 @@ pub struct BehaviourParams {
     /// from — does not.
     pub shake_length: f32,
     /// How long an animal that cannot shake the tree waits under it before
-    /// losing interest. Without this a tree is a prison: the player is safe
-    /// for ever and can never come down.
+    /// giving up and walking away. Andrew, 2026-12-07: two minutes. Without
+    /// this a tree is a prison: the player is safe for ever and can never
+    /// come down.
     pub give_up_seconds: f32,
-    /// And how long it then ignores the hunter for — long enough to wander
-    /// well away, so that climbing down is a real choice and not a trap.
+    /// And how long it then walks away for — long enough to get well clear,
+    /// so that climbing down is a real choice and not a trap. Any sight,
+    /// scent or sound of the hunter on the way calls it back.
     pub bored_seconds: f32,
+    /// Seconds after giving up during which what it senses does not yet call
+    /// it back: the time to turn its back on the tree.
+    pub turn_away_seconds: f32,
 
     // --- Gunfire, and darts ---
     /// How far a shot is heard. DESIGN.md: 300 m, the loudest thing on the
@@ -959,8 +978,9 @@ impl Default for BehaviourParams {
             settle_seconds: 45.0,
             besiege_distance: 6.0,
             shake_length: 12.0,
-            give_up_seconds: 25.0,
+            give_up_seconds: 120.0,
             bored_seconds: 60.0,
+            turn_away_seconds: 3.0,
             gunfire_radius: 300.0,
             gunfire_pull: 30.0,
             gunfire_push_min: 50.0,
@@ -1126,12 +1146,35 @@ pub fn decide_and_move(
         // shake. It behaves as though it had never noticed them — unless they
         // come down and walk up to it, which is too close to ignore.
         behaviour.ignoring_hunter_for = (behaviour.ignoring_hunter_for - dt).max(0.0);
+        behaviour.turning_away_for = (behaviour.turning_away_for - dt).max(0.0);
         if behaviour.ignoring_hunter_for > 0.0
             && signals.present
             && !signals.treed
             && here.distance(signals.eye.xz()) < params.threaten_distance
         {
             behaviour.ignoring_hunter_for = 0.0;
+        }
+        // Walking away from the tree, and Andrew's rule for it: anything it
+        // sees, smells or hears of the hunter before it is out of range brings
+        // it back. Its back is to the tree, so sight rarely does it; the wind
+        // and a careless climb down are what give the hunter away.
+        if behaviour.leaving_tree.is_some() && behaviour.turning_away_for <= 0.0 && senses.detects()
+        {
+            info!(
+                "A {} {} the hunter on its way from the tree, and comes back",
+                species.name,
+                if senses.sees {
+                    "sees"
+                } else if senses.smells {
+                    "smells"
+                } else {
+                    "hears"
+                },
+            );
+            behaviour.ignoring_hunter_for = 0.0;
+        }
+        if behaviour.ignoring_hunter_for <= 0.0 {
+            behaviour.leaving_tree = None;
         }
         let blind = Senses::default();
         let absent = HunterSignals::default();
@@ -1141,7 +1184,7 @@ pub fn decide_and_move(
             (senses, &*signals)
         };
 
-        let (act, goal) = choose(
+        let (mut act, mut goal) = choose(
             &params,
             &me,
             species.temperament,
@@ -1153,6 +1196,15 @@ pub fn decide_and_move(
             health.fraction(),
             escapes,
         );
+
+        // On its way from the tree: walking away from it, unhurried, unless
+        // something more pressing than an ordinary day has come up.
+        if let Some(tree) = behaviour.leaving_tree
+            && matches!(act, Act::Idle | Act::Return | Act::Regroup | Act::Graze)
+        {
+            act = Act::Withdraw;
+            goal = Goal::Avoid(tree);
+        }
 
         // Waiting under a tree. One that can shake it keeps at it; one that
         // cannot gives up, which is what makes a tree an escape and not a
@@ -1168,6 +1220,8 @@ pub fn decide_and_move(
                 );
                 behaviour.besieged_for = 0.0;
                 behaviour.ignoring_hunter_for = params.bored_seconds;
+                behaviour.leaving_tree = Some(signals.tree_base);
+                behaviour.turning_away_for = params.turn_away_seconds;
                 behaviour.warned = false;
             }
         } else {

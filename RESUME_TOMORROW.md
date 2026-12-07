@@ -20,17 +20,30 @@ item queued behind them landed, plus one Andrew asked for on the day:
 - **Two skin patterns** (`3485f10`), Andrew's request with two chameleon
   photographs: carnivores orange-red with a broken teal flank stripe,
   herbivores green with orange patches. `creatures/skin.rs`. Tubes went from
-  6 sides to 12 to carry it. Known cosmetic nits, not chased: the carnivore
-  orange reads a little maroon in shade, and a thin light line shows where
-  tail segments join (the end caps).
+  6 sides to 12 to carry it. A thin light line shows where tail segments
+  join (the end caps) — Andrew: fine for MVP.
 - **Climbing makes noise** (`c4905e9`): 20 m on the trunk, silent on the
   perch, `PerceptionParams::climb_noise`.
+- **Trees are cover, and the treed rule revised** (Andrew's three asks, one
+  commit after `2aba9fe`):
+  - `Trees::hides` in `world/foliage.rs` — a 16 m grid over every tree,
+    tested after terrain in `sense_hunter`. The tree the hunter is in never
+    hides them (`HunterSignals::in_tree`). Conifers got a drawn trunk, painted
+    per vertex so it costs no entity. `--perception-test` now has six
+    placements, two of them behind and beside a real tree.
+  - Treed: waits **120 s**, then `Behaviour::leaving_tree` — walks away
+    (`Withdraw` from the trunk) and **any sight, scent or sound brings it
+    back**, after a 3 s `turn_away_seconds`. `--climb-test` proves it: the
+    hunter shifts on the trunk, the Allosaurus hears and returns, gives up a
+    second time, leaves. The test pins the wind from the east so scent does
+    not decide it.
+  - Carnivore skin brighter. **The real cause of the maroon** was the scale
+    texture being stored `Rgba8UnormSrgb`: brightness multipliers decoded as
+    colour, halving the hide. Now `Rgba8Unorm`, plus brighter colours and a
+    narrower teal stripe (its blend into orange was brown).
 
-**Pick up here.** Nothing is queued from the small list. Candidates, none yet
-chosen by Andrew: **trees blocking sight** (the other half of the old climbing
-note — foliage is still not cover), the tail-joint line and the maroon cast on
-the carnivore skin, and whatever M3 has left in section 6. Ask before
-pushing; nothing from 2026-12-07 has been pushed.
+**Pick up here.** Nothing queued. Candidates, none chosen by Andrew: ferns and
+boulders as cover, and whatever M3 has left in section 6. Ask before pushing.
 
 Before that, **2026-12-04**. Seven things landed, and with them **a hunt is
 now playable from drop to departure**:
@@ -223,9 +236,9 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**100** tests as of 2026-12-07 — the newest on teeth and gape, a wading
+**102** tests as of 2026-12-07 — the newest on teeth and gape, a wading
 predator taking the lake and never the sea, the skin texture tiling and the
-carnivore's stripe, and a climb being heard. The breakdown below is as of
+carnivore's stripe, a climb being heard, and a trunk and a conifer hiding the hunter. The breakdown below is as of
 2026-12-04, when there were 96 —
 the two newest then on the minimap's compass and its water colour —
 9 on island generation and its coast field, 13 on the creature's
@@ -772,13 +785,16 @@ built". What matters for picking it up:
 - **Losing interest is `Behaviour::ignoring_hunter_for`**: while it runs, the
   animal is handed blank senses and an absent hunter, so every rule behaves as
   if it never noticed. Cancelled if the hunter comes down and walks within
-  the warning distance.
-- **`--climb-test`** runs an Allosaurus (comes, waits, gives up, leaves) then a
+  the warning distance — and, since 2026-12-07, when it was set by giving up
+  on a tree (`leaving_tree`), by any real detection after the turn-away.
+  Self-tests also set it to park animals; those are not called back.
+- **`--climb-test`** runs an Allosaurus (comes, waits, gives up, hears the
+  hunter shift on the trunk, comes back, gives up again, leaves) then a
   Tyrannosaurus (comes, shakes, tree sways, hunter falls) on one tree, with
   the wait cut to 10 s.
 - **Climbing makes noise since 2026-12-07** — 20 m on the trunk, nothing on
-  the perch (`noise_radius` in `perception.rs`). **Still not built:** trees
-  do not block sight.
+  the perch (`noise_radius` in `perception.rs`). **Trees block sight** since
+  the same day (`Trees::hides`).
 
 ### Weapons
 

@@ -106,25 +106,30 @@ impl Skin {
 
         let rgb = match self.pattern {
             Pattern::Carnivore => {
-                // Brighter than life on purpose: the first screenshot of the
-                // photograph's colours came out maroon under the island light.
-                let orange = srgb(0.95, 0.42, 0.10);
-                let rust = srgb(0.66, 0.20, 0.06);
-                let belly = srgb(0.96, 0.62, 0.26);
+                // Brighter than life on purpose: the photograph's colours came
+                // out maroon under the island light, and Andrew asked on
+                // 2026-12-07 for "more orange or brighter red". So the darkest
+                // thing on a carnivore is now a strong red, not a brown.
+                let orange = srgb(1.0, 0.52, 0.10);
+                let rust = srgb(1.0, 0.30, 0.10);
+                let belly = srgb(1.0, 0.72, 0.34);
                 let teal = srgb(0.30, 0.88, 0.88);
-                let ash = srgb(0.46, 0.42, 0.38);
-                let mut c = orange.lerp(srgb(0.86, 0.30, 0.08), roll(1));
+                let ash = srgb(0.62, 0.52, 0.42);
+                let mut c = orange.lerp(srgb(1.0, 0.40, 0.08), roll(1));
                 if up > 0.5 {
-                    c = c.lerp(rust, 0.55);
+                    c = c.lerp(rust, 0.45);
                 } else if up < -0.5 {
                     c = c.lerp(belly, 0.6);
                 }
-                // The stripe: three vertices deep on each flank (one was a
-                // hairline), broken along its length into turquoise runs and
-                // grey-brown gaps the way the photograph's is. The gaps are
-                // decided per ring and side of the body, not per vertex, so a
-                // gap is a gap rather than speckle.
-                if region.carries_the_stripe() && flank > 0.8 {
+                // The stripe: one vertex row on each flank, which the 12-sided
+                // tube blends out over 30° either way into a band. Three rows
+                // deep covered half of the side view in teal, and its blend
+                // into the orange was the muddy brown that read as maroon.
+                // Broken along its length into turquoise runs and grey-brown
+                // gaps the way the photograph's is. The gaps are decided per
+                // ring and side of the body, not per vertex, so a gap is a gap
+                // rather than speckle.
+                if region.carries_the_stripe() && flank > 0.95 {
                     let left = u32::from(angle.cos() > 0.0);
                     let gap = unit(hash3(region.seed() * 31 + 7, ring as u32, left)) < 0.25;
                     c = if gap {
@@ -134,7 +139,7 @@ impl Skin {
                     };
                 }
                 if matches!(region, Region::Limb | Region::Foot) {
-                    c = c.lerp(rust, 0.30);
+                    c = c.lerp(rust, 0.20);
                 }
                 c
             }
@@ -274,7 +279,11 @@ pub fn scale_texture(pattern: Pattern) -> Image {
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
-        TextureFormat::Rgba8UnormSrgb,
+        // Linear, not sRGB: these are brightness multipliers on the painted
+        // colour, not colours. Stored as sRGB, a bead's 0.86 decoded to 0.71
+        // and a gap's 0.42 to 0.15, which halved the whole hide and was most
+        // of why the carnivore's orange read as maroon.
+        TextureFormat::Rgba8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
     image.data = Some(data);
