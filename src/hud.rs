@@ -228,7 +228,7 @@ fn update_hud(
     };
     out.push_str(&format!(
         "{}   {:<16} {ready}   kills {}   captures {}\n",
-        hunt.kind.name(),
+        hunt.name(),
         weapon.name(),
         armoury.kills,
         armoury.captures,
@@ -240,16 +240,13 @@ fn update_hud(
         out.push('\n');
     }
 
-    // The hunt itself: what is being hunted, how the pickup is going, and the
-    // last thing the island said. The quarry stays on screen because the
-    // reassignment messages only make sense beside it.
-    if let Some(name) = &session.quarry {
-        out.push_str(&format!(
-            "quarry: {name} — {} on the island\n",
-            session.quarry_alive.unwrap_or(0)
-        ));
-    } else if session.survival_run {
-        out.push_str("no quarry left — get to the obelisk\n");
+    // The hunt itself: what is on the island that matters to this hunt, how
+    // the pickup is going, and the last thing the island said. The quarry
+    // stays on screen because the reassignment messages only make sense
+    // beside it. See `session::island_lines` for what each hunt shows.
+    for line in crate::session::island_lines(&session, hunt.kind, hunt.open()) {
+        out.push_str(&line);
+        out.push('\n');
     }
     match session.extraction {
         Extraction::Idle => {}

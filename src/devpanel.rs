@@ -1960,6 +1960,9 @@ fn panel_ui(
                             movement.hunt.kind = kind;
                         }
                     }
+                    if movement.hunt.kind == crate::weapons::HuntType::Trophy {
+                        ui.checkbox(&mut movement.hunt.any_animal, "any animal");
+                    }
                 });
                 ui.horizontal(|ui| {
                     ui.label("rifle");

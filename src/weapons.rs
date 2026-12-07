@@ -108,6 +108,12 @@ pub struct Gun {
 pub struct Hunt {
     pub kind: HuntType,
     pub rifle: Rifle,
+    /// A trophy hunt for **"any animal"** rather than a named species.
+    /// DESIGN.md: the first capture of anything counts, the player may take
+    /// as many as they like, and it **pays no trophies** — it is the free
+    /// hunt, played with the armoury already owned. Meaningless on a
+    /// survival hunt.
+    pub any_animal: bool,
 }
 
 impl Hunt {
@@ -118,6 +124,30 @@ impl Hunt {
             (HuntType::Survival, Rifle::SemiAuto) => Weapon::SemiAuto,
             (HuntType::Survival, Rifle::Double) => Weapon::DoubleRifle,
         }
+    }
+
+    /// Whether this is a trophy hunt for whatever turns up.
+    pub fn open(&self) -> bool {
+        self.kind == HuntType::Trophy && self.any_animal
+    }
+
+    /// The hunt as the player would say it.
+    pub fn name(&self) -> &'static str {
+        if self.open() {
+            "trophy hunt, any animal"
+        } else {
+            self.kind.name()
+        }
+    }
+
+    /// `Tab`, for development until the lodge chooses: survival, then a named
+    /// trophy hunt, then an open one, then round again.
+    pub fn cycle(&mut self) {
+        (self.kind, self.any_animal) = match (self.kind, self.any_animal) {
+            (HuntType::Survival, _) => (HuntType::Trophy, false),
+            (HuntType::Trophy, false) => (HuntType::Trophy, true),
+            (HuntType::Trophy, true) => (HuntType::Survival, false),
+        };
     }
 }
 
@@ -400,7 +430,7 @@ impl Plugin for WeaponsPlugin {
                 .any(|pair| pair[0] == name && pair[1] == value)
         };
         app.insert_resource(Hunt {
-            kind: if flag("--hunt", "trophy") {
+            kind: if flag("--hunt", "trophy") || flag("--hunt", "any") {
                 HuntType::Trophy
             } else {
                 HuntType::Survival
@@ -410,6 +440,7 @@ impl Plugin for WeaponsPlugin {
             } else {
                 Rifle::SemiAuto
             },
+            any_animal: flag("--hunt", "any"),
         })
         .init_resource::<WeaponParams>()
         .init_resource::<Armoury>()
@@ -453,15 +484,8 @@ fn pull_trigger(
 ) {
     let (player, hunter) = *player;
     if !focus.keyboard && keys.just_pressed(KeyCode::Tab) {
-        hunt.kind = match hunt.kind {
-            HuntType::Trophy => HuntType::Survival,
-            HuntType::Survival => HuntType::Trophy,
-        };
-        info!(
-            "Switched to a {} — {}",
-            hunt.kind.name(),
-            hunt.weapon().name()
-        );
+        hunt.cycle();
+        info!("Switched to a {} — {}", hunt.name(), hunt.weapon().name());
     }
     // Only with the mouse captured: a free cursor is a cursor on the dev
     // panel, and clicking a slider must not shoot a Stegosaurus. Nor while
@@ -758,22 +782,58 @@ mod tests {
     #[test]
     fn a_trophy_hunt_carries_no_lethal_weapon() {
         for rifle in [Rifle::SemiAuto, Rifle::Double] {
-            let trophy = Hunt {
-                kind: HuntType::Trophy,
-                rifle,
-            };
-            assert_eq!(trophy.weapon(), Weapon::Tranquiliser);
+            for any_animal in [false, true] {
+                let trophy = Hunt {
+                    kind: HuntType::Trophy,
+                    rifle,
+                    any_animal,
+                };
+                assert_eq!(trophy.weapon(), Weapon::Tranquiliser);
+            }
         }
         let semi = Hunt {
             kind: HuntType::Survival,
             rifle: Rifle::SemiAuto,
+            ..default()
         };
         let double = Hunt {
             kind: HuntType::Survival,
             rifle: Rifle::Double,
+            ..default()
         };
         assert_eq!(semi.weapon(), Weapon::SemiAuto);
         assert_eq!(double.weapon(), Weapon::DoubleRifle);
+    }
+
+    /// `Tab` visits all three hunts and comes back: survival, a named trophy
+    /// hunt, an open one. "Any animal" is a trophy hunt — it carries the
+    /// dart — and never leaks into a survival hunt.
+    #[test]
+    fn tab_visits_every_hunt_and_any_animal_is_a_trophy_hunt() {
+        let mut hunt = Hunt::default();
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            seen.push((hunt.kind, hunt.open()));
+            hunt.cycle();
+        }
+        assert_eq!(
+            seen,
+            [
+                (HuntType::Survival, false),
+                (HuntType::Trophy, false),
+                (HuntType::Trophy, true),
+            ]
+        );
+        assert_eq!((hunt.kind, hunt.open()), (HuntType::Survival, false));
+        let stray = Hunt {
+            kind: HuntType::Survival,
+            any_animal: true,
+            ..default()
+        };
+        assert!(
+            !stray.open(),
+            "a survival hunt is never an open trophy hunt"
+        );
     }
 
     /// Andrew's three guns, 2026-12-04. The double rifle: two rounds at three

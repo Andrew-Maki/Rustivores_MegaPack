@@ -3181,6 +3181,79 @@ fn session_test(
                     "no finish prompt on capturing the quarry".into(),
                 );
             }
+            if session.trophies != 1 {
+                fail(
+                    &mut state,
+                    format!("a named capture paid {} trophies, not 1", session.trophies),
+                );
+            }
+            // Now the same island as an "any animal" hunt.
+            hunt.any_animal = true;
+            session.message = None;
+            session.prompt_for = 0.0;
+            state.step = 5;
+            state.started = now;
+            info!("--session-test: 2b — any animal; one killed, then anything captured");
+        }
+        (1, 5) => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let mut standing = animals.iter().map(|(entity, ..)| entity);
+            let (Some(killed), Some(darted)) = (standing.next(), standing.next()) else {
+                fail(&mut state, "too few animals left for the open hunt".into());
+                hunt.any_animal = false;
+                state.phase = 2;
+                state.step = 0;
+                return;
+            };
+            fell(
+                &mut commands,
+                killed,
+                Body {
+                    captured: false,
+                    claimed: true,
+                },
+            );
+            fell(
+                &mut commands,
+                darted,
+                Body {
+                    captured: true,
+                    claimed: true,
+                },
+            );
+            state.step = 6;
+            state.started = now;
+        }
+        (1, 6) => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let said = |what: &str| {
+                session
+                    .message
+                    .as_ref()
+                    .is_some_and(|(text, _)| text.contains(what))
+            };
+            let pass = said("CAPTURED — a")
+                && !said("QUARRY")
+                && !said("Main Quarry")
+                && session.prompt_for > 0.0
+                && session.quarry.is_none()
+                && session.trophies == 1;
+            info!(
+                "--session-test: 2b — {} — capture of anything offered the finish: {}, no \
+                 quarry or reassignment: {}, trophies still {} (any animal pays nothing)",
+                if pass { "PASS" } else { "FAIL" },
+                session.prompt_for > 0.0,
+                session.quarry.is_none() && !said("Main Quarry"),
+                session.trophies,
+            );
+            if !pass {
+                fail(&mut state, "the any-animal rules did not hold".into());
+            }
+            hunt.any_animal = false;
             state.phase = 2;
             state.step = 0;
             state.started = now;

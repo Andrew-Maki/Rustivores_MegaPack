@@ -298,6 +298,7 @@ cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see th
 cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
 cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle
+cargo run -- --hunt any        # a trophy hunt for "any animal": whole roster on the HUD
 cargo run -- --rifle double    # the double rifle for a survival hunt
 cargo run -- --shot --radar    # radar assist on for this run only, not saved
 cargo run -- --shot --view-volcano --map island  # start in the whole-island map

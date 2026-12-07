@@ -129,6 +129,83 @@ pub struct Session {
     pub sea_armed: bool,
     /// Rolls made, for seeding the next one.
     pub sea_rolls: u32,
+    /// What the island holds, species by species, in roster order — the one
+    /// count the HUD and the summary read. Refreshed every frame.
+    pub census: Vec<Census>,
+    /// Captures that **pay**: the named quarry only. DESIGN.md: "only a
+    /// named-species trophy hunt pays"; an "any animal" capture is a capture
+    /// and nothing more.
+    pub trophies: usize,
+}
+
+/// One species on the island, as the hunter's survey has it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Census {
+    pub name: String,
+    pub alive: usize,
+    pub captured: usize,
+    pub dangerous: bool,
+}
+
+/// Each species with its count, `Name 3, Name 1`.
+fn listed<'a>(census: impl Iterator<Item = &'a Census>) -> String {
+    census
+        .map(|it| format!("{} {}", it.name, it.alive))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// What the HUD says about the island, which differs by hunt — DESIGN.md,
+/// "What the HUD shows": *the HUD carries what the player has a decision to
+/// make about, and nothing else.*
+///
+/// * **"Any animal":** the whole roster, the dangerous ones marked, because
+///   choosing the quarry is the task. Captures are on the weapon line.
+/// * **A named trophy hunt:** the quarry and what can kill you. The harmless
+///   rest of the roster is not information once the choice is made.
+/// * **Hunt and survive:** what can kill you, which is also what is left
+///   between the hunter and the end of the hunt.
+///
+/// Never positions. That is the radar's job, and only when asked for.
+pub fn island_lines(session: &Session, kind: HuntType, open: bool) -> Vec<String> {
+    let danger: Vec<&Census> = session
+        .census
+        .iter()
+        .filter(|it| it.dangerous && it.alive > 0)
+        .collect();
+    let danger_line = if danger.is_empty() {
+        "nothing dangerous left alive".to_string()
+    } else {
+        format!("DANGER  {}", listed(danger.iter().copied()))
+    };
+    let mut lines = Vec::new();
+    match (kind, open) {
+        (HuntType::Trophy, true) => {
+            let harmless: Vec<&Census> = session
+                .census
+                .iter()
+                .filter(|it| !it.dangerous && it.alive > 0)
+                .collect();
+            lines.push("any animal: take whatever you like — pays no trophies".into());
+            lines.push(danger_line);
+            if !harmless.is_empty() {
+                lines.push(format!("harmless  {}", listed(harmless.iter().copied())));
+            }
+        }
+        (HuntType::Trophy, false) => {
+            if let Some(name) = &session.quarry {
+                lines.push(format!(
+                    "quarry: {name} — {} on the island",
+                    session.quarry_alive.unwrap_or(0)
+                ));
+            } else if session.survival_run {
+                lines.push("no quarry left — get to the obelisk".into());
+            }
+            lines.push(danger_line);
+        }
+        (HuntType::Survival, _) => lines.push(danger_line),
+    }
+    lines
 }
 
 impl Session {
@@ -269,6 +346,27 @@ fn follow_the_quarry(
     }
     session.elapsed += dt;
 
+    // The survey, whatever the hunt: every species the roster put on the
+    // island, how many are still standing and how many have been darted.
+    let census: Vec<Census> = roster
+        .roster
+        .iter()
+        .filter(|it| it.count > 0)
+        .map(|it| {
+            let name = it.species.name.clone();
+            Census {
+                alive: living.iter().filter(|s| s.name == name).count(),
+                captured: bodies
+                    .iter()
+                    .filter(|(s, body)| s.name == name && body.captured)
+                    .count(),
+                dangerous: it.species.temperament == Temperament::Dangerous,
+                name,
+            }
+        })
+        .collect();
+    let before = std::mem::replace(&mut session.census, census);
+
     if hunt.kind != HuntType::Trophy {
         // A survival hunt has no quarry — including one switched to from a
         // trophy hunt, which the first version left showing a stale one.
@@ -276,6 +374,48 @@ fn follow_the_quarry(
         session.quarry_alive = None;
         return;
     }
+
+    if hunt.open() {
+        // "Any animal": no quarry to name, lose or reassign — DESIGN.md, so
+        // neither reassignment message applies — and the first capture of
+        // anything counts. Pays nothing; see `Session::trophies`.
+        session.quarry = None;
+        session.quarry_alive = None;
+        let taken = session.census.iter().find(|now| {
+            before
+                .iter()
+                .find(|was| was.name == now.name)
+                .is_some_and(|was| now.captured > was.captured)
+        });
+        if let Some(taken) = taken {
+            let name = taken.name.clone();
+            session.say(format!(
+                "CAPTURED — a {name}. F to finish the hunt here, or keep hunting, or walk to \
+                 the obelisk."
+            ));
+            session.prompt_for = 12.0;
+        }
+        let anything_left = session.census.iter().any(|it| it.alive > 0);
+        let anything_taken = session.census.iter().any(|it| it.captured > 0);
+        if !before.is_empty() && !anything_left && !anything_taken && !session.survival_run {
+            session.say("No trophies available .. survival mode now");
+            session.survival_run = true;
+        }
+    } else {
+        named_quarry(&mut session, &living, &bodies);
+    }
+
+    if session.prompt_for > 0.0 && !focus.keyboard && keys.just_pressed(KeyCode::KeyF) {
+        session.ending = Some(Ending::Finished);
+    }
+}
+
+/// A named trophy hunt: choose the species, announce it, and watch it.
+fn named_quarry(
+    session: &mut Session,
+    living: &Query<&Species, With<Creature>>,
+    bodies: &Query<(&Species, &Body)>,
+) {
     if session.survival_run {
         return;
     }
@@ -284,18 +424,17 @@ fn follow_the_quarry(
     // those actually on the island. Andrew: "random species, tell the hunter
     // what it is."
     if session.quarry.is_none() {
-        let present: Vec<&str> = roster
-            .roster
+        let present: Vec<String> = session
+            .census
             .iter()
-            .filter(|it| it.count > 0)
-            .map(|it| it.species.name.as_str())
-            .filter(|name| living.iter().any(|it| it.name == *name))
+            .filter(|it| it.alive > 0)
+            .map(|it| it.name.clone())
             .collect();
         if present.is_empty() {
             return;
         }
         let pick = (unit(hash3(clock_seed(), 0x0A44_7777, 1)) * present.len() as f32) as usize;
-        let name = present[pick.min(present.len() - 1)].to_string();
+        let name = present[pick.min(present.len() - 1)].clone();
         let count = living.iter().filter(|it| it.name == name).count();
         session.say(format!(
             "Your quarry is the {name}. {count} on the island — tranquilise one."
@@ -316,6 +455,7 @@ fn follow_the_quarry(
         .count();
 
     if captured > session.quarry_captured {
+        session.trophies += captured - session.quarry_captured;
         session.say(format!(
             "QUARRY CAPTURED — a {name}. F to finish the hunt here, or keep hunting, \
              or walk to the obelisk."
@@ -334,10 +474,6 @@ fn follow_the_quarry(
     }
     session.quarry_alive = Some(alive);
     session.quarry_captured = captured;
-
-    if session.prompt_for > 0.0 && !focus.keyboard && keys.just_pressed(KeyCode::KeyF) {
-        session.ending = Some(Ending::Finished);
-    }
 }
 
 /// Hunt and survive: over when the last predator is down.
@@ -622,8 +758,14 @@ fn show_the_summary(
     }
     info!("Hunt over: {}", ending.title());
     let minutes = session.elapsed / 60.0;
+    let captured: usize = session.census.iter().map(|it| it.captured).sum();
     let quarry = match (&session.quarry, hunt.kind) {
-        (Some(name), HuntType::Trophy) => format!("quarry: {name}\n"),
+        _ if hunt.open() => {
+            format!("any animal: {captured} taken - the free hunt pays no trophies\n")
+        }
+        (Some(name), HuntType::Trophy) => {
+            format!("quarry: {name}   trophies {}\n", session.trophies)
+        }
         (None, HuntType::Trophy) if session.survival_run => {
             "quarry: none left — it became a survival run\n".into()
         }
@@ -632,7 +774,7 @@ fn show_the_summary(
     let text = format!(
         "{}\n\n{}   ·   {:.1} minutes\n{quarry}kills {}   captures {}\n\nEnter — a new hunt on a new island",
         ending.title(),
-        hunt.kind.name(),
+        hunt.name(),
         minutes,
         armoury.kills,
         armoury.captures,
@@ -716,6 +858,63 @@ fn clock_seed() -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// DESIGN.md, "What the HUD shows": an open hunt shows the whole roster
+    /// with the dangerous marked; a named hunt the quarry and what can kill
+    /// you, not the harmless rest; survival only what can kill you. No hunt
+    /// shows a species that is not on the island, and none shows positions —
+    /// there are none in the census to show.
+    #[test]
+    fn each_hunt_shows_what_it_has_a_decision_about() {
+        let census = |name: &str, alive, dangerous| Census {
+            name: name.into(),
+            alive,
+            captured: 0,
+            dangerous,
+        };
+        let session = Session {
+            quarry: Some("Stegosaurus".into()),
+            quarry_alive: Some(9),
+            census: vec![
+                census("Allosaurus", 3, true),
+                census("Tyrannosaurus", 0, true),
+                census("Stegosaurus", 9, false),
+                census("Triceratops", 5, false),
+            ],
+            ..default()
+        };
+        let text = |kind, open| island_lines(&session, kind, open).join("\n");
+
+        let open = text(HuntType::Trophy, true);
+        assert!(open.contains("DANGER  Allosaurus 3"), "{open}");
+        assert!(
+            open.contains("Triceratops 5"),
+            "the open hunt shows the harmless: {open}"
+        );
+        assert!(
+            !open.contains("quarry"),
+            "an open hunt has no quarry: {open}"
+        );
+
+        let named = text(HuntType::Trophy, false);
+        assert!(named.contains("quarry: Stegosaurus — 9"), "{named}");
+        assert!(named.contains("Allosaurus 3"), "what can kill you: {named}");
+        assert!(
+            !named.contains("Triceratops"),
+            "the harmless rest is noise: {named}"
+        );
+
+        let survival = text(HuntType::Survival, false);
+        assert!(survival.contains("Allosaurus 3"), "{survival}");
+        assert!(!survival.contains("Stegosaurus"), "{survival}");
+
+        for shown in [open, named, survival] {
+            assert!(
+                !shown.contains("Tyrannosaurus"),
+                "a species with none left is not a danger: {shown}"
+            );
+        }
+    }
 
     /// The lake does not count as the sea. DESIGN.md: "a lake does not save
     /// you, the ocean might" — so the marine roll must never fire in a lake,

@@ -1246,9 +1246,13 @@ numbers above in doing so:
   chance of being taken by a *Mosasaurus* or *Cretoxyrhina*, named in the
   message, rolled once and re-armed on reaching dry land. Lakes are swum in the
   same way and carry no roll.
-- **Not built:** a predator following the hunter into a lake (steering still
-  avoids all water), and the "any animal" quarry — a random named species is
-  the pre-lodge stand-in Andrew chose.
+- **Built since:** a predator following the hunter into a lake (2026-12-07,
+  "Water as an escape route"), and the **"any animal" quarry** (2026-12-07):
+  `Tab` cycles survival → named trophy hunt → any animal, `--hunt any` starts
+  in one, and the dev panel has the checkbox. The first capture of anything
+  offers the finish; no quarry is named, so neither reassignment message
+  fires; and only a named quarry's capture counts as a **trophy** — the
+  summary says so.
 
 ### What the counts are actually for
 
@@ -1868,6 +1872,16 @@ What survives the test:
 It also gives the two hunt types different HUDs, which is worth having rather
 than a cost: the named hunt reads as narrow and committed, the open hunt as a
 survey. The mode's character shows up in the furniture.
+
+**As built (2026-12-07)**, `session::island_lines`, one rule per hunt:
+
+| Hunt | The HUD shows |
+|---|---|
+| Any animal | `DANGER` species with counts, then `harmless` species with counts |
+| Named trophy | `quarry: X — n on the island`, then `DANGER` species with counts |
+| Hunt and survive | `DANGER` species with counts — also what stands between you and the end |
+
+A species with none left drops off the list. Counts, never positions.
 
 The radar assist overrides this exactly as it overrides the open hunt — a
 player who turns it on gets positions in both.
