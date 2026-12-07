@@ -1206,8 +1206,17 @@ numbers above in doing so:
   scent there, makes it its carcass and comes to feed — so a careless kill is
   a feeding site on the walk back. Every kill and capture now leaves the body
   on its side for the session, which is also the carcass visual.
-- First pass, deliberately: **hitscan, no bullet drop.** Each animal is four
-  capsules — skull, torso, neck, legs — and the HUD has a crosshair.
+- First pass: **hitscan, no bullet drop** — replaced 2026-12-07, below. The
+  HUD has a crosshair.
+- **Ballistics, as built 2026-12-07.** A round leaves at **760 m/s** from a
+  sight **zeroed at 100 m**: true at 100, two centimetres off at 40, a metre
+  low and half a second out at 400. A dart leaves at **90 m/s, zeroed at
+  30 m**: a metre low at 60 m and two-thirds of a second late, which is time
+  for a running Triceratops to be five metres on — so a dart is a close
+  weapon by physics, not only by its range number. Holdover and lead are the
+  player's; the dev panel prints both for four distances. Nothing is drawn in
+  flight. My numbers, from real big-game rifles and gas dart guns, all
+  sliders.
 - **Hit regions and the blood trail, as built 2026-12-07.** Five capsules now:
   skull, torso, neck, legs, tail. **The head kills outright** (Andrew's rule,
   unchanged); **the body takes a round**; **a leg or the tail takes half a

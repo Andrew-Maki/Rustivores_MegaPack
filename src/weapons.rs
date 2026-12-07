@@ -17,11 +17,13 @@
 //! before the hunt and keeps it** — there is no switching in the field.
 //! Faster, heavier guns are what the trophy-count armoury will unlock later.
 //!
-//! First pass, deliberately: **hitscan, no drop.** The one hit region is the
-//! head, and Andrew made it absolute: **a head shot kills outright**, whatever
-//! the size. Everything else costs the animal the gun's power off the shared
-//! health pool, and every rifle shot makes the noise the gunfire rule is built
-//! on.
+//! **Rounds fly** (since 2026-12-07): a muzzle speed, gravity and a zeroed
+//! sight, so a long shot needs holdover and a moving animal needs lead. Where
+//! a round lands decides what it costs — see [`Region`]: Andrew made the head
+//! absolute, **a head shot kills outright**, whatever the size; the body takes
+//! the gun's power off the shared health pool; a leg or the tail takes half,
+//! and bleeds a trail ([`crate::tracking`]). Every rifle shot makes the noise
+//! the gunfire rule is built on.
 //!
 //! There is no lodge to choose a hunt in yet (M5), so `--hunt trophy` and
 //! `--rifle double` choose at launch, the dev panel can change either, and
@@ -100,6 +102,10 @@ pub struct Gun {
     pub interval: f32,
     pub power: f32,
     pub range: f32,
+    /// Muzzle velocity, m/s.
+    pub speed: f32,
+    /// The distance the sight is zeroed at, metres.
+    pub zero: f32,
 }
 
 /// This session's hunt and the gun it is carrying. Not saved: it is chosen per
@@ -194,6 +200,20 @@ pub struct WeaponParams {
     /// How long a drop stays on the ground before it is gone. A trail goes
     /// cold: follow it now or lose it.
     pub blood_fade_seconds: f32,
+
+    // --- Ballistics ---
+    /// DESIGN.md: "projectile ballistics with drop and travel time". A big-game
+    /// rifle round leaves at about 760 m/s; at 400 m it is half a second out
+    /// and, from a 100 m zero, a metre low — so a long shot needs holdover,
+    /// and a moving animal needs lead.
+    pub rifle_speed: f32,
+    pub rifle_zero: f32,
+    /// A dart is slow: a gas-powered tranquiliser throws one at under
+    /// 100 m/s. Zeroed close, it is two metres low at its full range, which
+    /// is the ballistic half of why a trophy hunt is a stalk.
+    pub dart_speed: f32,
+    pub dart_zero: f32,
+    pub gravity: f32,
 }
 
 impl Default for WeaponParams {
@@ -219,6 +239,11 @@ impl Default for WeaponParams {
             bleed_seconds: 180.0,
             blood_spacing: 2.5,
             blood_fade_seconds: 300.0,
+            rifle_speed: 760.0,
+            rifle_zero: 100.0,
+            dart_speed: 90.0,
+            dart_zero: 30.0,
+            gravity: 9.81,
         }
     }
 }
@@ -232,6 +257,8 @@ impl WeaponParams {
                 interval: self.semi_interval,
                 power: 1.0,
                 range: self.rifle_range,
+                speed: self.rifle_speed,
+                zero: self.rifle_zero,
             },
             Weapon::DoubleRifle => Gun {
                 magazine: self.double_magazine.max(1),
@@ -239,6 +266,8 @@ impl WeaponParams {
                 interval: self.double_interval,
                 power: self.double_power,
                 range: self.rifle_range,
+                speed: self.rifle_speed,
+                zero: self.rifle_zero,
             },
             Weapon::Tranquiliser => Gun {
                 magazine: self.dart_magazine.max(1),
@@ -246,6 +275,8 @@ impl WeaponParams {
                 interval: self.dart_interval,
                 power: 0.0,
                 range: self.dart_range,
+                speed: self.dart_speed,
+                zero: self.dart_zero,
             },
         }
     }
@@ -513,6 +544,7 @@ impl Plugin for WeaponsPlugin {
         })
         .init_resource::<WeaponParams>()
         .init_resource::<Armoury>()
+        .init_resource::<InFlight>()
         .add_message::<Fire>()
         .add_message::<Gunshot>()
         // After the senses, so "had it seen the hunter when the dart landed"
@@ -520,7 +552,7 @@ impl Plugin for WeaponsPlugin {
         // the frame it is fired.
         .add_systems(
             Update,
-            (pull_trigger, resolve_shots, take_effect)
+            (pull_trigger, fire_rounds, fly_rounds, take_effect)
                 .chain()
                 .after(crate::perception::Sensing)
                 .before(crate::creatures::Deciding),
@@ -582,32 +614,62 @@ fn pull_trigger(
     }
 }
 
-/// Every trigger pull this frame: is the gun ready, what did it hit, and what
-/// did that do.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "a shot reads the gun, the hunt, the ground it travels over and \
-              every animal it might hit, and writes the noise it makes"
-)]
-fn resolve_shots(
-    mut commands: Commands,
+/// A round or a dart in flight. Not an entity — nothing draws it, and a
+/// list is all there is to step.
+#[derive(Clone, Copy, Debug)]
+pub struct Round {
+    pub weapon: Weapon,
+    pub power: f32,
+    /// Where it was fired from: what the hit animal runs from.
+    pub from: Vec3,
+    pub at: Vec3,
+    pub velocity: Vec3,
+    pub travelled: f32,
+    pub range: f32,
+}
+
+/// Everything in the air.
+#[derive(Resource, Default)]
+pub struct InFlight(pub Vec<Round>);
+
+/// The velocity a round leaves the muzzle with, aimed along `aim` by a sight
+/// **zeroed** at `zero` metres: tipped up just enough that, falling, it
+/// crosses the line of sight again at that distance. So the crosshair is
+/// true at the zero, a touch high short of it, and ever lower beyond —
+/// which is what holdover is.
+///
+/// Small-angle and flat-fire, which is exact enough for a rifle and good to
+/// a few centimetres for a dart inside its range.
+pub fn launch(aim: Vec3, speed: f32, zero: f32, gravity: f32) -> Vec3 {
+    let aim = aim.normalize_or_zero();
+    let speed = speed.max(1.0);
+    let rise = gravity * zero.max(0.0) / (2.0 * speed * speed);
+    // "Up" as seen along the barrel: the world's up with the aim taken out.
+    let up = (Vec3::Y - aim * aim.y).normalize_or_zero();
+    (aim + up * rise).normalize_or_zero() * speed
+}
+
+/// How far below the line of sight a round from `gun` is at `distance` —
+/// negative short of the zero, where it is still rising — and so how much
+/// higher than the target to hold. The flat-fire form of [`launch`]'s arc.
+pub fn holdover(gun: Gun, gravity: f32, distance: f32) -> f32 {
+    let speed = gun.speed.max(1.0);
+    let rise = gravity * gun.zero.max(0.0) / (2.0 * speed * speed);
+    let t = distance / speed;
+    0.5 * gravity * t * t - rise * distance
+}
+
+/// Every trigger pull this frame: is the gun ready, and if so a round leaves
+/// the barrel — and, from a rifle, the noise the gunfire rule hears, hit or
+/// miss. Where it lands is [`fly_rounds`].
+fn fire_rounds(
     time: Res<Time>,
-    field: Res<Heightfield>,
     hunt: Res<Hunt>,
     params: Res<WeaponParams>,
-    behaviour_params: Res<BehaviourParams>,
     mut armoury: ResMut<Armoury>,
+    mut in_flight: ResMut<InFlight>,
     mut fired: MessageReader<Fire>,
     mut gunshots: MessageWriter<Gunshot>,
-    mut animals: Query<(
-        Entity,
-        &Transform,
-        &Creature,
-        &Species,
-        &mut Health,
-        &mut Behaviour,
-        &Senses,
-    )>,
 ) {
     let dt = time.delta_secs();
     let weapon = hunt.weapon();
@@ -626,13 +688,63 @@ fn resolve_shots(
         if weapon.is_lethal() {
             gunshots.write(Gunshot { at: shot.from });
         }
+        in_flight.0.push(Round {
+            weapon,
+            power: gun.power,
+            from: shot.from,
+            at: shot.from,
+            velocity: launch(shot.dir, gun.speed, gun.zero, params.gravity),
+            travelled: 0.0,
+            range: gun.range,
+        });
+    }
+}
 
-        let range = gun.range;
-        let dir = shot.dir.normalize_or_zero();
-        let ground = terrain_stops(&field, shot.from, dir, range);
+/// Every round in the air moves on by this frame's worth of flight, falling
+/// as it goes, and stops in the first thing it meets: an animal, the ground,
+/// or the end of its range.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a round in flight reads the ground it travels over and every \
+              animal it might hit, and what it does there"
+)]
+fn fly_rounds(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    params: Res<WeaponParams>,
+    behaviour_params: Res<BehaviourParams>,
+    mut armoury: ResMut<Armoury>,
+    mut in_flight: ResMut<InFlight>,
+    mut animals: Query<(
+        Entity,
+        &Transform,
+        &Creature,
+        &Species,
+        &mut Health,
+        &mut Behaviour,
+        &Senses,
+    )>,
+) {
+    let dt = time.delta_secs();
+    let gravity = Vec3::NEG_Y * params.gravity;
 
-        // The nearest animal the ray passes through before the ground, and
-        // where on it the round went in. See `Region::of`.
+    for mut round in std::mem::take(&mut in_flight.0) {
+        // This frame's stretch of the arc, as a straight segment: at 800 m/s
+        // that is thirteen metres, along which the curve is a millimetre.
+        let start = round.at;
+        let end = start + round.velocity * dt + gravity * (0.5 * dt * dt);
+        round.velocity += gravity * dt;
+        let span = end - start;
+        let length = span.length();
+        if length <= f32::EPSILON {
+            continue;
+        }
+        let dir = span / length;
+        let ground = terrain_stops(&field, start, dir, length);
+
+        // The nearest animal the segment passes through before the ground,
+        // and where on it the round went in. See `Region::of`.
         let hit = animals
             .iter()
             .filter_map(|(entity, transform, creature, species, ..)| {
@@ -642,23 +754,40 @@ fn resolve_shots(
                     species,
                     params.hit_allowance,
                 )
-                .map(|(a, b, r)| ray_hits_capsule(shot.from, dir, range, a, b, r));
+                .map(|(a, b, r)| ray_hits_capsule(start, dir, length, a, b, r));
                 let (region, first) = Region::of(&entries)?;
                 (first < ground).then_some((entity, first, region))
             })
             .min_by(|a, b| a.1.total_cmp(&b.1));
 
-        let Some((entity, distance, region)) = hit else {
-            armoury.last_result = Some(("missed".into(), 0.0));
+        let Some((entity, along, region)) = hit else {
+            round.travelled += length;
+            round.at = end;
+            if ground < length || round.travelled >= round.range {
+                info!(
+                    "Missed: the {} {} {:.0} m out",
+                    round.weapon.name(),
+                    if ground < length {
+                        "went into the ground"
+                    } else {
+                        "ran out of range"
+                    },
+                    round.travelled,
+                );
+                armoury.last_result = Some(("missed".into(), 0.0));
+            } else {
+                in_flight.0.push(round);
+            }
             continue;
         };
+        let distance = round.travelled + along;
         let Ok((_, transform, _, species, mut health, mut behaviour, senses)) =
             animals.get_mut(entity)
         else {
             continue;
         };
 
-        match weapon {
+        match round.weapon {
             Weapon::SemiAuto | Weapon::DoubleRifle => {
                 // The gun's power off the same pool the animals' teeth draw
                 // from — one round for the semi-auto, three for the double — or
@@ -667,9 +796,9 @@ fn resolve_shots(
                 // a share of a round: the bad shot.
                 match region {
                     Region::Head => health.current = 0.0,
-                    Region::Body => health.current -= LETHAL_ROUND * gun.power,
+                    Region::Body => health.current -= LETHAL_ROUND * round.power,
                     Region::Leg | Region::Tail => {
-                        health.current -= LETHAL_ROUND * gun.power * params.limb_share.max(0.0)
+                        health.current -= LETHAL_ROUND * round.power * params.limb_share.max(0.0)
                     }
                 }
                 behaviour.wounded_for = behaviour_params.wounded_seconds;
@@ -687,7 +816,7 @@ fn resolve_shots(
                     if !comes {
                         behaviour.errand = Some(bolt(
                             here,
-                            shot.from.xz(),
+                            round.from.xz(),
                             &behaviour_params,
                             unit(hash3(behaviour.id, armoury.kills + armoury.rounds, 0xB1EE)),
                         ));
@@ -697,7 +826,7 @@ fn resolve_shots(
                         last_drop: here,
                         splashed: false,
                     });
-                    let left = (health.current / (LETHAL_ROUND * gun.power.max(0.01))).ceil();
+                    let left = (health.current / (LETHAL_ROUND * round.power.max(0.01))).ceil();
                     let text = format!(
                         "HIT {} in the {} at {distance:.0} m — bleeding, {left:.0} more to drop \
                          it{}",
@@ -758,7 +887,7 @@ fn resolve_shots(
                     let roll = unit(hash3(behaviour.id, behaviour.darts, 0xDA27));
                     behaviour.errand = Some(bolt(
                         transform.translation.xz(),
-                        shot.from.xz(),
+                        round.from.xz(),
                         &behaviour_params,
                         roll,
                     ));
@@ -940,6 +1069,83 @@ mod tests {
         let tail = tip + (hips - tip) * 0.3;
         assert_eq!(judge(tail - Vec3::Z * 40.0, tail), Some(Region::Tail));
         assert_eq!(side(at + Vec3::Y * 20.0), None, "over its back is a miss");
+    }
+
+    /// Fly a round from a level aim the way `fly_rounds` does, at 60 fps, and
+    /// report how far above or below the line of sight it is at `distance`.
+    fn height_at(gun: Gun, gravity: f32, distance: f32) -> (f32, f32) {
+        let mut at = Vec3::ZERO;
+        let mut velocity = launch(Vec3::X, gun.speed, gun.zero, gravity);
+        let dt = 1.0 / 60.0;
+        let mut t = 0.0;
+        while at.x < distance {
+            let next = at + velocity * dt + Vec3::NEG_Y * gravity * 0.5 * dt * dt;
+            velocity += Vec3::NEG_Y * gravity * dt;
+            if next.x >= distance {
+                let f = (distance - at.x) / (next.x - at.x);
+                return (at.y + (next.y - at.y) * f, t + dt * f);
+            }
+            at = next;
+            t += dt;
+        }
+        (at.y, t)
+    }
+
+    /// DESIGN.md: "projectile ballistics with drop and travel time". The sight
+    /// is true at its zero; a rifle shot at 400 m is half a second out and
+    /// about a metre low; a dart at its 120 m limit is metres low — so the
+    /// dart is a close weapon by physics, not only by a range number.
+    #[test]
+    fn rounds_fall_and_take_time_and_the_sight_is_true_at_its_zero() {
+        let params = WeaponParams::default();
+        let rifle = params.gun(Weapon::SemiAuto);
+        let dart = params.gun(Weapon::Tranquiliser);
+        let g = params.gravity;
+
+        let (at_zero, _) = height_at(rifle, g, rifle.zero);
+        assert!(
+            at_zero.abs() < 0.02,
+            "rifle {at_zero:.3} m off at its own zero"
+        );
+        let (at_40, _) = height_at(rifle, g, 40.0);
+        assert!(
+            at_40.abs() < 0.1,
+            "a 40 m rifle shot should land where it is aimed"
+        );
+        let (at_400, flight) = height_at(rifle, g, 400.0);
+        assert!(
+            (-1.6..-0.6).contains(&at_400),
+            "a 400 m rifle shot is {at_400:.2} m off, wanted about a metre low"
+        );
+        assert!((0.45..0.65).contains(&flight), "{flight:.2} s to 400 m");
+
+        let (dart_zero, _) = height_at(dart, g, dart.zero);
+        assert!(
+            dart_zero.abs() < 0.05,
+            "dart {dart_zero:.3} m off at its own zero"
+        );
+        let (dart_far, dart_flight) = height_at(dart, g, dart.range);
+        assert!(
+            dart_far < -4.0,
+            "a dart at {} m is only {dart_far:.1} m low",
+            dart.range
+        );
+        assert!(
+            dart_flight > 1.2,
+            "a dart takes {dart_flight:.2} s to {} m",
+            dart.range
+        );
+
+        // And the holdover a hunter — or a self-test — would use agrees with
+        // the flight, within a few centimetres.
+        for (gun, distance) in [(rifle, 300.0), (dart, 70.0)] {
+            let (flown, _) = height_at(gun, g, distance);
+            let held = holdover(gun, g, distance);
+            assert!(
+                (flown + held).abs() < 0.05,
+                "at {distance} m it flies {flown:.2} m off and the holdover says {held:.2}"
+            );
+        }
     }
 
     /// `Tab` visits all three hunts and comes back: survival, a named trophy

@@ -2080,6 +2080,41 @@ fn panel_ui(
                     "and each lasts",
                     " s",
                 );
+                ui.label(
+                    "ballistics: rounds fall and take time. The sight is true at its zero, \
+                     low beyond it — hold over, and lead a moving animal.",
+                );
+                slide(
+                    ui,
+                    &mut arms.rifle_speed,
+                    100.0..=1500.0,
+                    "rifle muzzle speed",
+                    " m/s",
+                );
+                slide(
+                    ui,
+                    &mut arms.rifle_zero,
+                    0.0..=400.0,
+                    "rifle zeroed at",
+                    " m",
+                );
+                slide(ui, &mut arms.dart_speed, 20.0..=400.0, "dart speed", " m/s");
+                slide(ui, &mut arms.dart_zero, 0.0..=120.0, "dart zeroed at", " m");
+                slide(ui, &mut arms.gravity, 0.0..=20.0, "gravity", " m/s²");
+                for (weapon, distance) in [
+                    (crate::weapons::Weapon::SemiAuto, 200.0),
+                    (crate::weapons::Weapon::SemiAuto, 400.0),
+                    (crate::weapons::Weapon::Tranquiliser, 40.0),
+                    (crate::weapons::Weapon::Tranquiliser, 80.0),
+                ] {
+                    let gun = arms.gun(weapon);
+                    ui.label(format!(
+                        "  {} at {distance:.0} m: hold {:.2} m high, {:.2} s in flight",
+                        weapon.name(),
+                        crate::weapons::holdover(gun, arms.gravity, distance),
+                        distance / gun.speed.max(1.0),
+                    ));
+                }
 
                 ui.add_space(4.0);
                 ui.label(

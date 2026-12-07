@@ -573,6 +573,8 @@ struct ShootTest {
     allosaurus_from: f32,
     bystander_from: f32,
     fled_after_first_dart: bool,
+    /// The target's position last frame, for leading it.
+    target_was: Option<Vec3>,
     failures: Vec<String>,
 }
 
@@ -3102,6 +3104,17 @@ fn shoot_test(
     let anchor = state.anchor;
     let elapsed = now - state.started;
     let from = hunter.translation;
+    // How fast the target is moving across the ground, for leading it.
+    let target_at = state
+        .target
+        .and_then(|it| animals.get(it).ok())
+        .map(|(_, at, ..)| at.translation);
+    let moving = target_at
+        .zip(state.target_was)
+        .map(|(now_at, was)| (now_at - was).with_y(0.0) / time.delta_secs().max(1e-3))
+        .filter(|it| it.length() < 30.0)
+        .unwrap_or(Vec3::ZERO);
+    state.target_was = target_at;
     let aim = |animals: &ShootAnimals, entity: Option<Entity>, head: bool| {
         let (_, at, _, species, creature, _) = animals.get(entity?).ok()?;
         let point = if head {
@@ -3115,17 +3128,37 @@ fn shoot_test(
         } else {
             at.translation
         };
+        // Held over for the drop and led for the flight, as a hunter would:
+        // since 2026-12-07 a round falls and takes time, and a dart at sixty
+        // metres lands a metre low and two-thirds of a second late — time
+        // enough for a running Triceratops to be five metres on.
+        let gun = weapon_params.gun(hunt.weapon());
+        let flight = point.distance(from) / gun.speed.max(1.0);
+        let point = point + moving * flight;
+        let point = point
+            + Vec3::Y * crate::weapons::holdover(gun, weapon_params.gravity, point.distance(from));
         Some((point - from).normalize_or_zero())
     };
 
-    // Fire at the target, on a cadence, while it lives — and only the two
-    // darts a large animal needs, so the test sees the capture rule and not
-    // the effect of emptying the gun into it.
+    // Fire at the target, on a cadence, while it lives — and only until the
+    // two darts a large animal needs have *landed*, so the test sees the
+    // capture rule and not the effect of emptying the gun into it. Landed,
+    // not fired: since darts fly at 90 m/s, one aimed at a running animal can
+    // fall behind it.
     let head = state.phase == 3;
-    let cadence = if state.phase == 3 { 999.0 } else { 0.4 };
+    let cadence = match state.phase {
+        3 => 999.0,
+        4 => 0.26,
+        _ => 0.4,
+    };
+    let darts_in = state
+        .dart_target
+        .and_then(|it| animals.get(it).ok())
+        .and_then(|(_, _, behaviour, ..)| behaviour.map(|it| it.darts))
+        .unwrap_or(0);
     if alive(&animals, state.target)
         && now >= state.next_shot
-        && !(state.phase == 4 && state.shots >= 2)
+        && !(state.phase == 4 && darts_in >= 2)
         && let Some(dir) = aim(&animals, state.target, head)
     {
         fire.write(crate::weapons::Fire { from, dir });
@@ -3232,8 +3265,17 @@ fn shoot_test(
             hunt.kind = HuntType::Trophy;
             if let Some(trike) = state.dart_target {
                 place(&mut animals, trike, anchor, Vec2::new(25.0, -30.0));
+                // Facing away, unaware: a Triceratops that sees the hunter is
+                // already running at eight metres a second, and since darts
+                // fly at 90 m/s that is a marksmanship test, not a capture
+                // test. The pair goes before the first lands.
+                if let Ok((.., Some(mut creature), _)) = animals.get_mut(trike) {
+                    let away = Vec2::new(25.0, -30.0).normalize();
+                    creature.heading = away.x.atan2(away.y);
+                }
             }
             state.target = state.dart_target;
+            state.target_was = None;
             info!("--shoot-test: 4 — tranquiliser into a Triceratops at 40 m");
         }
         4 => {

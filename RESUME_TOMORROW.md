@@ -42,12 +42,13 @@ item queued behind them landed, plus one Andrew asked for on the day:
     colour, halving the hide. Now `Rgba8Unorm`, plus brighter colours and a
     narrower teal stripe (its blend into orange was brown).
 
-**Pick up here.** Andrew chose five open M3 items on 2026-12-07, in order: the
-HUD per hunt type and the "any animal" quarry (`42b290a`), boulders and ferns
-as cover (the commit after), then **hit regions with a blood trail to track a
-wounded animal**, then **ballistics with drop and travel time**. Cover lives
-in `foliage::Cover` beside `Trees`, sharing one grid type; the decision is
-`perception::cover_hides`. Ask before pushing.
+**Pick up here.** All five open M3 items Andrew chose on 2026-12-07 are done:
+the HUD per hunt type and "any animal" (`42b290a`), boulders and ferns as
+cover (`87bee27`), hit regions with a blood trail (`dd3e66a`), and
+ballistics (the commit after). Cover lives in `foliage::Cover` beside
+`Trees`; the decision is `perception::cover_hides`. Open questions raised by
+the work, for Andrew: can a bleeding animal **bleed out**, and do predators
+**follow a blood trail**? Ask before pushing.
 
 Before that, **2026-12-04**. Seven things landed, and with them **a hunt is
 now playable from drop to departure**:
@@ -240,7 +241,7 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**102** tests as of 2026-12-07 — the newest on teeth and gape, a wading
+**109** tests as of 2026-12-07 — the newest on teeth and gape, a wading
 predator taking the lake and never the sea, the skin texture tiling and the
 carnivore's stripe, a climb being heard, and a trunk and a conifer hiding the hunter. The breakdown below is as of
 2026-12-04, when there were 96 —
@@ -835,8 +836,13 @@ as built". What matters for picking it up:
   `blood_spacing` metres until `bleed_seconds` run out. Tunables are in
   `WeaponParams`. `--track-test`, photograph in
   `userdata/screenshots/track.png`.
-- **Not built:** bullet drop and travel time; the trophy count feeding an
-  armoury (M5); a dart or gun model on screen.
+- **Ballistics, 2026-12-07:** `fire_rounds` puts a `Round` into `InFlight`;
+  `fly_rounds` steps it under gravity each frame and resolves the hit. Aim
+  with `weapons::launch` / `holdover`. `--shoot-test` now holds over and
+  leads like a hunter, and counts darts *landed*.
+- **Not built:** the trophy count feeding an armoury (M5); a dart or gun
+  model on screen; any impact effect for a miss (a puff of dirt would teach
+  holdover).
 
 ### The session loop
 
