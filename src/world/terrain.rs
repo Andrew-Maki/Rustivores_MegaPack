@@ -84,19 +84,13 @@ impl Plugin for TerrainPlugin {
 pub(super) fn spawn_chunks(
     commands: &mut Commands,
     meshes: &mut Assets<Mesh>,
-    materials: &mut Assets<StandardMaterial>,
+    material: Handle<super::ground::GroundMaterial>,
     field: &Heightfield,
     params: &TerrainParams,
 ) -> usize {
-    // One shared material for all chunks, tinted per-vertex. Sharing the handle
-    // is what lets Bevy batch the chunk draws.
-    let material = materials.add(StandardMaterial {
-        base_color: Color::WHITE,
-        perceptual_roughness: 0.92,
-        reflectance: 0.06,
-        ..default()
-    });
-
+    // One shared material for all chunks, tinted per-vertex and textured
+    // per surface (`ground.rs`). Sharing the handle is what lets Bevy batch
+    // the chunk draws.
     for cj in 0..CHUNKS_PER_SIDE {
         for ci in 0..CHUNKS_PER_SIDE {
             let skirt = skirt_depth(field, ci, cj);

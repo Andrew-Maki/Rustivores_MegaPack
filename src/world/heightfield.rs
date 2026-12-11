@@ -1016,9 +1016,9 @@ impl Surface {
         }
     }
 
-    /// Placeholder albedo until CC0 PBR texture sets are splat-mapped in.
-    /// Vertex colour alone already reads as terrain, and it keeps M1 free of
-    /// any asset dependency.
+    /// The ground's colour, carried by the vertex colour. Since 2026-12-11
+    /// a procedural detail layer per surface (`ground.rs`) multiplies it,
+    /// averaging to 1, so this is still the colour the island reads as.
     pub fn albedo(self) -> LinearRgba {
         match self {
             Surface::Seabed => LinearRgba::rgb(0.21, 0.19, 0.14),

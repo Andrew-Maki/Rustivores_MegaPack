@@ -114,12 +114,13 @@ struct WorldPanel<'w> {
     drop_zone: Res<'w, DropZone>,
 }
 
-/// How the world looks: the sky and light, and the terrain's LOD distances.
-/// Two adjacent sections about appearance, and one parameter slot.
+/// How the world looks: the sky and light, the terrain's LOD distances and
+/// its ground texture. Adjacent sections about appearance, one parameter slot.
 #[derive(SystemParam)]
 struct LookPanel<'w> {
     sky: ResMut<'w, SkyParams>,
     render: ResMut<'w, TerrainRenderParams>,
+    ground: ResMut<'w, crate::world::ground::GroundParams>,
 }
 
 /// The mix, and what is currently making a noise.
@@ -1872,15 +1873,44 @@ fn panel_ui(
             egui::CollapsingHeader::new("Terrain rendering  (live)").show(ui, |ui| {
                 ui.label(
                     "distance at which each terrain LOD takes over; closer is cheaper \
-                          but shows seams",
+                          and costs detail (skirts close the seams)",
                 );
                 let [near, mid, far] = &mut look.render.lod_distances;
                 slide(ui, near, 60.0..=600.0, "LOD 1 from", " m");
                 slide(ui, mid, 100.0..=1200.0, "LOD 2 from", " m");
                 slide(ui, far, 200.0..=2500.0, "LOD 3 from", " m");
 
+                ui.add_space(4.0);
+                ui.label(
+                    "the ground's detail texture, one per surface, from the heightfield's \
+                     own classification. 0 is the flat vertex colour.",
+                );
+                slide(
+                    ui,
+                    &mut look.ground.strength,
+                    0.0..=1.0,
+                    "ground detail",
+                    "",
+                );
+                slide(
+                    ui,
+                    &mut look.ground.tile_metres,
+                    1.0..=30.0,
+                    "repeats every",
+                    " m",
+                );
+                slide(
+                    ui,
+                    &mut look.ground.fade_from,
+                    0.0..=500.0,
+                    "full detail to",
+                    " m",
+                );
+                slide(ui, &mut look.ground.fade_to, 10.0..=1500.0, "gone by", " m");
+
                 if ui.button("reset section").clicked() {
                     *look.render = TerrainRenderParams::default();
+                    *look.ground = crate::world::ground::GroundParams::default();
                 }
             });
 

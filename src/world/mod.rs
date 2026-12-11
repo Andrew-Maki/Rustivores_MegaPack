@@ -10,6 +10,7 @@
 
 pub mod foliage;
 pub mod grass;
+pub mod ground;
 pub mod heightfield;
 pub mod plants;
 pub mod sky;
@@ -96,6 +97,7 @@ impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins((
             terrain::TerrainPlugin,
+            ground::GroundPlugin,
             sky::SkyPlugin,
             water::WaterPlugin,
             foliage::FoliagePlugin,
@@ -115,6 +117,16 @@ impl Plugin for WorldPlugin {
             build_world.in_set(WorldBuild).run_if(rebuild_requested),
         );
     }
+}
+
+/// What the ground's material is built from: the shared detail layers, and
+/// somewhere to put this island's splat map and material.
+#[derive(bevy::ecs::system::SystemParam)]
+pub struct GroundBuild<'w> {
+    images: ResMut<'w, Assets<Image>>,
+    materials: ResMut<'w, Assets<ground::GroundMaterial>>,
+    layers: Res<'w, ground::GroundLayers>,
+    params: Res<'w, ground::GroundParams>,
 }
 
 fn rebuild_requested(rebuild: Res<WorldRebuild>) -> bool {
@@ -137,6 +149,7 @@ fn build_world(
     terrain_params: Res<TerrainParams>,
     foliage_params: Res<FoliageParams>,
     lava_params: Res<LavaParams>,
+    mut ground: GroundBuild,
     previous: Query<Entity, With<WorldEntity>>,
 ) {
     let started = Instant::now();
@@ -161,10 +174,17 @@ fn build_world(
     *field = Heightfield::generate(&terrain_params);
     drop_zone.0 = field.find_drop_zone();
 
+    let ground_material = ground::material(
+        &mut ground.images,
+        &ground.layers,
+        &ground.params,
+        &field,
+        &terrain_params,
+    );
     let chunks = terrain::spawn_chunks(
         &mut commands,
         &mut meshes,
-        &mut materials,
+        ground.materials.add(ground_material),
         &field,
         &terrain_params,
     );
