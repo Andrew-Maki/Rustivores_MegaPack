@@ -3,8 +3,45 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-11**. Andrew answered three of the open candidates
-and picked two to build:
+Last session: **2026-12-11**, a long one, **all pushed** (through `a2d1fff`,
+at Andrew's go-ahead at the end of the day). In order: misses and the gun
+on screen; a polish pass on hits and reloads; the M1 visual debt (LOD
+skirts, procedural ground textures, a gradient sky with matched fog);
+eight more island dinosaurs with ornaments, herds and a per-island roll;
+and a first glacier island with fourteen period-correct Ice Age mammals.
+Each is written up below in the order it happened.
+
+**Pick up here.** 162 tests, clippy and fmt clean, every self-test passes
+(one intermittent, below). Nothing Andrew asked for is outstanding.
+Candidates, none chosen yet:
+
+1. **Look at what has not been seen.**
+   - The mammoth's tusks and trunk: its portrait faced away.
+   - A Triceratops frill: an old `tube` end-cap winding bug was fixed, so
+     its faces now draw for the first time.
+   - Listen to the hit thump and the reload sounds: every automated run is
+     muted.
+2. **`--perception-test` failed once in four runs** (the wind is rolled per
+   run). Find which placement and why.
+3. **Re-run `cargo run --release -- --benchmark --igpu`.** It has not been
+   run since the textured ground (four array samples per terrain pixel) and
+   the sky dome. Andrew rated it low priority, so ask before spending long.
+4. **Andrew's open calls:**
+   - Antlers are ivory like the horns and may look too pale.
+   - Should the glacier be windier? The wind numbers are his.
+   - The Yeti needs an upright body plan the tubes cannot do yet.
+5. **The roll is round-robin.** A "solitary" species can get two separate
+   individuals, and a rare one can get a large share. Weight the extra
+   groups by `island_weight` if it shows.
+6. **M4's compound**, whose answers are recorded in DESIGN.md under the
+   islands: a Velociraptor pack, a gate that leaks because it cycles, and a
+   roof and catwalk to escape to. Velociraptors exist now.
+7. The Cityscape roster (Coelophysis, Giganotosaurus, ...) for M8.
+
+The rest of this section is the day as it happened.
+
+The first block: Andrew answered three of the open candidates and picked two
+to build:
 
 - **The dart goes 120 m/s** (was 90), still zeroed at 30 m. Half a metre
   low at 60 m and there in half a second; still a stalking weapon, no longer
@@ -32,9 +69,9 @@ and picked two to build:
 - New `weapons::Shooting` system set, so the impact and viewmodel systems
   run after a shot is resolved.
 
-**Pick up here.** 118 tests, clippy and fmt clean, `--miss-test`,
+**At that point** 118 tests, clippy and fmt clean, `--miss-test`,
 `--shoot-test`, `--track-test`, `--session-test`, `--climb-test` pass;
-the iGPU benchmark still holds a 30 fps average. Committed locally (`b1db94d`).
+the iGPU benchmark still holds a 30 fps average. Committed (`b1db94d`).
 
 **Then, the same day, a gameplay polish pass** — Andrew picked three from a
 list of six (not chosen: muzzle flash, a dart pop, aim down sights):
@@ -63,8 +100,7 @@ list of six (not chosen: muzzle flash, a dart pop, aim down sights):
 121 tests; clippy and fmt clean; `--miss-test`, `--track-test`,
 `--shoot-test`, `--session-test` pass. Next by Andrew's order: **the M1
 visual debt** (LOD cracks, splat-mapped terrain textures, sky and fog), then
-M4's compound, whose answers are in DESIGN.md under the islands. Not pushed
-— ask Andrew.
+M4's compound, whose answers are in DESIGN.md under the islands.
 
 **M1 visual debt, first item: the LOD cracks are closed.** Skirts, not
 stitching: `terrain::skirt_depth` measures, per chunk, the widest gap any
@@ -168,7 +204,7 @@ animals are from the wrong period, so "follow the source games" and
 glacier island too, mammal parts and ornaments). Two subagents wrote the
 glacier biome (all of `src/world/**`, plus small edits elsewhere) and the
 mammal ornaments + fur skin (`body.rs`, `skin.rs`); I wrote the species
-and the wiring. Commits `7e012da` (biome, ornaments, fur) and the next one
+and the wiring. Commits `7e012da` (biome, ornaments, fur) and `a2d1fff`
 (species):
 
 - **`heightfield::Biome { Tropical, Glacier }`** on `TerrainParams.biome`,
@@ -455,6 +491,12 @@ Local commits on `main`:
 | `50f6b22` | Bleeding out past 75%, and hungry predators following blood |
 | `b1db94d` | A puff where a miss lands, the gun on screen, a 120 m/s dart; `--miss-test` |
 | `f64df8e` | A hit thumps back and throws blood mist; reloads are heard part by part |
+| `5071f4c` | Terrain skirts sized per chunk close the cracks between LOD levels |
+| `5bf1aa4` | Procedural ground detail per surface, splat-mapped from the heightfield |
+| `e3b063a` | A gradient sky dome with the fog matched to it; `--shot` waits 4 s for pipelines |
+| `14ec9b3` | Eight more island species with ornaments, herds and packs, a mix rolled per island |
+| `7e012da` | A glacier island biome; mammal ornaments and a fur skin; outward end caps |
+| `a2d1fff` | Fourteen period-correct Ice Age mammals for the glacier island |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -463,8 +505,8 @@ Local commits on `main`:
 recorded in DESIGN.md's locked decisions with the date it changed. Commit
 locally freely; **ask before pushing**. Pushed through `f8a9f8b` on 2026-12-03
 and through the minimap and these notes on 2026-12-04, and twice on
-2026-12-07 (through `0058f98`, then everything to the end of the day), all at
-Andrew's go-ahead.
+2026-12-07 (through `0058f98`, then everything to the end of the day), and at
+the end of 2026-12-11 (through `a2d1fff`), all at Andrew's go-ahead.
 
 **`cargo fmt --check` is now part of the routine**, decided 2026-12-03: the
 whole repo was reformatted once in `e88afee` and the check is clean. Run it
@@ -497,9 +539,15 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**118** tests as of 2026-12-11 (111 at the end of 2026-12-07) — the newest on
-the puff and splash, a round stopping at the water's surface, and the gun's
-pose; before them, on teeth and gape, a
+**162** tests as of the end of 2026-12-11 (118 earlier that day, 111 at the
+end of 2026-12-07). The day's additions cover:
+- hits and reloads;
+- LOD skirts, ground layers and the sky matching the fog;
+- ornaments, the per-island roll and every species standing up;
+- the glacier's ground and its look.
+
+Earlier that day: the puff and splash, a round stopping at the water's
+surface, and the gun's pose. Before them: teeth and gape, a
 wading predator taking the lake and never the sea, the skin texture and the
 carnivore's stripe, a climb being heard, trees, boulders and ferns hiding the
 hunter, what each hunt's HUD shows, `Tab`'s cycle, where a round goes in,
@@ -741,21 +789,25 @@ src/
     steering.rs        the scored fan of candidate headings; the one seam a
                        navmesh would replace
     body.rs            procedural body parts: tapered tubes, torso, neck, skull
-                       and jaw, tail segments, limbs, feet
+                       and jaw, tail segments, limbs, feet; the ornaments
+                       (horns, crests, sails, plates, tusks, antlers, humps...)
+    skin.rs            scale and fur textures, the three painted patterns
   world/
     mod.rs             build_world: the one place the island is generated
     heightfield.rs     THE source of truth: island generation, volcano, lake
-                       carving, surface classification, distance to coast,
-                       drop-zone finding
+                       carving, surface classification (and the Biome),
+                       distance to coast, drop-zone finding
     wind.rs            the compass, the session's rolled bearing, the speed
                        field read off altitude and coast distance, scent range
-    terrain.rs         chunked meshing, 4 LODs, DropZone resource
+    terrain.rs         chunked meshing, 4 LODs with skirts, DropZone resource
+    ground.rs/.wesl    procedural detail layers per surface, the splat map,
+                       the terrain's WESL material extension
     plants.rs          procedural meshes: MeshBuilder, palm, fern, conifer,
-                       grass tuft
+                       snowy conifer, grass tuft
     foliage.rs         scatter rules and placement (trees, ferns, boulders)
     grass.rs           near-field grass: a tuft patch that follows the camera
     volcano.rs         crater lava, flow tracing, emissive animation, LavaHazard
-    sky.rs             sun, ambient, distance fog — all applied live
+    sky.rs             sun, ambient, fog, the sky dome, the per-biome look
     water.rs           sea plane
 ```
 
