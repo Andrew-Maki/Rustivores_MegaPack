@@ -30,7 +30,7 @@ use crate::settings::{Quality, SettingsIo};
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::{GrassParams, GrassPatch};
 use crate::world::heightfield::{
-    Heightfield, LakeParams, SEA_LEVEL, TerrainParams, VolcanoParams, WORLD_MIN, WORLD_SIZE,
+    Biome, Heightfield, LakeParams, SEA_LEVEL, TerrainParams, VolcanoParams, WORLD_MIN, WORLD_SIZE,
 };
 use crate::world::sky::SkyParams;
 use crate::world::terrain::{DropZone, TerrainRenderParams, surface_name};
@@ -384,11 +384,25 @@ fn panel_ui(
                         ui.add(egui::DragValue::new(&mut terrain.seed).speed(1.0));
                         ui.label("seed");
                         if ui.button("reset section").clicked() {
-                            let seed = terrain.seed;
+                            let (seed, biome) = (terrain.seed, terrain.biome);
                             *terrain = TerrainParams {
                                 seed,
+                                biome,
                                 ..TerrainParams::default()
                             };
+                        }
+                    });
+                    // The kind of island. A whole new island rather than a
+                    // tweak, so it rebuilds straight away, as a new seed does.
+                    ui.horizontal(|ui| {
+                        ui.label("island");
+                        for biome in Biome::ALL {
+                            if ui
+                                .selectable_value(&mut terrain.biome, biome, biome.name())
+                                .clicked()
+                            {
+                                world.rebuild.requested = true;
+                            }
                         }
                     });
 

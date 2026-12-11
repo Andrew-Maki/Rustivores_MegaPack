@@ -1,4 +1,5 @@
-//! Creature skin: a bead-scale texture and two colour patterns.
+//! Creature skin: a bead-scale texture and two colour patterns for the
+//! dinosaurs, and a fur texture for the Ice Age mammals.
 //!
 //! Andrew, 2026-12-07, with two chameleon close-ups for reference: herbivores
 //! and carnivores should wear **two different skin patterns** — "it doesn't
@@ -11,6 +12,12 @@
 //!   scales — the first photograph.
 //! * **Herbivores**: lime and leaf-green beads of mixed sizes, washed through
 //!   with **orange and yellow patches** — the second.
+//! * **Fur**, for every mammal, hunter and hunted alike: soft streaks running
+//!   along the body instead of beads, and almost no colour of its own. A
+//!   mammoth, a bison and a cave lion are told apart by coat colour and
+//!   shape, not by a pattern, so the coat is the material's base colour —
+//!   set per species by whoever builds the material — and the pattern only
+//!   darkens the back and lightens the belly the way a pelt does.
 //!
 //! Split in two, because the parts work at different scales. The **texture**
 //! is the scales themselves: round domed beads with gaps between, tiling, and
@@ -31,11 +38,22 @@ use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::util::{hash3, unit};
 
-/// Which of the two skins an animal wears.
+/// Which skin an animal wears.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Pattern {
     Carnivore,
     Herbivore,
+    /// A mammal's coat. Near-neutral: the coat colour is the material's
+    /// `base_color`, and this only shades it.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "worn by the Ice Age species, which mod.rs does not build yet; \
+                      remove this once it does"
+        )
+    )]
+    Fur,
 }
 
 /// Which part of the body a tube is, because the pattern is not the same
@@ -88,6 +106,9 @@ impl Skin {
             tile: match pattern {
                 Pattern::Carnivore => 1.4,
                 Pattern::Herbivore => 2.0,
+                // A little finer than the scales: the streaks are the grain
+                // of the hair, not a feature to be counted.
+                Pattern::Fur => 1.2,
             },
         }
     }
@@ -166,13 +187,47 @@ impl Skin {
                 }
                 c
             }
+            Pattern::Fur => return fur_colour(region, up, ring, side),
         };
         Color::srgb(rgb.x, rgb.y, rgb.z).to_linear()
     }
 }
 
+/// A mammal's coat shading at one vertex: a multiplier on the coat colour.
+///
+/// Near grey on purpose — red, green and blue within a few hundredths of each
+/// other — because the colour is the species', in the material, and a
+/// pattern with a hue of its own would turn every mammal the same shade of
+/// it. Darker along the back and paler under the belly, the way nearly every
+/// pelt is countershaded; the head and legs a little darker, the feet more.
+/// Streaks are keyed on the side of the tube and only every third ring, so
+/// each runs some way along the body like a lie of the hair rather than
+/// speckling it.
+///
+/// Linear values, not sRGB, for the reason the scale texture is linear: these
+/// are brightness multipliers, and stored as sRGB the back's 0.72 would
+/// decode to under half.
+fn fur_colour(region: Region, up: f32, ring: usize, side: usize) -> LinearRgba {
+    let mut value = 0.86 - 0.14 * up.max(0.0) + 0.10 * (-up).max(0.0);
+    value *= match region {
+        Region::Head | Region::Jaw => 0.93,
+        Region::Limb => 0.90,
+        Region::Foot => 0.85,
+        Region::Torso | Region::Neck | Region::Tail(_) => 1.0,
+    };
+    let streak = unit(hash3(
+        region.seed() * 6151 + 11,
+        (ring / 3) as u32,
+        side as u32,
+    ));
+    value = (value * (0.94 + 0.08 * streak)).min(1.0);
+    // A touch warm, like the scale texture: hair is never a cold grey.
+    LinearRgba::rgb((value * 1.02).min(1.0), value, value * 0.97)
+}
+
 /// The scale texture's brightness at `uv`, in tile units, before it is
-/// rasterised: domed beads on a jittered grid with darker gaps between.
+/// rasterised: domed beads on a jittered grid with darker gaps between, or
+/// for fur the streaks of [`fur_at`].
 ///
 /// Periodic in both directions with period 1 — every bead is found by its
 /// cell index *wrapped* — which is what makes the texture tile.
@@ -182,6 +237,7 @@ fn scale_at(pattern: Pattern, uv: Vec2) -> f32 {
     let (cells, small, large, gap, salt) = match pattern {
         Pattern::Carnivore => (12i32, 0.44, 0.56, 0.42, 0x5CA1_E001),
         Pattern::Herbivore => (9i32, 0.30, 0.66, 0.58, 0x5CA1_E002),
+        Pattern::Fur => return fur_at(uv),
     };
     let p = uv * cells as f32;
     let (ci, cj) = (p.x.floor() as i32, p.y.floor() as i32);
@@ -213,12 +269,48 @@ fn scale_at(pattern: Pattern, uv: Vec2) -> f32 {
     value
 }
 
+/// Octaves of the fur's streaks: cells across `u` and along `v`, and weight.
+///
+/// Eight times as many cells across as along, so every feature is a streak
+/// eight times longer than it is wide, lying along `v` — which on every tube
+/// is along the body, the way hair lies. Each octave is half the size of the
+/// last, so there are broad locks and fine hairs among them.
+const FUR_OCTAVES: [(i32, i32, f32); 3] = [(16, 2, 0.5), (32, 4, 0.3), (64, 8, 0.2)];
+
+/// The fur texture's brightness at `uv`, in tile units: soft streaks, no
+/// beads and no gaps, averaging about 0.8.
+///
+/// Value noise on a lattice whose cell indices are wrapped like the beads',
+/// so it is periodic with period 1 and the texture tiles. Kept between about
+/// 0.62 and 0.98, so the coat is never cut through to black the way the gaps
+/// between scales are — a pelt is soft, and at range it should be a colour,
+/// not a texture.
+fn fur_at(uv: Vec2) -> f32 {
+    let mut sum = 0.0;
+    for (octave, &(across, along, weight)) in FUR_OCTAVES.iter().enumerate() {
+        let salt = 0xF0F0_0001 + octave as u32;
+        let p = uv * Vec2::new(across as f32, along as f32);
+        let (i, j) = (p.x.floor() as i32, p.y.floor() as i32);
+        let corner = |di: i32, dj: i32| {
+            let (wi, wj) = ((i + di).rem_euclid(across), (j + dj).rem_euclid(along));
+            unit(hash3(salt, wi as u32, wj as u32))
+        };
+        // Smoothstepped, so the streaks are soft-edged rather than blocks.
+        let f = p - p.floor();
+        let (sx, sy) = (f.x * f.x * (3.0 - 2.0 * f.x), f.y * f.y * (3.0 - 2.0 * f.y));
+        let bottom = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * sx;
+        let top = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * sx;
+        sum += weight * (bottom + (top - bottom) * sy);
+    }
+    0.8 + 0.36 * (sum - 0.5)
+}
+
 /// Texture resolution, square. 256 is plenty for a pattern that repeats every
 /// metre of hide, and keeps the mip chain small.
 const SIZE: u32 = 256;
 
-/// The scale texture for a pattern: domed beads with dark gaps, tiling in
-/// both directions, mip-mapped.
+/// The scale texture for a pattern: domed beads with dark gaps, or for fur
+/// soft streaks, tiling in both directions, mip-mapped.
 ///
 /// Mip-mapped by hand because `Image::new` makes a single level, and a fine
 /// repeating pattern without mips shimmers into moiré on anything further
@@ -306,7 +398,7 @@ mod tests {
     /// could not.
     #[test]
     fn the_scale_texture_tiles_and_carries_its_mips() {
-        for pattern in [Pattern::Carnivore, Pattern::Herbivore] {
+        for pattern in [Pattern::Carnivore, Pattern::Herbivore, Pattern::Fur] {
             for k in 0..400 {
                 let uv = Vec2::new(unit(hash3(9, k, 0)), unit(hash3(9, k, 1)));
                 let here = scale_at(pattern, uv);
@@ -352,5 +444,95 @@ mod tests {
                 assert!(!blue(c), "a herbivore with a blue scale at {ring}, {side}");
             }
         }
+    }
+
+    /// Every region of the body, for the tests that sweep the whole animal.
+    const REGIONS: [Region; 9] = [
+        Region::Torso,
+        Region::Neck,
+        Region::Head,
+        Region::Jaw,
+        Region::Tail(0),
+        Region::Tail(1),
+        Region::Tail(2),
+        Region::Limb,
+        Region::Foot,
+    ];
+
+    /// Fur is shading, not colour: grey to within a few hundredths wherever
+    /// it is sampled, and never dark enough to blacken the coat.
+    #[test]
+    fn fur_colours_are_near_neutral() {
+        let fur = Skin::new(Pattern::Fur);
+        for region in REGIONS {
+            for ring in 0..9 {
+                for side in 0..12 {
+                    let angle = side as f32 / 12.0 * std::f32::consts::TAU;
+                    let c = fur.colour(region, angle, ring, side);
+                    let channels = [c.red, c.green, c.blue];
+                    let (lo, hi) = channels
+                        .iter()
+                        .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+                    assert!(hi - lo < 0.08, "{region:?} fur tinted: {c:?}");
+                    assert!(
+                        (0.5..=1.0).contains(&lo) && hi <= 1.0,
+                        "{region:?} fur out of range: {c:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Countershaded: on every part of the body, the back is darker than the
+    /// belly, averaged over the streaks.
+    #[test]
+    fn fur_is_darker_on_the_back_than_the_belly() {
+        let fur = Skin::new(Pattern::Fur);
+        let brightness = |angle: f32, region: Region| {
+            (0..9)
+                .map(|ring| {
+                    let c = fur.colour(region, angle, ring, 3);
+                    c.red + c.green + c.blue
+                })
+                .sum::<f32>()
+        };
+        for region in REGIONS {
+            let back = brightness(std::f32::consts::FRAC_PI_2, region);
+            let belly = brightness(-std::f32::consts::FRAC_PI_2, region);
+            assert!(back < belly * 0.9, "{region:?}: back {back}, belly {belly}");
+        }
+    }
+
+    /// The fur texture is soft streaks lying along `v`: no gaps cut into it,
+    /// its mean where the coat colour is meant to sit, and it changes faster
+    /// across the hair than along it.
+    #[test]
+    fn fur_is_soft_streaks_along_the_body() {
+        let samples: Vec<Vec2> = (0..2000)
+            .map(|k| Vec2::new(unit(hash3(17, k, 0)), unit(hash3(17, k, 1))))
+            .collect();
+        let values: Vec<f32> = samples
+            .iter()
+            .map(|&uv| scale_at(Pattern::Fur, uv))
+            .collect();
+        let mean = values.iter().sum::<f32>() / values.len() as f32;
+        assert!((mean - 0.8).abs() < 0.03, "fur averages {mean}");
+        let (lo, hi) = values
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
+        assert!(lo > 0.6 && hi < 1.0, "fur runs {lo}..{hi}");
+
+        let step = 1.0 / 128.0;
+        let change = |by: Vec2| {
+            samples
+                .iter()
+                .map(|&uv| (scale_at(Pattern::Fur, uv + by) - scale_at(Pattern::Fur, uv)).abs())
+                .sum::<f32>()
+        };
+        let (across, along) = (change(Vec2::X * step), change(Vec2::Y * step));
+        assert!(
+            across > 3.0 * along,
+            "fur changes {across} across the hair and {along} along it"
+        );
     }
 }

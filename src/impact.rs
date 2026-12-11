@@ -95,6 +95,9 @@ pub fn dust_colour(surface: Surface) -> Color {
         Surface::Alpine => Color::srgb(0.97, 0.97, 0.97),
         Surface::Basalt => Color::srgb(0.40, 0.38, 0.37),
         Surface::Lava => Color::srgb(0.55, 0.42, 0.36),
+        // Frost and grit off frozen ground: paler and greyer than the soil
+        // of the tropical lowland.
+        Surface::Tundra => Color::srgb(0.86, 0.85, 0.80),
     }
 }
 
@@ -396,6 +399,7 @@ mod tests {
             Surface::Alpine,
             Surface::Basalt,
             Surface::Lava,
+            Surface::Tundra,
         ] {
             let ground = surface.albedo();
             let dust = dust_colour(surface).to_linear();

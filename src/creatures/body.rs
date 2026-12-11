@@ -25,6 +25,7 @@ use bevy::prelude::*;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
 use crate::creatures::skin::{Region, Skin};
+use crate::util::{hash3, unit};
 use crate::world::plants::MeshBuilder;
 
 /// Sides around a tube.
@@ -116,8 +117,11 @@ fn tube(
 
         match &previous {
             None => {
+                // Clockwise seen from +Z, so the base faces back down -Z.
+                // It was wound the other way until 2026-12-11 and faced into
+                // the tube; nothing had checked a cap until the hump did.
                 for s in 0..SIDES {
-                    builder.tri(base_cap, row[s], row[s + 1]);
+                    builder.tri(base_cap, row[s + 1], row[s]);
                 }
             }
             Some(prev) => {
@@ -136,7 +140,7 @@ fn tube(
             paint(FRAC_PI_2, rings, 0),
         );
         for s in 0..SIDES {
-            builder.tri(tip, last[s + 1], last[s]);
+            builder.tri(tip, last[s], last[s + 1]);
         }
     }
 }
@@ -413,6 +417,28 @@ pub enum Ornament {
     TailSpikes { length: f32 },
     /// A thick dome on top of the skull (Pachycephalosaurus).
     Dome { radius: f32 },
+    /// A pair of long tusks curving out, down and up from the upper jaw
+    /// (mammoth; a boar's are short).
+    Tusks { length: f32 },
+    /// A trunk hanging from the snout and curling forward at the tip (mammoth).
+    Trunk { length: f32 },
+    /// A pair of antlers, branching up and out from the top of the skull;
+    /// `span` is tip-to-tip width.
+    Antlers { span: f32 },
+    /// A hump over the shoulders, rising `height` above the back (bison,
+    /// mammoth, Megaloceros, muskox).
+    Hump { height: f32 },
+    /// Two long sabre canines hanging from the upper jaw (Smilodon).
+    SabreTeeth { length: f32 },
+    /// A pair of horns sweeping out sideways from the skull then up (bison; muskox).
+    CurvedHorns { length: f32 },
+    /// One great horn on the forehead (Elasmotherium; a woolly rhino adds a
+    /// small one behind its NoseHorn).
+    ForeheadHorn { length: f32 },
+    /// A pair of ears standing up at the back of the skull.
+    Ears { size: f32 },
+    /// A skirt of long shaggy hair hanging under the neck and chest, `length` long.
+    Shag { length: f32 },
 }
 
 /// Which bone an ornament rides on; its mesh is in that bone's local space.
@@ -486,6 +512,15 @@ pub fn ornament_meshes(
         }
         Ornament::TailSpikes { length } => (OrnamentOn::TailTip, Horn, tail_spikes(frame, length)),
         Ornament::Dome { radius } => (OrnamentOn::Head, Hide, dome(frame, radius, skin)),
+        Ornament::Tusks { length } => (OrnamentOn::Head, Horn, tusks(frame, length)),
+        Ornament::Trunk { length } => (OrnamentOn::Head, Hide, trunk(frame, length, skin)),
+        Ornament::Antlers { span } => (OrnamentOn::Head, Horn, antlers(frame, span)),
+        Ornament::Hump { height } => (OrnamentOn::Torso, Hide, hump(frame, height, skin)),
+        Ornament::SabreTeeth { length } => (OrnamentOn::Head, Horn, sabre_teeth(frame, length)),
+        Ornament::CurvedHorns { length } => (OrnamentOn::Head, Horn, curved_horns(frame, length)),
+        Ornament::ForeheadHorn { length } => (OrnamentOn::Head, Horn, forehead_horn(frame, length)),
+        Ornament::Ears { size } => (OrnamentOn::Head, Hide, ears(frame, size, skin)),
+        Ornament::Shag { length } => (OrnamentOn::Torso, Hide, shag(frame, length, skin)),
     };
     let mesh = match material {
         Hide => builder.build_welded(),
@@ -842,6 +877,477 @@ fn dome(frame: &OrnamentFrame, radius: f32, skin: &Skin) -> MeshBuilder {
     builder
 }
 
+/// Hermite smoothstep: 0 below `from`, 1 above `to`, an S between.
+fn smooth(from: f32, to: f32, x: f32) -> f32 {
+    let t = ((x - from) / (to - from)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// A tapered tube swept along a curved `path`, capped at both ends.
+///
+/// [`tube`] is straight, and a mammoth is mostly curves: a tusk that is a
+/// straight spike reads as a rhino horn stuck in the wrong place. `radius`
+/// gives the radius `s` of the way along the path by length; `flat` squashes
+/// the cross-section across the path's side axis, which for a part hanging
+/// down or standing up is the animal's left-right, so a sabre is a blade
+/// rather than a rod.
+///
+/// The cross-section is carried along by parallel transport — each ring's
+/// side axis is the last one's with the new tangent taken out — rather than
+/// re-aimed at every ring the way [`aim`] would, because aiming flips the
+/// frame over wherever the path passes straight up or down, and a trunk does
+/// exactly that. A flipped frame twists the tube into a bow tie.
+///
+/// Painted with `skin` it is welded hide with a seam twin, like [`tube`];
+/// without, it is plain horn.
+fn sweep(
+    builder: &mut MeshBuilder,
+    path: &[Vec3],
+    sides: usize,
+    radius: impl Fn(f32) -> f32,
+    flat: f32,
+    paint: Option<(&Skin, Region)>,
+) {
+    fn put(builder: &mut MeshBuilder, p: Vec3, uv: Vec2, colour: Option<LinearRgba>) -> u32 {
+        match colour {
+            Some(colour) => builder.push_painted(p, uv, colour),
+            None => builder.push(p, uv),
+        }
+    }
+
+    let n = path.len();
+    assert!(n >= 2, "a sweep needs a path of two points or more");
+    let mut along = vec![0.0; n];
+    for i in 1..n {
+        along[i] = along[i - 1] + path[i].distance(path[i - 1]);
+    }
+    let total = along[n - 1].max(f32::EPSILON);
+    let tangent = |i: usize| (path[(i + 1).min(n - 1)] - path[i.saturating_sub(1)]).normalize();
+    let colour = |angle: f32, ring: usize, side: usize| {
+        paint.map(|(skin, region)| skin.colour(region, angle, ring, side))
+    };
+    // Painted, the seam needs its own column so the texture closes; plain
+    // horn has no texture to close and shares the first column instead.
+    let columns = if paint.is_some() { sides + 1 } else { sides };
+    let next = |s: usize| {
+        if paint.is_some() {
+            s + 1
+        } else {
+            (s + 1) % sides
+        }
+    };
+    let (around, tile) = match paint {
+        Some((skin, _)) => {
+            let mean = radius(0.5);
+            ((TAU * mean / skin.tile).round().max(1.0), skin.tile)
+        }
+        None => (1.0, total),
+    };
+
+    let mut side_axis = aim(tangent(0)).x_axis.truncate();
+    let mut rows: Vec<Vec<u32>> = Vec::with_capacity(n);
+    for (ring, &centre) in path.iter().enumerate() {
+        let forward = tangent(ring);
+        side_axis = (side_axis - forward * side_axis.dot(forward))
+            .try_normalize()
+            .unwrap_or_else(|| forward.any_orthonormal_vector());
+        let up_axis = forward.cross(side_axis);
+        let r = radius(along[ring] / total);
+        let row = (0..columns)
+            .map(|s| {
+                let angle = (s % sides) as f32 / sides as f32 * TAU;
+                let at = centre + (side_axis * angle.cos() * flat + up_axis * angle.sin()) * r;
+                let uv = Vec2::new(s as f32 / sides as f32 * around, along[ring] / tile);
+                put(builder, at, uv, colour(angle, ring, s % sides))
+            })
+            .collect();
+        rows.push(row);
+    }
+
+    // Wound like `horn`'s base cap and point, so both ends face outward.
+    let base = put(builder, path[0], Vec2::ZERO, colour(-FRAC_PI_2, 0, 0));
+    let tip = put(
+        builder,
+        path[n - 1],
+        Vec2::new(0.0, along[n - 1] / tile),
+        colour(FRAC_PI_2, n - 1, 0),
+    );
+    for s in 0..sides {
+        builder.tri(base, rows[0][next(s)], rows[0][s]);
+        builder.tri(tip, rows[n - 1][s], rows[n - 1][next(s)]);
+    }
+    for pair in rows.windows(2) {
+        let (prev, row) = (&pair[0], &pair[1]);
+        for s in 0..sides {
+            builder.quad(prev[s], prev[next(s)], row[next(s)], row[s]);
+        }
+    }
+}
+
+/// `steps + 1` points along `shape(u)` for `u` in 0..=1, moved to start at
+/// `start` and scaled so the whole curve is `length` long.
+///
+/// So a shape is drawn once in whatever units are convenient, and `length`
+/// on the dev panel means the length of the tusk, not the length of the box
+/// the tusk fits in.
+fn curve(start: Vec3, length: f32, steps: usize, shape: impl Fn(f32) -> Vec3) -> Vec<Vec3> {
+    let raw: Vec<Vec3> = (0..=steps)
+        .map(|i| shape(i as f32 / steps as f32))
+        .collect();
+    let drawn: f32 = raw.windows(2).map(|w| w[0].distance(w[1])).sum();
+    let scale = length / drawn.max(f32::EPSILON);
+    raw.iter().map(|&p| start + (p - raw[0]) * scale).collect()
+}
+
+/// Segments along a tusk, a sabre or a curved horn: enough that the curve
+/// reads as a curve and not as a jointed pipe.
+const CURVE_STEPS: usize = 8;
+
+/// One tusk's centreline, `sign` the side: out of the upper jaw under the
+/// snout, forward all the way, sweeping out and down and then up and a
+/// little back in at the tip — the mammoth's spiral, flattened to a curve.
+fn tusk_path(frame: &OrnamentFrame, length: f32, sign: f32) -> Vec<Vec3> {
+    let t = 0.82;
+    let r = skull_radius(frame.head_radius, t);
+    let root = Vec3::new(sign * r * 0.45, -r * 0.45, frame.head_length * t);
+    curve(root, length, CURVE_STEPS, |u| {
+        Vec3::new(
+            sign * 0.45 * (u * PI * 0.75).sin(),
+            -0.40 * (u * PI).sin() + 0.30 * u * u,
+            u,
+        )
+    })
+}
+
+/// Two tusks. Thick at the root, held under the snout's width so a short
+/// face does not grow tusks from stumps wider than itself; a boar's are the
+/// same curve, short.
+fn tusks(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let base = (length * 0.07).min(skull_radius(frame.head_radius, 0.82) * 0.40);
+    let mut builder = MeshBuilder::new();
+    for sign in [-1.0, 1.0] {
+        sweep(
+            &mut builder,
+            &tusk_path(frame, length, sign),
+            HORN_SIDES,
+            |s| base * (1.0 - 0.7 * s),
+            1.0,
+            None,
+        );
+    }
+    builder
+}
+
+/// Rings along a trunk. Twelve, because it bends through more than a right
+/// angle and the curl at the tip is the part that says "trunk".
+const TRUNK_STEPS: usize = 12;
+
+/// The trunk's centreline: out of the end of the snout, forward and down,
+/// hanging just past straight down, then curling forward and up at the tip.
+///
+/// Drawn by its heading in the up-forward plane rather than by position, so
+/// it is one smooth bend whatever the length.
+fn trunk_path(frame: &OrnamentFrame, length: f32) -> Vec<Vec3> {
+    let mut at = Vec3::new(0.0, -frame.head_radius * 0.10, frame.head_length * 0.92);
+    let step = length / TRUNK_STEPS as f32;
+    let mut path = vec![at];
+    for i in 0..TRUNK_STEPS {
+        let u = (i as f32 + 0.5) / TRUNK_STEPS as f32;
+        // Radians below forward: 0.5 at the root, just past vertical by the
+        // middle, swinging back up to a little above forward at the tip.
+        let heading = -0.5 - 1.15 * smooth(0.0, 0.45, u) + 1.9 * smooth(0.6, 1.0, u);
+        at += Vec3::new(0.0, heading.sin(), heading.cos()) * step;
+        path.push(at);
+    }
+    path
+}
+
+/// A mammoth's trunk, in hide: as thick as the snout it grows from at the
+/// root, a third of that at the tip.
+fn trunk(frame: &OrnamentFrame, length: f32, skin: &Skin) -> MeshBuilder {
+    let base = (frame.head_radius * 0.38).min(length * 0.14);
+    let mut builder = MeshBuilder::new();
+    sweep(
+        &mut builder,
+        &trunk_path(frame, length),
+        SIDES,
+        |s| base * (1.0 - 0.6 * s),
+        1.0,
+        Some((skin, Region::Head)),
+    );
+    builder
+}
+
+/// Rings along an antler's main beam.
+const ANTLER_STEPS: usize = 6;
+
+/// A tine: a straight spike off the beam, as `(base, direction, length)`.
+type Tine = (Vec3, Vec3, f32);
+
+/// One antler, `sign` the side: its main beam's centreline, and its tines.
+///
+/// The beam leaves the top of the skull, swings out sideways fast and rises
+/// steadily, swept back and then forward — the shape a reindeer and a
+/// Megaloceros share at the range they are seen at. A brow tine points
+/// forward over the face; two more stand up off the beam. The beam ends at
+/// half `span` out from the midline, so `span` is the tip-to-tip width.
+fn antler(frame: &OrnamentFrame, span: f32, sign: f32) -> (Vec<Vec3>, [Tine; 3]) {
+    let h = frame.head_radius;
+    let t = 0.22;
+    let r = skull_radius(h, t);
+    let x = h * 0.40;
+    let y = (r * r - x * x).max(0.0).sqrt() * 0.85;
+    let root = Vec3::new(sign * x, y, frame.head_length * t);
+    let reach = (span * 0.5 - x).max(0.0);
+    let beam: Vec<Vec3> = (0..=ANTLER_STEPS)
+        .map(|i| {
+            let u = i as f32 / ANTLER_STEPS as f32;
+            root + Vec3::new(
+                sign * reach * (1.0 - (1.0 - u) * (1.0 - u)),
+                span * 0.38 * u,
+                span * (0.06 * u - 0.18 * (u * PI).sin()),
+            )
+        })
+        .collect();
+    let [brow, middle, top] = TINES_AT;
+    let tines = [
+        (beam[brow], Vec3::new(sign * 0.10, 0.45, 1.0), span * 0.22),
+        (beam[middle], Vec3::new(sign * 0.15, 1.0, 0.30), span * 0.25),
+        (beam[top], Vec3::new(sign * 0.15, 1.0, 0.30), span * 0.20),
+    ];
+    (beam, tines)
+}
+
+/// Which of the beam's points each tine grows from: brow, middle, top.
+const TINES_AT: [usize; 3] = [1, 3, 5];
+
+/// A pair of antlers, in horn: two beams and six tines, about 240 triangles.
+fn antlers(frame: &OrnamentFrame, span: f32) -> MeshBuilder {
+    let base = (span * 0.035).min(frame.head_radius * 0.30);
+    let beam_radius = |s: f32| base * (1.0 - 0.6 * s);
+    let mut builder = MeshBuilder::new();
+    for sign in [-1.0, 1.0] {
+        let (beam, tines) = antler(frame, span, sign);
+        sweep(&mut builder, &beam, HORN_SIDES, beam_radius, 1.0, None);
+        for ((at, direction, length), i) in tines.into_iter().zip(TINES_AT) {
+            let s = i as f32 / ANTLER_STEPS as f32;
+            horn(&mut builder, at, direction, length, beam_radius(s) * 0.75);
+        }
+    }
+    builder
+}
+
+/// Where along the torso a hump is highest, as a share of hips to shoulder.
+const HUMP_AT: f32 = 0.78;
+
+/// A hump over the shoulders: a long, rounded ridge standing `height` above
+/// the back, its lower half sunk in the body.
+///
+/// A swollen tube along the spine, squashed taller than it is wide — the
+/// same rounded ellipsoid as the club and the dome — so it reads from the
+/// side as the bison's high shoulder and from in front as a ridge rather
+/// than a ball on its back.
+fn hump(frame: &OrnamentFrame, height: f32, skin: &Skin) -> MeshBuilder {
+    let back = torso_radius(frame.body_radius, HUMP_AT);
+    let long = frame.body_length * 0.44;
+    let wide = back * 0.78;
+    // Centred halfway up the back and reaching `height` above it.
+    let deep = height + back * 0.5;
+    let centre = Vec3::new(0.0, back * 0.5, frame.body_length * HUMP_AT);
+    let mut builder = MeshBuilder::new();
+    tube(
+        &mut builder,
+        Mat4::from_translation(centre - Vec3::Z * long * 0.5)
+            * Mat4::from_scale(Vec3::new(1.0, deep / wide, 1.0)),
+        long,
+        wide * ROUNDED_END,
+        wide * ROUNDED_END,
+        1.0 / ROUNDED_END - 1.0,
+        6,
+        skin,
+        Region::Torso,
+    );
+    builder
+}
+
+/// One sabre's centreline, `sign` the side: straight down from the upper
+/// jaw, bowing forward a little and then back, the way the real ones curve.
+fn sabre_path(frame: &OrnamentFrame, length: f32, sign: f32) -> Vec<Vec3> {
+    let t = 0.74;
+    let r = skull_radius(frame.head_radius, t);
+    let root = Vec3::new(sign * r * 0.42, -r * 0.70, frame.head_length * t);
+    curve(root, length, CURVE_STEPS, |u| {
+        Vec3::new(0.0, -u, 0.08 * u - 0.22 * u * u)
+    })
+}
+
+/// Smilodon's sabres: two long canines hanging past the lower jaw, flattened
+/// side to side into blades. Pale against the hide for the reason teeth are.
+fn sabre_teeth(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let base = (length * 0.11).min(skull_radius(frame.head_radius, 0.74) * 0.30);
+    let mut builder = MeshBuilder::new();
+    for sign in [-1.0, 1.0] {
+        sweep(
+            &mut builder,
+            &sabre_path(frame, length, sign),
+            HORN_SIDES,
+            |s| base * (1.0 - 0.8 * s),
+            0.45,
+            None,
+        );
+    }
+    builder
+}
+
+/// One curved horn's centreline, `sign` the side: out sideways from the top
+/// of the skull, dipping a little, then hooking up and slightly forward —
+/// a bison's, and near enough a muskox's.
+fn curved_horn_path(frame: &OrnamentFrame, length: f32, sign: f32) -> Vec<Vec3> {
+    let t = 0.18;
+    let r = skull_radius(frame.head_radius, t);
+    let root = Vec3::new(sign * r * 0.55, r * 0.55, frame.head_length * t);
+    curve(root, length, CURVE_STEPS, |u| {
+        let a = u * 1.6;
+        Vec3::new(
+            sign * a.sin(),
+            0.9 * (1.0 - a.cos()) - 0.2 * (u * PI).sin(),
+            0.3 * u,
+        )
+    })
+}
+
+/// A pair of horns sweeping out and up, thick at the root.
+fn curved_horns(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let base = (length * 0.20).min(skull_radius(frame.head_radius, 0.18) * 0.40);
+    let mut builder = MeshBuilder::new();
+    for sign in [-1.0, 1.0] {
+        sweep(
+            &mut builder,
+            &curved_horn_path(frame, length, sign),
+            HORN_SIDES,
+            |s| base * (1.0 - 0.85 * s),
+            1.0,
+            None,
+        );
+    }
+    builder
+}
+
+/// Where along the skull a forehead horn grows: well behind the snout, so a
+/// woolly rhino's pair reads as two horns and not one wide one.
+const FOREHEAD_AT: f32 = 0.42;
+
+/// One great horn on the forehead, standing up and a little forward.
+fn forehead_horn(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let r = skull_radius(frame.head_radius, FOREHEAD_AT);
+    let mut builder = MeshBuilder::new();
+    horn(
+        &mut builder,
+        Vec3::new(0.0, r * 0.75, frame.head_length * FOREHEAD_AT),
+        Vec3::new(0.0, 1.0, 0.2),
+        length,
+        (length * 0.25).min(r * 0.75),
+    );
+    builder
+}
+
+/// A pair of ears at the back of the skull, standing up and a little out.
+///
+/// Each is a swollen tube squashed flat front to back, so it is a leaf seen
+/// from in front and a spike from the side. Two ears are a mammal's head
+/// against the sky at any range a dinosaur's is a lump — which is why the
+/// horse and the wolf need them more than anything else.
+fn ears(frame: &OrnamentFrame, size: f32, skin: &Skin) -> MeshBuilder {
+    let h = frame.head_radius;
+    let t = 0.12;
+    let r = skull_radius(h, t);
+    let x = h * 0.50;
+    let y = (r * r - x * x).max(0.0).sqrt() * 0.90;
+    let mut builder = MeshBuilder::new();
+    for sign in [-1.0, 1.0] {
+        // `aim` keeps local X level, which for a part standing up is front
+        // to back: the axis to squash a leaf flat along.
+        tube(
+            &mut builder,
+            Mat4::from_translation(Vec3::new(sign * x, y, frame.head_length * t))
+                * aim(Vec3::new(sign * 0.35, 1.0, -0.15))
+                * Mat4::from_scale(Vec3::new(0.35, 1.0, 1.0)),
+            size,
+            size * 0.30,
+            size * 0.06,
+            0.7,
+            3,
+            skin,
+            Region::Head,
+        );
+    }
+    builder
+}
+
+/// Where along the torso the shag starts, as a share of hips to shoulder.
+const SHAG_FROM: f32 = 0.55;
+/// Rings along the shag, each with its own ragged hem.
+const SHAG_RINGS: usize = 12;
+
+/// A skirt of long hair under the chest: a slab whose top is sunk inside the
+/// body and whose sides flare out of the lower flanks and hang `length` below
+/// the belly, its hem ragged ring by ring.
+///
+/// Not strands: a dozen hanging tubes costs five times the triangles and at
+/// 150 m is the same dark fringe. It grows out of the belly over its first
+/// stretch, so it does not start as a cliff, and is full length from the
+/// chest forward, where a mammoth's and a bison's hang longest.
+///
+/// Its texture runs down the hair rather than along the body, so the fur
+/// streaks hang.
+fn shag(frame: &OrnamentFrame, length: f32, skin: &Skin) -> MeshBuilder {
+    // Lower flank, every corner: clear of the carnivore's flank stripe and of
+    // the pale belly, and the hem is not a different colour from the rest.
+    const ANGLES: [f32; 4] = [-0.45, -0.45, PI + 0.45, PI + 0.45];
+    let (body_length, r) = (frame.body_length, frame.body_radius);
+    let mut builder = MeshBuilder::new();
+    let mut first: Option<[u32; 4]> = None;
+    let mut previous: Option<[u32; 4]> = None;
+    for ring in 0..=SHAG_RINGS {
+        let t = SHAG_FROM + (1.0 - SHAG_FROM) * ring as f32 / SHAG_RINGS as f32;
+        let z = t * body_length;
+        let surface = torso_radius(r, t);
+        let grow = smooth(SHAG_FROM, SHAG_FROM + 0.2, t);
+        let hem = |side: u32| {
+            let ragged = 0.8 + 0.2 * unit(hash3(0x5BA6_0001, ring as u32, side));
+            -surface * (0.70 + 0.30 * grow) - length * grow * ragged
+        };
+        let wide = surface * (0.55 + 0.50 * grow);
+        // Round anticlockwise seen from +Z, like `blade`: up the right side,
+        // across the top inside the body, down the left, along the hem.
+        let corners = [
+            Vec3::new(wide, hem(0), z),
+            Vec3::new(surface * 0.75, -surface * 0.10, z),
+            Vec3::new(-surface * 0.75, -surface * 0.10, z),
+            Vec3::new(-wide, hem(1), z),
+        ];
+        let row: [u32; 4] = std::array::from_fn(|k| {
+            builder.push_painted(
+                corners[k],
+                Vec2::new(z, corners[k].y) / skin.tile,
+                skin.colour(Region::Torso, ANGLES[k], ring, k),
+            )
+        });
+        if let Some(prev) = previous {
+            for k in 0..4 {
+                builder.quad(prev[k], prev[(k + 1) % 4], row[(k + 1) % 4], row[k]);
+            }
+        }
+        first.get_or_insert(row);
+        previous = Some(row);
+    }
+    if let (Some(start), Some(end)) = (first, previous) {
+        builder.quad(start[3], start[2], start[1], start[0]);
+        builder.quad(end[0], end[1], end[2], end[3]);
+    }
+    builder
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -861,7 +1367,7 @@ mod tests {
     }
 
     /// One of every ornament, at sizes a species might use.
-    fn every() -> [Ornament; 9] {
+    fn every() -> [Ornament; 18] {
         [
             Ornament::Crest { length: 1.2 },
             Ornament::NoseHorn { length: 0.5 },
@@ -875,7 +1381,21 @@ mod tests {
             Ornament::TailClub { radius: 0.35 },
             Ornament::TailSpikes { length: 0.5 },
             Ornament::Dome { radius: 0.3 },
+            Ornament::Tusks { length: 1.5 },
+            Ornament::Trunk { length: 1.5 },
+            Ornament::Antlers { span: 1.6 },
+            Ornament::Hump { height: 0.5 },
+            Ornament::SabreTeeth { length: 0.5 },
+            Ornament::CurvedHorns { length: 0.5 },
+            Ornament::ForeheadHorn { length: 0.6 },
+            Ornament::Ears { size: 0.3 },
+            Ornament::Shag { length: 0.6 },
         ]
+    }
+
+    /// The ornaments the Ice Age mammals brought, which are held to a budget.
+    fn mammal() -> [Ornament; 9] {
+        every()[9..].try_into().expect("nine mammal ornaments")
     }
 
     fn points(mesh: &Mesh) -> Vec<Vec3> {
@@ -1057,6 +1577,346 @@ mod tests {
             .collect()
     }
 
+    /// Every face of a convex mesh, or of the part of one lying to one side
+    /// of `keep`, faces away from that part's middle.
+    fn faces_away_from_the_middle(ornament: Ornament, keep: impl Fn(Vec3) -> bool) {
+        let faces: Vec<[Vec3; 3]> = triangles(ornament)
+            .into_iter()
+            .filter(|&[a, b, c]| keep((a + b + c) / 3.0))
+            .collect();
+        assert!(!faces.is_empty(), "{ornament:?} has no faces to check");
+        let middle = faces.iter().flatten().copied().sum::<Vec3>() / (faces.len() * 3) as f32;
+        for [a, b, c] in &faces {
+            let normal = (*b - *a).cross(*c - *a);
+            let out = (*a + *b + *c) / 3.0 - middle;
+            assert!(
+                normal.dot(out) > 0.0,
+                "{ornament:?} face {a} {b} {c} faces inward"
+            );
+        }
+    }
+
+    /// Every segment of `spines` near `p` — within half again the distance of
+    /// the nearest — as the point on it nearest `p` and its direction.
+    fn near_on(spines: &[Vec<Vec3>], p: Vec3) -> Vec<(Vec3, Vec3)> {
+        let mut found: Vec<(f32, Vec3, Vec3)> = Vec::new();
+        for spine in spines {
+            for pair in spine.windows(2) {
+                let (a, b) = (pair[0], pair[1]);
+                let along = ((p - a).dot(b - a) / (b - a).length_squared()).clamp(0.0, 1.0);
+                let q = a + (b - a) * along;
+                found.push((p.distance(q), q, (b - a).normalize()));
+            }
+        }
+        let nearest = found.iter().map(|f| f.0).fold(f32::MAX, f32::min);
+        found
+            .into_iter()
+            .filter(|f| f.0 <= nearest * 1.5 + 1e-4)
+            .map(|(_, q, along)| (q, along))
+            .collect()
+    }
+
+    /// A curved ornament's faces point away from the centreline they were
+    /// swept along. The end caps, whose faces look along the centreline, are
+    /// left out. Where one part grows out of another — a tine out of its
+    /// beam — the buried root of the one is nearer the other's centreline,
+    /// so a face passes if it faces away from any centreline about as near
+    /// as the nearest; an inside-out face looks straight back at all of them.
+    /// Faces touching a `buried` point — a tine's base cap, which sits on the
+    /// beam's centreline and is lost inside it — are not checked.
+    fn faces_away_from(ornament: Ornament, spines: &[Vec<Vec3>], buried: &[Vec3]) {
+        for [a, b, c] in triangles(ornament) {
+            if [a, b, c].iter().any(|v| buried.contains(v)) {
+                continue;
+            }
+            let normal = (b - a).cross(c - a).normalize_or_zero();
+            let centre = (a + b + c) / 3.0;
+            let outward = near_on(spines, centre).into_iter().any(|(q, along)| {
+                normal.dot(along).abs() > 0.8 || normal.dot((centre - q).normalize_or_zero()) > -0.2
+            });
+            assert!(outward, "{ornament:?} face {a} {b} {c} faces inward");
+        }
+    }
+
+    /// The same for the mammals' ornaments: the convex ones away from their
+    /// middles, the swept ones away from their centrelines, and the shag —
+    /// convex ring by ring but not overall, its hem being ragged — away from
+    /// the middle of the two rings each face spans.
+    #[test]
+    fn mammal_ornaments_face_outward() {
+        let f = frame();
+        faces_away_from_the_middle(Ornament::ForeheadHorn { length: 0.6 }, |_| true);
+        faces_away_from_the_middle(Ornament::Hump { height: 0.5 }, |_| true);
+        faces_away_from_the_middle(Ornament::Dome { radius: 0.3 }, |_| true);
+        // A frill's two broad faces are a tube's end caps, so this is the
+        // check that `tube` caps its ends outward.
+        faces_away_from_the_middle(Ornament::Frill { radius: 0.7 }, |_| true);
+        faces_away_from_the_middle(Ornament::TailClub { radius: 0.35 }, |_| true);
+        for side in [-1.0, 1.0] {
+            faces_away_from_the_middle(Ornament::Ears { size: 0.3 }, |c| c.x * side > 0.0);
+        }
+
+        let pair = |path: fn(&OrnamentFrame, f32, f32) -> Vec<Vec3>, length: f32| {
+            vec![path(&f, length, -1.0), path(&f, length, 1.0)]
+        };
+        faces_away_from(Ornament::Tusks { length: 1.5 }, &pair(tusk_path, 1.5), &[]);
+        faces_away_from(
+            Ornament::SabreTeeth { length: 0.5 },
+            &pair(sabre_path, 0.5),
+            &[],
+        );
+        faces_away_from(
+            Ornament::CurvedHorns { length: 0.5 },
+            &pair(curved_horn_path, 0.5),
+            &[],
+        );
+        faces_away_from(Ornament::Trunk { length: 1.5 }, &[trunk_path(&f, 1.5)], &[]);
+        let (mut antler_spines, mut tine_bases) = (Vec::new(), Vec::new());
+        for sign in [-1.0, 1.0] {
+            let (beam, tines) = antler(&f, 1.6, sign);
+            antler_spines.push(beam);
+            for (at, direction, length) in tines {
+                antler_spines.push(vec![at, at + direction.normalize() * length]);
+                tine_bases.push(at);
+            }
+        }
+        faces_away_from(Ornament::Antlers { span: 1.6 }, &antler_spines, &tine_bases);
+
+        let shag = triangles(Ornament::Shag { length: 0.6 });
+        let corners: Vec<Vec3> = shag.iter().flatten().copied().collect();
+        let mid_z = corners.iter().map(|v| v.z).sum::<f32>() / corners.len() as f32;
+        for [a, b, c] in &shag {
+            let normal = (*b - *a).cross(*c - *a);
+            let centre = (*a + *b + *c) / 3.0;
+            if normal.z.abs() > 0.9 * normal.length() {
+                // An end of the skirt: it faces away from the other end.
+                assert!(
+                    normal.z * (centre.z - mid_z) > 0.0,
+                    "shag end {a} {b} {c} faces inward"
+                );
+                continue;
+            }
+            let (lo, hi) = (a.z.min(b.z).min(c.z), a.z.max(b.z).max(c.z));
+            let span: Vec<Vec3> = corners
+                .iter()
+                .copied()
+                .filter(|v| v.z >= lo - 1e-4 && v.z <= hi + 1e-4)
+                .collect();
+            let middle = span.iter().sum::<Vec3>() / span.len() as f32;
+            assert!(
+                normal.dot(centre - middle) > 0.0,
+                "shag face {a} {b} {c} faces inward"
+            );
+        }
+    }
+
+    /// The mammals' extras are cheap: under 400 triangles each, so a herd of
+    /// mammoths in tusks, trunk, ears, hump and shag is not a herd of
+    /// dinosaurs' worth of geometry twice over.
+    #[test]
+    fn mammal_ornaments_stay_in_budget() {
+        for ornament in mammal() {
+            for (_, _, mesh) in ornament_meshes(ornament, &frame(), &Skin::new(Pattern::Fur)) {
+                let triangles = mesh.indices().map_or(0, |i| i.len()) / 3;
+                assert!(
+                    triangles > 0 && triangles < 400,
+                    "{ornament:?} is {triangles} triangles"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn tusks_curve_forward_and_spread_wider_than_the_skull() {
+        let f = frame();
+        let length = 1.5;
+        let p = only(Ornament::Tusks { length });
+        let widest = p.iter().map(|v| v.x.abs()).fold(0.0, f32::max);
+        assert!(
+            widest > skull_top(&f),
+            "tusks spread {widest} either side, inside the skull's {}",
+            skull_top(&f)
+        );
+        let reach = p.iter().map(|v| v.z).fold(f32::MIN, f32::max);
+        for sign in [-1.0, 1.0] {
+            let path = tusk_path(&f, length, sign);
+            let (root, tip) = (path[0], path[path.len() - 1]);
+            assert!(
+                tip.z > root.z + 0.3 * length,
+                "tusk on the {sign} side runs {root} to {tip}"
+            );
+            assert!(tip.x * sign > 0.0, "tusk on the {sign} side crosses over");
+            // The mesh really follows the path out to its tip.
+            assert!((reach - tip.z).abs() < 0.05, "tusk mesh ends at {reach}");
+        }
+    }
+
+    #[test]
+    fn a_trunk_hangs_below_the_snout_and_curls_forward() {
+        let f = frame();
+        let length = 1.5;
+        let p = only(Ornament::Trunk { length });
+        let lowest = *p.iter().min_by(|a, b| a.y.total_cmp(&b.y)).expect("points");
+        let snout = -skull_radius(f.head_radius, 1.0);
+        assert!(
+            lowest.y < snout - 0.5 * length,
+            "trunk bottoms out at {lowest}, snout underside {snout}"
+        );
+        let path = trunk_path(&f, length);
+        let bottom = *path
+            .iter()
+            .min_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("path");
+        let tip = path[path.len() - 1];
+        assert!(
+            tip.z > bottom.z && tip.y >= bottom.y,
+            "trunk tip {tip} does not curl forward from {bottom}"
+        );
+    }
+
+    #[test]
+    fn antlers_span_their_width_above_the_skull() {
+        let f = frame();
+        let span = 1.6;
+        let p = only(Ornament::Antlers { span });
+        let (min_x, max_x) = p.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+            (lo.min(v.x), hi.max(v.x))
+        });
+        let width = max_x - min_x;
+        assert!(
+            (width - span).abs() < 0.3 * span,
+            "antlers {width} wide for a span of {span}"
+        );
+        let top = highest(&p);
+        assert!(
+            top.y > skull_top(&f) + 0.3 * span,
+            "antlers top out at {top}"
+        );
+        // Everything out past the skull's sides is above the skull.
+        for v in p.iter().filter(|v| v.x.abs() > 2.0 * f.head_radius) {
+            assert!(
+                v.y > skull_top(&f),
+                "antler point {v} hangs below the skull"
+            );
+        }
+    }
+
+    #[test]
+    fn a_hump_rises_over_the_shoulders() {
+        let f = frame();
+        let height = 0.5;
+        let top = highest(&only(Ornament::Hump { height }));
+        let t = top.z / f.body_length;
+        assert!(
+            (0.65..=0.95).contains(&t),
+            "hump peaks at {t} along the back"
+        );
+        let back = torso_radius(f.body_radius, t);
+        assert!(
+            top.y - back >= 0.8 * height,
+            "hump top {top} over back {back}"
+        );
+    }
+
+    #[test]
+    fn sabre_teeth_hang_below_the_skull() {
+        let f = frame();
+        let p = only(Ornament::SabreTeeth { length: 0.5 });
+        for side in [-1.0f32, 1.0] {
+            let tooth: Vec<Vec3> = p.iter().copied().filter(|v| v.x * side > 0.0).collect();
+            assert!(!tooth.is_empty(), "no sabre on the {side} side");
+            let tip = *tooth
+                .iter()
+                .min_by(|a, b| a.y.total_cmp(&b.y))
+                .expect("points");
+            assert!(
+                tip.y < -skull_top(&f),
+                "sabre tip {tip} is not below the skull"
+            );
+            assert!(
+                (0.0..f.head_length).contains(&tip.z),
+                "sabre tip {tip} is not under the head"
+            );
+        }
+    }
+
+    #[test]
+    fn curved_horns_sweep_out_and_up() {
+        let f = frame();
+        let length = 0.5;
+        for sign in [-1.0, 1.0] {
+            let path = curved_horn_path(&f, length, sign);
+            let (root, tip) = (path[0], path[path.len() - 1]);
+            assert!(
+                tip.y > root.y + 0.2 * length,
+                "horn {root} to {tip} is not up"
+            );
+            assert!(
+                tip.x * sign > skull_top(&f),
+                "horn tip {tip} is not out past the skull"
+            );
+        }
+        let p = only(Ornament::CurvedHorns { length });
+        assert!(
+            highest(&p).y > skull_top(&f),
+            "curved horns under the skull"
+        );
+    }
+
+    #[test]
+    fn a_forehead_horn_stands_behind_the_nose_horn() {
+        let f = frame();
+        let tip = highest(&only(Ornament::ForeheadHorn { length: 0.6 }));
+        assert!(
+            tip.y > skull_top(&f),
+            "forehead horn tip {tip} under the skull"
+        );
+        assert!(
+            tip.z < f.head_length * 0.8,
+            "forehead horn tip {tip} is on the snout, where the nose horn goes"
+        );
+    }
+
+    #[test]
+    fn ears_stand_above_the_skull() {
+        let f = frame();
+        let size = 0.3;
+        let p = only(Ornament::Ears { size });
+        for side in [-1.0f32, 1.0] {
+            let ear: Vec<Vec3> = p.iter().copied().filter(|v| v.x * side > 0.0).collect();
+            let tip = highest(&ear);
+            assert!(
+                tip.y > skull_top(&f) + 0.4 * size,
+                "ear on the {side} side tops out at {tip}"
+            );
+            assert!(
+                tip.z < f.head_length * 0.4,
+                "ear on the {side} side is not at the back of the skull"
+            );
+        }
+    }
+
+    #[test]
+    fn a_shag_hangs_below_the_belly_under_the_chest() {
+        let f = frame();
+        let length = 0.6;
+        let p = only(Ornament::Shag { length });
+        let lowest = *p.iter().min_by(|a, b| a.y.total_cmp(&b.y)).expect("points");
+        let belly = torso_radius(f.body_radius, lowest.z / f.body_length);
+        assert!(
+            lowest.y < -belly - 0.5 * length,
+            "shag hangs to {lowest}, belly at {}",
+            -belly
+        );
+        for v in &p {
+            let t = v.z / f.body_length;
+            assert!(
+                (0.5..=1.01).contains(&t),
+                "shag point {v} is not under the chest"
+            );
+        }
+    }
+
     /// Faces wound the wrong way are culled from the outside, and an
     /// inside-out horn simply is not there. The horn and the blade are wound
     /// by hand, so check them: every face of a (convex) horn faces away from
@@ -1094,6 +1954,17 @@ mod tests {
             (TailTip, Hide),
             (TailTip, Horn),
             (Head, Hide),
+            // Tusks, Trunk, Antlers, Hump, SabreTeeth.
+            (Head, Horn),
+            (Head, Hide),
+            (Head, Horn),
+            (Torso, Hide),
+            (Head, Horn),
+            // CurvedHorns, ForeheadHorn, Ears, Shag.
+            (Head, Horn),
+            (Head, Horn),
+            (Head, Hide),
+            (Torso, Hide),
         ];
         let skin = Skin::new(Pattern::Herbivore);
         for (ornament, (on, material)) in every().into_iter().zip(expected) {

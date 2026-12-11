@@ -335,6 +335,24 @@ pub fn palm_trunk(height: f32, base_radius: f32, tip_radius: f32, lean_dir: Vec2
 /// before it the lowest skirt hung over nothing, and "hide behind the tree"
 /// would have meant crouching under a floating cone.
 pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
+    conifer_painted(height, radius, layers, None)
+}
+
+/// The glacier's conifer: the same tree with snow lying on the upper part of
+/// every skirt, so a stand reads as dark-under-white from across the tundra
+/// rather than as a tropical tree standing in the snow.
+pub fn snowy_conifer(height: f32, radius: f32, layers: usize) -> Mesh {
+    conifer_painted(height, radius, layers, Some(SNOW_ON_NEEDLES))
+}
+
+/// Snow lying on needles: a touch blue, a touch below the snowfield's white
+/// so the tree still separates from the ground behind it.
+const SNOW_ON_NEEDLES: [f32; 3] = [0.84, 0.87, 0.92];
+
+/// Share of each skirt's slope, from its apex down, that holds snow.
+const SNOW_CAP: f32 = 0.62;
+
+fn conifer_painted(height: f32, radius: f32, layers: usize, snow: Option<[f32; 3]>) -> Mesh {
     const SIDES: usize = 9;
     let mut builder = MeshBuilder::new();
     let needles = Color::srgb(0.13, 0.27, 0.15).to_linear();
@@ -369,28 +387,77 @@ pub fn conifer(height: f32, radius: f32, layers: usize) -> Mesh {
         let layer_height = height * 0.34 * (1.0 - f * 0.45);
         let layer_radius = radius * (1.0 - f * 0.62);
 
-        let apex = builder.push_painted(
-            Vec3::new(0.0, base_y + layer_height, 0.0),
-            Vec2::new(0.5, 1.0),
-            needles,
-        );
+        let apex_at = Vec3::new(0.0, base_y + layer_height, 0.0);
+        let rim_at = |side: usize| {
+            let angle = side as f32 / SIDES as f32 * TAU;
+            // Droop the skirt slightly for a softer silhouette.
+            Vec3::new(
+                angle.cos() * layer_radius,
+                base_y - layer_height * 0.12,
+                angle.sin() * layer_radius,
+            )
+        };
 
-        let rim: Vec<u32> = (0..SIDES)
+        let Some(snow) = snow else {
+            let apex = builder.push_painted(apex_at, Vec2::new(0.5, 1.0), needles);
+            let rim: Vec<u32> = (0..SIDES)
+                .map(|side| {
+                    builder.push_painted(
+                        rim_at(side),
+                        Vec2::new(side as f32 / SIDES as f32, 0.0),
+                        needles,
+                    )
+                })
+                .collect();
+
+            for side in 0..SIDES {
+                let next = (side + 1) % SIDES;
+                builder.tri(apex, rim[next], rim[side]);
+            }
+            continue;
+        };
+
+        // Snowy: a white cap down to a ragged line, then needles below it.
+        // The line is drawn twice — once white for the cap, once green for
+        // the skirt — so the edge of the snow is crisp rather than a
+        // gradient smeared down the whole cone.
+        let white = Color::srgb(snow[0], snow[1], snow[2]).to_linear();
+        let apex = builder.push_painted(apex_at, Vec2::new(0.5, 1.0), white);
+        let line_at = |side: usize| {
+            let ragged = SNOW_CAP + (unit(hash3(layer as u32, side as u32, 0x5_70E5)) - 0.5) * 0.2;
+            apex_at.lerp(rim_at(side), ragged)
+        };
+        let cap: Vec<u32> = (0..SIDES)
             .map(|side| {
-                let angle = side as f32 / SIDES as f32 * TAU;
-                // Droop the skirt slightly for a softer silhouette.
-                let p = Vec3::new(
-                    angle.cos() * layer_radius,
-                    base_y - layer_height * 0.12,
-                    angle.sin() * layer_radius,
-                );
-                builder.push_painted(p, Vec2::new(side as f32 / SIDES as f32, 0.0), needles)
+                builder.push_painted(
+                    line_at(side),
+                    Vec2::new(side as f32 / SIDES as f32, 0.5),
+                    white,
+                )
             })
             .collect();
-
+        let under: Vec<u32> = (0..SIDES)
+            .map(|side| {
+                builder.push_painted(
+                    line_at(side),
+                    Vec2::new(side as f32 / SIDES as f32, 0.5),
+                    needles,
+                )
+            })
+            .collect();
+        let rim: Vec<u32> = (0..SIDES)
+            .map(|side| {
+                builder.push_painted(
+                    rim_at(side),
+                    Vec2::new(side as f32 / SIDES as f32, 0.0),
+                    needles,
+                )
+            })
+            .collect();
         for side in 0..SIDES {
             let next = (side + 1) % SIDES;
-            builder.tri(apex, rim[next], rim[side]);
+            builder.tri(apex, cap[next], cap[side]);
+            builder.quad(under[side], under[next], rim[next], rim[side]);
         }
     }
 

@@ -84,6 +84,93 @@ pub struct TerrainParams {
     pub volcano: VolcanoParams,
     /// The lake dug on islands that rolled no volcano.
     pub lake: LakeParams,
+    /// Which kind of island this is. Structural, like everything else here:
+    /// it changes the classification, the scatter and the landmark, so it
+    /// needs a rebuild.
+    pub biome: Biome,
+    /// How the glacier island classifies its ground. Read only when `biome`
+    /// is [`Biome::Glacier`].
+    pub glacier: GlacierParams,
+}
+
+/// The kind of island: which era's landscape the one generator is dressed as.
+///
+/// The terrain *shape* is the same generator either way — same seed, same
+/// hills. What changes is what the ground is ([`Heightfield::surface_at_grid`]),
+/// what grows on it (`foliage.rs`, `grass.rs`), whether a volcano can be
+/// raised, and the sky and the sea (`sky.rs`, `water.rs`).
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Biome {
+    /// The Carnivores / Carnivores 2 islands: beaches, palms, forest, a
+    /// volcano on most seeds.
+    #[default]
+    Tropical,
+    /// The Ice Age island: a low snow line, open tundra, shingle shores,
+    /// sparse snowy conifers, and never a volcano.
+    Glacier,
+}
+
+impl Biome {
+    pub const ALL: [Biome; 2] = [Biome::Tropical, Biome::Glacier];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Biome::Tropical => "tropical",
+            Biome::Glacier => "glacier",
+        }
+    }
+
+    /// The biome a command-line or settings name means, case-insensitively.
+    pub fn parse(name: &str) -> Option<Self> {
+        let name = name.to_ascii_lowercase();
+        Biome::ALL.into_iter().find(|biome| biome.name() == name)
+    }
+
+    /// Whether this kind of island can roll a volcano at all. A glacier never
+    /// does — it gets the lake instead, so it still has a landmark.
+    pub fn has_volcanoes(self) -> bool {
+        matches!(self, Biome::Tropical)
+    }
+}
+
+/// The glacier island's ground rules.
+///
+/// The snow line is a **share of the island's land**, not an altitude, for
+/// the reason the wind's gale band is (RESUME_TOMORROW.md, "Wind"): a metre
+/// figure means a summit on one seed and a hillside on the next, and nothing
+/// at all once the peak-altitude slider moves.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct GlacierParams {
+    /// Share of the land, highest first, that lies above the snow line.
+    pub snow_land_fraction: f32,
+    /// How far the snow line wanders up and down across the island, in
+    /// metres either way, so it is a ragged edge rather than a contour.
+    pub snow_line_wobble: f32,
+    /// Metres the snow line drops on a north-facing slope, and rises on a
+    /// south-facing one, per unit of the slope's lean. The sun is in the
+    /// south, so the shaded faces hold their snow lower.
+    pub north_face_drop: f32,
+    /// Steepness (normal's deviation from up) past which ground is bare
+    /// rock. A little steeper than the tropical island's cliffs: these
+    /// islands are rugged, and at the tropical figure the snow line came out
+    /// mostly bare crag. Snow lies on everything short of a real cliff.
+    pub rock_steepness: f32,
+    /// Share of the lowland lying under drifted snowfields. These are
+    /// Alpine, so animals do not spawn on them; keep it modest.
+    pub snowfield_cover: f32,
+}
+
+impl Default for GlacierParams {
+    fn default() -> Self {
+        Self {
+            snow_land_fraction: 0.45,
+            snow_line_wobble: 18.0,
+            north_face_drop: 60.0,
+            rock_steepness: 0.46,
+            snowfield_cover: 0.10,
+        }
+    }
 }
 
 /// An active volcano, cut into the heightfield rather than placed on top of it.
@@ -227,6 +314,8 @@ impl Default for TerrainParams {
             bay_depth: 38.0,
             volcano: VolcanoParams::default(),
             lake: LakeParams::default(),
+            biome: Biome::Tropical,
+            glacier: GlacierParams::default(),
         }
     }
 }
@@ -245,6 +334,10 @@ pub enum Surface {
     Basalt,
     /// Molten crater floor.
     Lava,
+    /// The glacier island's open lowland: frozen dead grass, moss and gravel
+    /// under patchy frost. What Grass and Forest are on the tropical island —
+    /// the ground animals live on — and never produced there.
+    Tundra,
 }
 
 /// How the island's outline is formed.
@@ -278,6 +371,11 @@ pub struct Heightfield {
     /// How much of the island's land sits at each altitude, in 2 m buckets.
     /// See [`Heightfield::top_land_altitude`].
     land_altitudes: Box<[u32; ALTITUDE_BUCKETS]>,
+    /// The glacier island's snow line before its wobble: the altitude the
+    /// top `GlacierParams::snow_land_fraction` of the land lies above.
+    /// Resolved once at generation, because classification runs per grid
+    /// point and the histogram walk is not something to do 590,000 times.
+    snow_line: f32,
     volcano: Option<VolcanoSite>,
     lake: Option<LakeSite>,
 }
@@ -295,6 +393,7 @@ impl Default for Heightfield {
             // altitude distribution.
             coast_distance: vec![0.0; GRID_VERTS * GRID_VERTS],
             land_altitudes: Box::new([0; ALTITUDE_BUCKETS]),
+            snow_line: SEA_LEVEL,
             volcano: None,
             lake: None,
         }
@@ -382,6 +481,7 @@ impl Heightfield {
             heights,
             coast_distance: Vec::new(),
             land_altitudes: Box::new([0; ALTITUDE_BUCKETS]),
+            snow_line: SEA_LEVEL,
             volcano: None,
             lake: None,
         };
@@ -390,8 +490,8 @@ impl Heightfield {
         // feature, so the lake is what the other islands get instead of
         // nothing. The volcano can still fail to find a site it fits on, in
         // which case the island falls back to a lake rather than ending up
-        // featureless.
-        if params.volcano.rolled_for(params.seed) {
+        // featureless. A glacier never rolls one at all.
+        if params.biome.has_volcanoes() && params.volcano.rolled_for(params.seed) {
             field.volcano = field.raise_volcano(&params.volcano, params.seed);
         }
         if field.volcano.is_none() {
@@ -405,6 +505,7 @@ impl Heightfield {
         // ground and the lake removes some of its lowest.
         field.coast_distance = field.measure_coast_distance();
         field.land_altitudes = field.measure_land_altitudes();
+        field.snow_line = field.top_land_altitude(params.glacier.snow_land_fraction);
 
         field
     }
@@ -927,6 +1028,10 @@ impl Heightfield {
             }
         }
 
+        if params.biome == Biome::Glacier {
+            return self.glacier_surface(i, j, h, steepness, params);
+        }
+
         if h <= SEA_LEVEL {
             Surface::Seabed
         } else if h < params.beach_height * 0.8 {
@@ -940,6 +1045,62 @@ impl Heightfield {
         } else {
             Surface::Grass
         }
+    }
+
+    /// The glacier island's ground. Same terrain, colder rules:
+    ///
+    /// - **The shore is shingle**, so the beach band is `Rock`: grey stones
+    ///   rather than sand, loud and hard underfoot. A quiet beach approach is
+    ///   a tropical luxury.
+    /// - **Only real cliffs are bare rock**; snow lies on everything gentler.
+    /// - **The snow line is low**, a share of the land rather than an
+    ///   altitude, wandering with a broad noise and dropping on north faces.
+    ///   Everything above it is `Alpine`.
+    /// - **Lowland snowfields** drift into a few flat patches below it, so
+    ///   the tundra is not a clean band under a white cap.
+    /// - **Everything else is `Tundra`.** No Grass, no Forest: the sparse
+    ///   conifers stand on tundra (`foliage.rs`), not on a forest floor of
+    ///   their own.
+    fn glacier_surface(
+        &self,
+        i: usize,
+        j: usize,
+        h: f32,
+        steepness: f32,
+        params: &TerrainParams,
+    ) -> Surface {
+        let glacier = &params.glacier;
+        if h <= SEA_LEVEL {
+            return Surface::Seabed;
+        }
+        if h < params.beach_height * 0.8 || steepness > glacier.rock_steepness {
+            return Surface::Rock;
+        }
+
+        let x = WORLD_MIN + i as f32 * GRID_SPACING;
+        let z = WORLD_MIN + j as f32 * GRID_SPACING;
+        // Two scales of wander plus a per-sample jitter: a ragged snow edge,
+        // not a contour line drawn round the island.
+        let wander = (lattice_noise(x, z, 260.0, 0x5_0E01) - 0.5) * 1.4
+            + (lattice_noise(x, z, 70.0, 0x5_0E02) - 0.5) * 0.6;
+        let jitter = (unit(hash3(i as u32, j as u32, 0x5_0E03)) - 0.5) * 4.0;
+        // +Z is north, and a normal leaning north is a north-facing slope.
+        let north = self.normal_at_grid(i, j).z;
+        let line = self.snow_line + wander * 2.0 * glacier.snow_line_wobble
+            - north * glacier.north_face_drop
+            + jitter;
+        if h > line {
+            return Surface::Alpine;
+        }
+
+        // Drifts lie on gentle ground, not on slopes the wind scours.
+        let drift = lattice_noise(x, z, 190.0, 0x5_0E04)
+            + (unit(hash3(i as u32, j as u32, 0x5_0E05)) - 0.5) * 0.04;
+        if steepness < 0.2 && drift > 1.0 - glacier.snowfield_cover * 2.2 {
+            return Surface::Alpine;
+        }
+
+        Surface::Tundra
     }
 
     /// The mission drop zone: gentle, dry ground reasonably near the island's
@@ -986,6 +1147,32 @@ impl Heightfield {
     }
 }
 
+/// Smooth value noise over the world, in 0..1: a hashed lattice `cell`
+/// metres across, smoothstep-interpolated so there are no visible creases.
+///
+/// For broad, cheap, deterministic patches — the glacier's snow line
+/// wandering, its drifts, the stands its conifers grow in. A pure function of
+/// position, so every consumer that asks about the same spot gets the same
+/// answer, and nothing has to be stored.
+pub fn lattice_noise(x: f32, z: f32, cell: f32, salt: u32) -> f32 {
+    let fx = (x - WORLD_MIN) / cell.max(1.0);
+    let fz = (z - WORLD_MIN) / cell.max(1.0);
+    let (x0, z0) = (fx.floor(), fz.floor());
+    let (tx, tz) = (fx - x0, fz - z0);
+    let sx = tx * tx * (3.0 - 2.0 * tx);
+    let sz = tz * tz * (3.0 - 2.0 * tz);
+    let corner = |di: i32, dj: i32| {
+        unit(hash3(
+            (x0 as i32 + di) as u32,
+            (z0 as i32 + dj) as u32,
+            salt,
+        ))
+    };
+    let top = corner(0, 0) + (corner(1, 0) - corner(0, 0)) * sx;
+    let bottom = corner(0, 1) + (corner(1, 1) - corner(0, 1)) * sx;
+    top + (bottom - top) * sz
+}
+
 impl Surface {
     /// How much noise the player makes crossing this ground, 0 silent to 1
     /// loudest.
@@ -1013,6 +1200,9 @@ impl Surface {
             Surface::Basalt => 0.80,
             // Standing in it is fatal in ~1.5 s, so this figure never matters.
             Surface::Lava => 1.0,
+            // Frozen tussock and a crust of frost over gravel: it crunches.
+            // Louder than tropical grass, quieter than the shingle shore.
+            Surface::Tundra => 0.60,
         }
     }
 
@@ -1031,6 +1221,9 @@ impl Surface {
             // Dark crust; the glow comes from the emissive lava meshes sitting
             // just above this.
             Surface::Lava => LinearRgba::rgb(0.21, 0.055, 0.025),
+            // Pale straw-grey: dead grass and moss under frost. Well below
+            // the snow, so the snow line reads from across the island.
+            Surface::Tundra => LinearRgba::rgb(0.31, 0.30, 0.24),
         }
     }
 }
@@ -1293,6 +1486,203 @@ mod tests {
     #[test]
     fn grid_matches_world_size() {
         assert_eq!(GRID_CELLS as f32 * GRID_SPACING, WORLD_SIZE);
+    }
+
+    /// Share of each surface over the island's land, sampled every other
+    /// grid point.
+    fn land_shares(field: &Heightfield, params: &TerrainParams) -> Vec<(Surface, f32)> {
+        let mut counts: Vec<(Surface, u32)> = Vec::new();
+        let mut land = 0u32;
+        for j in (0..GRID_VERTS).step_by(2) {
+            for i in (0..GRID_VERTS).step_by(2) {
+                if field.at(i, j) <= SEA_LEVEL {
+                    continue;
+                }
+                land += 1;
+                let surface = field.surface_at_grid(i, j, params);
+                match counts.iter_mut().find(|(it, _)| *it == surface) {
+                    Some((_, n)) => *n += 1,
+                    None => counts.push((surface, 1)),
+                }
+            }
+        }
+        counts
+            .into_iter()
+            .map(|(surface, n)| (surface, n as f32 / land.max(1) as f32))
+            .collect()
+    }
+
+    fn share_of(shares: &[(Surface, f32)], surface: Surface) -> f32 {
+        shares
+            .iter()
+            .find(|(it, _)| *it == surface)
+            .map_or(0.0, |(_, share)| *share)
+    }
+
+    /// Andrew, 2026-12-11: "Start the glacier island too." It has to be the
+    /// same generator dressed cold: no volcano even where the seed would
+    /// roll one, a low snow line, open tundra for the animals to live on,
+    /// and none of the tropical island's ground.
+    #[test]
+    fn a_glacier_island_is_snow_rock_and_tundra() {
+        // 0xC0FFEE, 9 and 15 roll volcanoes on the tropical island; 2 does not.
+        for seed in [0xC0FFEE, 9, 15, 2] {
+            let tropical = TerrainParams {
+                seed,
+                ..TerrainParams::default()
+            };
+            let glacier = TerrainParams {
+                biome: Biome::Glacier,
+                ..tropical.clone()
+            };
+            let warm = Heightfield::generate(&tropical);
+            let cold = Heightfield::generate(&glacier);
+
+            assert!(cold.volcano().is_none(), "seed {seed}: a glacier volcano");
+            assert!(cold.lake().is_some(), "seed {seed}: no lake to replace it");
+
+            let warm_shares = land_shares(&warm, &tropical);
+            let cold_shares = land_shares(&cold, &glacier);
+            let tundra = share_of(&cold_shares, Surface::Tundra);
+            let alpine = share_of(&cold_shares, Surface::Alpine);
+            let warm_alpine = share_of(&warm_shares, Surface::Alpine);
+            assert!(
+                tundra > 0.20,
+                "seed {seed}: only {tundra:.2} of the glacier is tundra ({cold_shares:?})",
+            );
+            assert!(
+                alpine > 0.25 && alpine > warm_alpine * 2.5,
+                "seed {seed}: glacier snow {alpine:.2} against tropical {warm_alpine:.2}",
+            );
+            for warm_only in [
+                Surface::Sand,
+                Surface::Grass,
+                Surface::Forest,
+                Surface::Basalt,
+                Surface::Lava,
+            ] {
+                assert_eq!(
+                    share_of(&cold_shares, warm_only),
+                    0.0,
+                    "seed {seed}: {warm_only:?} on the glacier",
+                );
+            }
+        }
+    }
+
+    /// A glacier does not roll a volcano even when it is told it always
+    /// should: the chance slider belongs to the tropical island.
+    #[test]
+    fn a_glacier_never_has_a_volcano() {
+        for seed in 0..16u32 {
+            let params = TerrainParams {
+                seed,
+                biome: Biome::Glacier,
+                volcano: VolcanoParams {
+                    chance: 1.0,
+                    ..VolcanoParams::default()
+                },
+                ..TerrainParams::default()
+            };
+            let field = Heightfield::generate(&params);
+            assert!(field.volcano().is_none(), "seed {seed}");
+            assert!(field.lake().is_some(), "seed {seed} has no landmark");
+        }
+    }
+
+    /// The rules the tropical island was classified by before biomes
+    /// existed, restated here so a change to the glacier's branch cannot
+    /// leak into it unnoticed.
+    fn tropical_as_it_was(
+        field: &Heightfield,
+        i: usize,
+        j: usize,
+        params: &TerrainParams,
+    ) -> Surface {
+        let h = field.at(i, j);
+        let steepness = 1.0 - field.normal_at_grid(i, j).y;
+        if let Some(v) = field.volcano() {
+            let x = WORLD_MIN + i as f32 * GRID_SPACING;
+            let z = WORLD_MIN + j as f32 * GRID_SPACING;
+            let d = Vec2::new(x, z).distance(v.center);
+            let jitter = (unit(hash3(i as u32, j as u32, 0x1a7a)) - 0.5) * v.radius * 0.07;
+            if d < v.crater_radius * 0.95 + jitter {
+                return Surface::Lava;
+            }
+            if d < v.radius * 0.78 + jitter {
+                return Surface::Basalt;
+            }
+        }
+        if h <= SEA_LEVEL {
+            Surface::Seabed
+        } else if h < params.beach_height * 0.8 {
+            Surface::Sand
+        } else if steepness > 0.42 {
+            Surface::Rock
+        } else if h > params.max_altitude * 0.62 {
+            Surface::Alpine
+        } else if steepness < 0.12 && h < params.max_altitude * 0.3 {
+            Surface::Forest
+        } else {
+            Surface::Grass
+        }
+    }
+
+    /// Adding a biome changed nothing about the tropical island: the same
+    /// seed classifies exactly as it did, it has no tundra, and the glacier
+    /// is the very same terrain underneath (on a seed with no volcano to
+    /// tell them apart).
+    #[test]
+    fn the_tropical_island_is_unchanged() {
+        for seed in [0xC0FFEE, 2, 9] {
+            let params = TerrainParams {
+                seed,
+                ..TerrainParams::default()
+            };
+            let field = Heightfield::generate(&params);
+            for j in (0..GRID_VERTS).step_by(3) {
+                for i in (0..GRID_VERTS).step_by(3) {
+                    let surface = field.surface_at_grid(i, j, &params);
+                    assert_ne!(surface, Surface::Tundra, "seed {seed}: tundra at {i},{j}");
+                    assert_eq!(
+                        surface,
+                        tropical_as_it_was(&field, i, j, &params),
+                        "seed {seed} at {i},{j}"
+                    );
+                }
+            }
+        }
+
+        let tropical = TerrainParams {
+            seed: 2,
+            ..TerrainParams::default()
+        };
+        let glacier = TerrainParams {
+            biome: Biome::Glacier,
+            ..tropical.clone()
+        };
+        let (warm, cold) = (
+            Heightfield::generate(&tropical),
+            Heightfield::generate(&glacier),
+        );
+        assert!(
+            warm.volcano().is_none(),
+            "seed 2 was chosen for having none"
+        );
+        for j in (0..GRID_VERTS).step_by(16) {
+            for i in (0..GRID_VERTS).step_by(16) {
+                assert_eq!(warm.at(i, j), cold.at(i, j), "terrain differs at {i},{j}");
+            }
+        }
+    }
+
+    #[test]
+    fn biome_names_round_trip() {
+        for biome in Biome::ALL {
+            assert_eq!(Biome::parse(biome.name()), Some(biome));
+        }
+        assert_eq!(Biome::parse("Glacier"), Some(Biome::Glacier));
+        assert_eq!(Biome::parse("desert"), None);
     }
 
     /// Drop zones must be on dry, walkable land — the player spawns there with

@@ -48,6 +48,13 @@ pub struct GrassParams {
     pub max_steepness: f32,
     /// Turn the whole layer off. The lowest quality preset does this.
     pub enabled: bool,
+    /// Share of the glacier's tundra that grows a tuft, against open grass's
+    /// 1. Sparse: tussocks poking through frost, not a lawn.
+    pub tundra_share: f32,
+    /// Tundra tufts are this much of a grass tuft's size.
+    pub tundra_scale: f32,
+    /// The tundra tuft's colour: dead, frost-bleached straw, sRGB.
+    pub tundra_color: [f32; 3],
 }
 
 impl Default for GrassParams {
@@ -59,6 +66,9 @@ impl Default for GrassParams {
             height: 0.3,
             max_steepness: 0.55,
             enabled: true,
+            tundra_share: 0.30,
+            tundra_scale: 0.75,
+            tundra_color: [0.62, 0.57, 0.43],
         }
     }
 }
@@ -73,6 +83,8 @@ pub struct GrassPatch {
     live: HashMap<(i32, i32), Entity>,
     meshes: Vec<Handle<Mesh>>,
     material: Option<Handle<StandardMaterial>>,
+    /// The glacier's tussocks: the same meshes, a straw colour.
+    tundra_material: Option<Handle<StandardMaterial>>,
     /// Lattice spacing and tuft height the cached meshes and live cells were
     /// built with, so the dev panel can change either and have the patch
     /// rebuild itself.
@@ -181,6 +193,29 @@ fn update_patch(
             })
         })
         .clone();
+    let tundra_colour = Color::srgb(
+        params.tundra_color[0],
+        params.tundra_color[1],
+        params.tundra_color[2],
+    );
+    let tundra_material = patch
+        .tundra_material
+        .get_or_insert_with(|| {
+            materials.add(StandardMaterial {
+                base_color: tundra_colour,
+                perceptual_roughness: 0.85,
+                double_sided: true,
+                cull_mode: None,
+                ..default()
+            })
+        })
+        .clone();
+    // Live, so the colour can be tuned without regrowing the patch.
+    if params.is_changed()
+        && let Some(mut material) = materials.get_mut(&tundra_material)
+    {
+        material.base_color = tundra_colour;
+    }
 
     let eye = camera.translation.xz();
     let radius = params.draw_distance;
@@ -238,15 +273,18 @@ fn update_patch(
             }
 
             // Thickest on open grass, thinner under the canopy where ferns
-            // already cover the ground, absent on sand, rock and lava.
-            let thinning = match field.surface_at_world(x, z, &terrain) {
-                Surface::Grass => 1.0,
-                Surface::Forest => 0.75,
+            // already cover the ground, absent on sand, rock and lava. On the
+            // glacier, a scatter of short straw tussocks over the tundra.
+            let (thinning, tundra) = match field.surface_at_world(x, z, &terrain) {
+                Surface::Grass => (1.0, false),
+                Surface::Forest => (0.75, false),
+                Surface::Tundra => (params.tundra_share, true),
                 _ => continue,
             };
             if unit(hash_grid(i, j, 0x4c4c)) > thinning {
                 continue;
             }
+            let size = if tundra { params.tundra_scale } else { 1.0 };
 
             let entity = commands
                 .spawn((
@@ -254,11 +292,15 @@ fn update_patch(
                         meshes_cached[(hash_grid(i, j, 0x5d5d) as usize) % meshes_cached.len()]
                             .clone(),
                     ),
-                    MeshMaterial3d(material.clone()),
+                    MeshMaterial3d(if tundra {
+                        tundra_material.clone()
+                    } else {
+                        material.clone()
+                    }),
                     Transform {
                         translation: Vec3::new(x, y, z),
                         rotation: Quat::from_rotation_y(unit(hash_grid(i, j, 0x6e6e)) * TAU),
-                        scale: Vec3::splat(0.7 + unit(hash_grid(i, j, 0x7f7f)) * 0.8),
+                        scale: Vec3::splat((0.7 + unit(hash_grid(i, j, 0x7f7f)) * 0.8) * size),
                     },
                     // Fade out over the last quarter of the range, so there is
                     // no ring of popping tufts following the player around.

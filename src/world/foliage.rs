@@ -19,7 +19,9 @@ use std::f32::consts::TAU;
 use crate::util::{hash_grid, unit};
 
 use super::WorldEntity;
-use super::heightfield::{Heightfield, Surface, TerrainParams, WORLD_MIN, WORLD_SIZE};
+use super::heightfield::{
+    Biome, Heightfield, Surface, TerrainParams, WORLD_MIN, WORLD_SIZE, lattice_noise,
+};
 use super::plants;
 
 #[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -45,6 +47,15 @@ pub struct FoliageParams {
     /// Distance past which undergrowth stops being drawn. Ferns are dense and
     /// individually small, so drawing them to the horizon is wasted work.
     pub undergrowth_draw_distance: f32,
+    /// The glacier island's trees: snow-laden conifers only, in scattered
+    /// stands on the tundra. Fraction of candidates inside a stand that
+    /// become a tree, in place of `tree_density`.
+    pub glacier_tree_density: f32,
+    /// Share of the glacier's tundra that lies inside a stand at all.
+    pub glacier_stand_cover: f32,
+    /// Boulders on the glacier, in place of `rock_density`: erratics the ice
+    /// left behind, so more of them and bigger.
+    pub glacier_rock_density: f32,
 }
 
 impl Default for FoliageParams {
@@ -61,6 +72,9 @@ impl Default for FoliageParams {
             max_tree_steepness: 0.38,
             clearing_radius: 11.0,
             undergrowth_draw_distance: 150.0,
+            glacier_tree_density: 0.40,
+            glacier_stand_cover: 0.30,
+            glacier_rock_density: 0.60,
         }
     }
 }
@@ -409,9 +423,16 @@ pub(super) fn scatter(
         })
         .collect();
 
+    let glacier = terrain.biome == Biome::Glacier;
     let conifers: Vec<Handle<Mesh>> = CONIFER_SIZES
         .iter()
-        .map(|&(h, r)| meshes.add(plants::conifer(h, r, 3)))
+        .map(|&(h, r)| {
+            meshes.add(if glacier {
+                plants::snowy_conifer(h, r, 3)
+            } else {
+                plants::conifer(h, r, 3)
+            })
+        })
         .collect();
 
     let ferns: Vec<Handle<Mesh>> = (0..4)
@@ -450,7 +471,12 @@ pub(super) fn scatter(
         ..default()
     });
     let stone = materials.add(StandardMaterial {
-        base_color: Color::srgb(0.38, 0.36, 0.34),
+        // The glacier's erratics are paler, frost-rimed granite.
+        base_color: if glacier {
+            Color::srgb(0.47, 0.47, 0.48)
+        } else {
+            Color::srgb(0.38, 0.36, 0.34)
+        },
         perceptual_roughness: 0.80,
         ..default()
     });
@@ -458,12 +484,17 @@ pub(super) fn scatter(
     let treeline = terrain.max_altitude * params.treeline_fraction;
     let clearing = drop_zone.xz();
     let mut stats = ScatterStats::default();
+    let tree_density = if glacier {
+        params.glacier_tree_density
+    } else {
+        params.tree_density
+    };
 
     // --- Trees ---
     let steps = (WORLD_SIZE / params.tree_spacing) as i32;
     for j in 0..steps {
         for i in 0..steps {
-            if unit(hash_grid(i, j, 0x7a11_0001)) > params.tree_density {
+            if unit(hash_grid(i, j, 0x7a11_0001)) > tree_density {
                 continue;
             }
 
@@ -478,8 +509,17 @@ pub(super) fn scatter(
             if 1.0 - field.normal_at(x, z).y > params.max_tree_steepness {
                 continue;
             }
-            if matches!(
-                field.surface_at_world(x, z, terrain),
+            let surface = field.surface_at_world(x, z, terrain);
+            if glacier {
+                // Only on tundra, and only inside a stand: a few dark clumps
+                // across open ground, not a forest.
+                if surface != Surface::Tundra
+                    || lattice_noise(x, z, 150.0, 0x57a4_d001) < 1.0 - params.glacier_stand_cover
+                {
+                    continue;
+                }
+            } else if matches!(
+                surface,
                 Surface::Rock | Surface::Seabed | Surface::Alpine | Surface::Basalt | Surface::Lava
             ) {
                 continue;
@@ -495,8 +535,9 @@ pub(super) fn scatter(
 
             // Palms on the warm lowlands, conifers above; the altitude of the
             // transition is fuzzed so the boundary is not a visible contour.
+            // A glacier has no warm lowland.
             let blend = (unit(hash_grid(i, j, 0x6161)) - 0.5) * 22.0;
-            if y < params.palm_max_altitude + blend {
+            if !glacier && y < params.palm_max_altitude + blend {
                 let variant = &palms[(pick as usize) % palms.len()];
 
                 // The crown is a child of the trunk, sitting at the trunk's
@@ -580,7 +621,8 @@ pub(super) fn scatter(
                 continue;
             }
 
-            // Thick in forest, sparse on open grass, absent elsewhere.
+            // Thick in forest, sparse on open grass, absent elsewhere — which
+            // includes the glacier's tundra: no ferns on an ice-age island.
             let thinning = match field.surface_at_world(x, z, terrain) {
                 Surface::Forest => 1.0,
                 Surface::Grass => 0.55,
@@ -627,10 +669,17 @@ pub(super) fn scatter(
     }
 
     // --- Boulders ---
+    let rock_density = if glacier {
+        params.glacier_rock_density
+    } else {
+        params.rock_density
+    };
+    // Erratics run larger than the tropical island's boulders.
+    let rock_spread = if glacier { 3.6 } else { 2.6 };
     let steps = (WORLD_SIZE / params.rock_spacing) as i32;
     for j in 0..steps {
         for i in 0..steps {
-            if unit(hash_grid(i, j, 0x5a11_0002)) > params.rock_density {
+            if unit(hash_grid(i, j, 0x5a11_0002)) > rock_density {
                 continue;
             }
 
@@ -641,7 +690,7 @@ pub(super) fn scatter(
                 continue;
             }
 
-            let size = 0.6 + unit(hash_grid(i, j, 0x8888)) * 2.6;
+            let size = 0.6 + unit(hash_grid(i, j, 0x8888)) * rock_spread;
             commands.spawn((
                 Mesh3d(boulder_mesh.clone()),
                 MeshMaterial3d(stone.clone()),

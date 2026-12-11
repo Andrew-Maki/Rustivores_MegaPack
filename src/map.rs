@@ -161,7 +161,11 @@ pub fn map_colour(field: &Heightfield, terrain: &TerrainParams, x: f32, z: f32) 
             Surface::Sand => Vec3::new(0.72, 0.66, 0.48),
             Surface::Grass => Vec3::new(0.36, 0.50, 0.26),
             Surface::Forest => Vec3::new(0.20, 0.36, 0.18),
-            Surface::Rock | Surface::Alpine => Vec3::new(0.50, 0.49, 0.46),
+            Surface::Rock => Vec3::new(0.50, 0.49, 0.46),
+            // Snow reads as snow, or the glacier's map is one grey smear of
+            // rock and snowfield.
+            Surface::Alpine => Vec3::new(0.86, 0.88, 0.91),
+            Surface::Tundra => Vec3::new(0.58, 0.56, 0.46),
             Surface::Basalt => Vec3::new(0.22, 0.21, 0.22),
             Surface::Lava => Vec3::new(0.95, 0.35, 0.08),
             Surface::Seabed => Vec3::new(0.30, 0.40, 0.45),

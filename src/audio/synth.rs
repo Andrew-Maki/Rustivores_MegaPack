@@ -218,7 +218,7 @@ impl Footfall {
         use crate::world::heightfield::Surface;
         match surface {
             Surface::Sand => Footfall::Soft,
-            Surface::Grass | Surface::Forest => Footfall::Brush,
+            Surface::Grass | Surface::Forest | Surface::Tundra => Footfall::Brush,
             Surface::Rock | Surface::Alpine | Surface::Basalt | Surface::Lava => Footfall::Hard,
             Surface::Seabed => Footfall::Water,
         }
@@ -574,12 +574,15 @@ mod tests {
             "a splash should outlast a rustle",
         );
 
-        // And the heightfield's eight surfaces all map onto one of the four.
+        // And the heightfield's surfaces all map onto one of the four.
         use crate::world::heightfield::Surface;
         assert_eq!(Footfall::for_surface(Surface::Sand), Footfall::Soft);
         assert_eq!(Footfall::for_surface(Surface::Forest), Footfall::Brush);
         assert_eq!(Footfall::for_surface(Surface::Basalt), Footfall::Hard);
         assert_eq!(Footfall::for_surface(Surface::Seabed), Footfall::Water);
+        // Frozen tussock crunches like brush; the glacier's snow is hard.
+        assert_eq!(Footfall::for_surface(Surface::Tundra), Footfall::Brush);
+        assert_eq!(Footfall::for_surface(Surface::Alpine), Footfall::Hard);
     }
 
     /// A hit is a thump and a reload is clicks, and neither may sound like

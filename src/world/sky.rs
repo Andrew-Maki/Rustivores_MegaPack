@@ -28,7 +28,8 @@ use bevy::render::mesh::{Indices, PrimitiveTopology};
 use bevy::transform::TransformSystems;
 use serde::{Deserialize, Serialize};
 
-use super::heightfield::WORLD_SIZE;
+use super::WorldRebuild;
+use super::heightfield::{Biome, WORLD_SIZE};
 
 /// How far out the dome is drawn: past the furthest fog and inside the
 /// camera's 4 km far plane.
@@ -113,6 +114,145 @@ impl Default for SkyParams {
 #[derive(Component)]
 struct Sun;
 
+/// What changes about the light, the sky and the sea from one kind of island
+/// to the next. Colours are sRGB, as in [`SkyParams`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BiomeLook {
+    pub sun_illuminance: f32,
+    pub ambient_brightness: f32,
+    pub ambient_color: [f32; 3],
+    pub zenith_color: [f32; 3],
+    pub sky_gradient: f32,
+    pub fog_color: [f32; 3],
+    pub sun_glow_color: [f32; 3],
+    pub sun_glow: f32,
+    /// The fog's start and end as a share of what the quality preset set.
+    /// A scale rather than distances, so arriving on a glacier does not undo
+    /// a Low preset's short fog.
+    pub fog_scale: f32,
+    /// The sea, sRGB with alpha.
+    pub sea_color: [f32; 4],
+}
+
+impl Default for BiomeLook {
+    /// The tropical island, exactly as it was before biomes: the sky's own
+    /// defaults and the sea `water.rs` always had.
+    fn default() -> Self {
+        let sky = SkyParams::default();
+        Self {
+            sun_illuminance: sky.sun_illuminance,
+            ambient_brightness: sky.ambient_brightness,
+            ambient_color: sky.ambient_color,
+            zenith_color: sky.zenith_color,
+            sky_gradient: sky.sky_gradient,
+            fog_color: sky.fog_color,
+            sun_glow_color: sky.sun_glow_color,
+            sun_glow: sky.sun_glow,
+            fog_scale: 1.0,
+            sea_color: [0.09, 0.26, 0.36, 0.86],
+        }
+    }
+}
+
+impl BiomeLook {
+    /// The Ice Age island: an overcast, pale sky; snow light — brighter than
+    /// the tropics overall, with far more of it coming from the sky, so
+    /// shadows go soft and shaded snow still reads white rather than slate
+    /// (at the tropical figures the snowfields came out mid-grey); a
+    /// whiter sun with less glow round it; a grey-white haze that closes in
+    /// sooner — whiteout-ish, still playable — and a cold steel sea.
+    pub fn glacier() -> Self {
+        Self {
+            sun_illuminance: 26_000.0,
+            ambient_brightness: 14_000.0,
+            ambient_color: [0.86, 0.90, 0.97],
+            zenith_color: [0.52, 0.61, 0.74],
+            sky_gradient: 0.9,
+            fog_color: [0.82, 0.85, 0.89],
+            sun_glow_color: [0.96, 0.96, 0.94],
+            sun_glow: 0.30,
+            fog_scale: 0.62,
+            sea_color: [0.11, 0.17, 0.21, 0.92],
+        }
+    }
+
+    /// Copy this look into the sky, rescaling the fog from `from`'s share of
+    /// the preset to this one's. Everything else in `SkyParams` — the sun's
+    /// position, shadows — belongs to the player and the presets and is left
+    /// alone.
+    pub fn dress(&self, from: &BiomeLook, sky: &mut SkyParams) {
+        sky.sun_illuminance = self.sun_illuminance;
+        sky.ambient_brightness = self.ambient_brightness;
+        sky.ambient_color = self.ambient_color;
+        sky.zenith_color = self.zenith_color;
+        sky.sky_gradient = self.sky_gradient;
+        sky.fog_color = self.fog_color;
+        sky.sun_glow_color = self.sun_glow_color;
+        sky.sun_glow = self.sun_glow;
+        let scale = self.fog_scale / from.fog_scale.max(0.01);
+        sky.fog_start *= scale;
+        sky.fog_end *= scale;
+    }
+}
+
+/// The look of each kind of island. A resource so every figure is tunable;
+/// applied once when the island on screen changes biome, never per frame, so
+/// it does not fight the dev panel's sky sliders.
+#[derive(Resource, Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BiomeLooks {
+    pub tropical: BiomeLook,
+    pub glacier: BiomeLook,
+}
+
+impl Default for BiomeLooks {
+    fn default() -> Self {
+        Self {
+            tropical: BiomeLook::default(),
+            glacier: BiomeLook::glacier(),
+        }
+    }
+}
+
+impl BiomeLooks {
+    pub fn of(&self, biome: Biome) -> &BiomeLook {
+        match biome {
+            Biome::Tropical => &self.tropical,
+            Biome::Glacier => &self.glacier,
+        }
+    }
+}
+
+/// The biome of the island actually on screen — what the last build was made
+/// from, not the live parameter, so flipping the panel's selector without
+/// regenerating does not repaint the sky over the old island.
+pub fn built_biome(rebuild: &WorldRebuild) -> Option<Biome> {
+    rebuild.built_from.as_ref().map(|built| built.terrain.biome)
+}
+
+/// When the island on screen changes biome, dress the sky for it. On the
+/// first build a tropical island leaves the sky exactly as loaded — saved
+/// settings and presets win — and a glacier dresses it from the tropical
+/// look it started in.
+fn dress_for_the_island(
+    rebuild: Res<WorldRebuild>,
+    looks: Res<BiomeLooks>,
+    mut sky: ResMut<SkyParams>,
+    mut dressed: Local<Option<Biome>>,
+) {
+    let Some(biome) = built_biome(&rebuild) else {
+        return;
+    };
+    let was = dressed.unwrap_or(Biome::Tropical);
+    *dressed = Some(biome);
+    if was == biome {
+        return;
+    }
+    looks.of(biome).dress(looks.of(was), &mut sky);
+    info!("Sky: dressed for the {} island", biome.name());
+}
+
 /// The sky: a sphere round the camera, coloured per vertex.
 #[derive(Component)]
 struct SkyDome;
@@ -126,11 +266,13 @@ pub struct SkyPlugin;
 impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<SkyParams>()
+            .init_resource::<BiomeLooks>()
             .add_systems(Startup, spawn_sun)
             .add_systems(
                 Update,
                 (
                     attach_fog_to_new_cameras,
+                    dress_for_the_island.run_if(resource_changed::<WorldRebuild>),
                     apply_sky.run_if(resource_changed::<SkyParams>),
                 )
                     .chain(),
@@ -442,6 +584,51 @@ mod tests {
             "fog {fogged} against sky {sky}"
         );
         assert!(sky > fog.green + 0.01, "and there is a glow to match");
+    }
+
+    /// Arriving on a glacier and leaving again puts the sky back as it was,
+    /// fog distances included — so whatever the quality preset set survives
+    /// the round trip — and the glacier's own sky is paler and closer.
+    #[test]
+    fn a_glacier_dresses_the_sky_and_undresses_it() {
+        let looks = BiomeLooks::default();
+        let before = SkyParams {
+            // A Low preset's fog, to show the scale is relative to it.
+            fog_start: 300.0,
+            fog_end: 1200.0,
+            ..SkyParams::default()
+        };
+        let mut sky = before.clone();
+        looks
+            .of(Biome::Glacier)
+            .dress(looks.of(Biome::Tropical), &mut sky);
+        assert!(sky.fog_end < before.fog_end && sky.fog_start < before.fog_start);
+        let grey = |c: [f32; 3]| c[2] - c[0];
+        assert!(
+            grey(sky.zenith_color) < grey(before.zenith_color),
+            "the glacier sky is greyer overhead"
+        );
+        assert!(
+            sky.ambient_brightness / sky.sun_illuminance
+                > before.ambient_brightness / before.sun_illuminance,
+            "more of the glacier's light comes from the sky"
+        );
+        assert_eq!(sky.sun_elevation, before.sun_elevation);
+        assert_eq!(sky.shadows_enabled, before.shadows_enabled);
+
+        looks
+            .of(Biome::Tropical)
+            .dress(looks.of(Biome::Glacier), &mut sky);
+        assert!((sky.fog_start - before.fog_start).abs() < 0.01);
+        assert!((sky.fog_end - before.fog_end).abs() < 0.01);
+        assert_eq!(
+            SkyParams {
+                fog_start: before.fog_start,
+                fog_end: before.fog_end,
+                ..sky
+            },
+            before
+        );
     }
 
     /// Overhead is the zenith colour, and it is a deeper blue than the

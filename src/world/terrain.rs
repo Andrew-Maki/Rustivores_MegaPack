@@ -332,6 +332,7 @@ pub fn surface_name(surface: Surface) -> &'static str {
         Surface::Alpine => "alpine",
         Surface::Basalt => "basalt",
         Surface::Lava => "lava",
+        Surface::Tundra => "tundra",
     }
 }
 

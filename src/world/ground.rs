@@ -31,7 +31,7 @@ use bevy::render::render_resource::{
 use bevy::shader::ShaderRef;
 use serde::{Deserialize, Serialize};
 
-use crate::util::{hash3, unit};
+use crate::util::{hash3, smoothstep, unit};
 
 use super::heightfield::{
     GRID_CELLS, GRID_SPACING, Heightfield, Surface, TerrainParams, WORLD_MIN,
@@ -44,8 +44,9 @@ pub type GroundMaterial = ExtendedMaterial<StandardMaterial, GroundExtension>;
 const LAYER_SIZE: u32 = 256;
 
 /// The surfaces, in layer order. A layer per surface, so the splat map holds
-/// a surface's index here and the shader picks the layer by it.
-pub const LAYERS: [Surface; 8] = [
+/// a surface's index here and the shader picks the layer by it. New surfaces
+/// go on the end, so the existing layers keep their indices.
+pub const LAYERS: [Surface; 9] = [
     Surface::Seabed,
     Surface::Sand,
     Surface::Grass,
@@ -54,6 +55,7 @@ pub const LAYERS: [Surface; 8] = [
     Surface::Alpine,
     Surface::Basalt,
     Surface::Lava,
+    Surface::Tundra,
 ];
 
 pub fn layer_of(surface: Surface) -> u8 {
@@ -355,6 +357,42 @@ fn texel(surface: Surface, u: f32, v: f32) -> [f32; 3] {
             let k = 1.0 + (fbm(u, v, 8, 3, 82) - 0.5) * 0.4 - seam * 0.4;
             [k * (1.0 + seam * 0.6), k, k * (1.0 - seam * 0.2)]
         }
+        // Tundra: flattened dead grass, cushions of darker moss, gravel
+        // showing through in patches, and frost lying white in the hollows.
+        // The frost is the brightest part by far, so the layer reads as
+        // cold ground rather than as a paler lawn.
+        Surface::Tundra => {
+            let blades = tile_noise(u, v * 0.125, 160, 91) - 0.5;
+            let fine = tile_noise(u, v, 96, 92) - 0.5;
+            let k = 1.0 + blades * 0.35 + fine * 0.15;
+            let mut rgb = [k * 1.05, k, k * 0.88];
+
+            // Moss: soft cells, only some of them, darker and greener.
+            let (near, _, id) = cells(u, v, 12, 93);
+            let moss =
+                (1.0 - near / 0.5).clamp(0.0, 1.0) * smoothstep(0.55, 0.75, unit(hash3(id, 0, 94)));
+            let moss_tint = [0.70, 0.80, 0.66];
+
+            // Gravel: small stones, grey, where a broad mask lets them show.
+            let (stone, _, stone_id) = cells(u, v, 48, 95);
+            let gravel =
+                smoothstep(0.5, 0.65, fbm(u, v, 4, 3, 96)) * (1.0 - stone / 0.32).clamp(0.0, 1.0);
+            let stone_grey = 0.75 + unit(hash3(stone_id, 0, 97)) * 0.5;
+
+            // Frost: small patches with a fine sparkle at their edges. Kept
+            // small and soft — at a 6 m tile, metre-wide white blotches
+            // repeated visibly across a hillside like a check pattern.
+            let frost = (smoothstep(0.5, 0.64, fbm(u, v, 8, 3, 98)) * 0.8)
+                .max(smoothstep(0.82, 0.9, tile_noise(u, v, 64, 99)) * 0.5);
+            let frost_white = [1.5, 1.54, 1.62];
+
+            for c in 0..3 {
+                rgb[c] *= 1.0 + (moss_tint[c] - 1.0) * moss;
+                rgb[c] += (stone_grey - rgb[c]) * gravel;
+                rgb[c] += (frost_white[c] - rgb[c]) * frost;
+            }
+            rgb
+        }
     }
 }
 
@@ -529,6 +567,31 @@ mod tests {
         assert_eq!(data.len(), side * side);
         for surface in LAYERS {
             assert_eq!(LAYERS[layer_of(surface) as usize], surface);
+        }
+    }
+
+    /// The glacier's ground is textured as tundra, rock and snow: its splat
+    /// map uses the Tundra layer, and none of the tropical island's.
+    #[test]
+    fn the_glacier_splat_map_is_tundra_rock_and_snow() {
+        let terrain = TerrainParams {
+            biome: super::super::heightfield::Biome::Glacier,
+            ..TerrainParams::default()
+        };
+        let field = Heightfield::generate(&terrain);
+        let image = splat_map(&field, &terrain);
+        let data = image.data.as_ref().expect("a splat map has data");
+        let used = |surface: Surface| data.contains(&layer_of(surface));
+        for surface in [Surface::Tundra, Surface::Rock, Surface::Alpine] {
+            assert!(used(surface), "no {surface:?} on the glacier");
+        }
+        for surface in [
+            Surface::Sand,
+            Surface::Grass,
+            Surface::Forest,
+            Surface::Lava,
+        ] {
+            assert!(!used(surface), "{surface:?} on the glacier");
         }
     }
 

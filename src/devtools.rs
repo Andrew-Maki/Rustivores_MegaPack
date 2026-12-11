@@ -1413,6 +1413,23 @@ pub fn forced_wind_bearing() -> Option<f32> {
     }
 }
 
+/// `--island glacier|tropical` picks the kind of island, so the glacier can
+/// be looked at and tested without touching the panel. Public so a test
+/// flag that pins its own seed can keep the biome asked for.
+pub fn forced_biome() -> Option<crate::world::heightfield::Biome> {
+    let args: Vec<String> = std::env::args().collect();
+    let index = args.iter().position(|arg| arg == "--island")?;
+    let name = args.get(index + 1)?;
+
+    match crate::world::heightfield::Biome::parse(name) {
+        Some(biome) => Some(biome),
+        None => {
+            warn!("--island {name} is not one of tropical, glacier");
+            None
+        }
+    }
+}
+
 pub fn has_flag(name: &str) -> bool {
     std::env::args().any(|arg| arg == name)
 }
@@ -1632,14 +1649,25 @@ impl Plugin for DevToolsPlugin {
         // `--seed N` pins the island, which is how a specific case — an island
         // with no volcano, a bad drop zone — gets reproduced on demand. Runs
         // before the world is built, so it simply replaces the default params.
-        if let Some(seed) = args
+        // `--island glacier|tropical` picks the kind of island, and combines
+        // with it: `--seed 9 --island glacier` is seed 9's terrain, dressed cold.
+        let seed = args
             .iter()
             .position(|arg| arg == "--seed")
             .and_then(|i| args.get(i + 1))
-            .and_then(|value| value.parse::<u32>().ok())
-        {
-            info!("--seed: generating island {seed}");
-            app.insert_resource(TerrainParams { seed, ..default() });
+            .and_then(|value| value.parse::<u32>().ok());
+        let biome = forced_biome();
+        if seed.is_some() || biome.is_some() {
+            let mut terrain = TerrainParams::default();
+            if let Some(seed) = seed {
+                info!("--seed: generating island {seed}");
+                terrain.seed = seed;
+            }
+            if let Some(biome) = biome {
+                info!("--island: a {} island", biome.name());
+                terrain.biome = biome;
+            }
+            app.insert_resource(terrain);
         }
 
         if has("--shot") {
@@ -1894,6 +1922,7 @@ impl Plugin for DevToolsPlugin {
                 // The first volcano-free seed, so there is a lake to swim in.
                 app.insert_resource(TerrainParams {
                     seed: 2,
+                    biome: forced_biome().unwrap_or_default(),
                     ..default()
                 });
             }
