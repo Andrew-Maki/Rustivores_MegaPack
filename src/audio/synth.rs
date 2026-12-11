@@ -32,7 +32,8 @@ use crate::util::{hash3, unit};
 /// 22.05 kHz, which is half CD rate: it halves the memory of every loop and
 /// the highest thing synthesised is a noise band well under 11 kHz, so there
 /// is nothing above the Nyquist limit to lose. The sounds are surf,
-/// footfalls and a growl — none of them has anything to say at 20 kHz.
+/// footfalls, a growl, the gun, a hit and a reload's clicks — the brightest
+/// ring in those is under 6 kHz, and none has anything to say at 20 kHz.
 pub const SAMPLE_RATE: u32 = 22_050;
 
 /// A buffer of mono samples, playable by Bevy.
@@ -344,6 +345,145 @@ pub fn gunshot() -> Synth {
     Synth::new(samples)
 }
 
+/// A round going into an animal: a dull, heavy *thwop* with no crack in it.
+///
+/// Hunters know the sound — it comes back a beat after the shot from a hit,
+/// and never from a miss — so it says *hit* and nothing about where or how
+/// badly. Low and round by construction: a falling sine body and a heavily
+/// filtered noise burst, so it can never be mistaken for the gun.
+pub fn hit_thump() -> Synth {
+    let seconds = 0.35;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut slap: Vec<f32> = (0..length).map(|index| noise(index, 0x7417_0001)).collect();
+    low_pass(&mut slap, 0.07);
+    let mut samples: Vec<f32> = slap
+        .iter()
+        .enumerate()
+        .map(|(index, &slap)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            let hz = 95.0 - t * 90.0;
+            let body = (t * hz * std::f32::consts::TAU).sin() * (-t * 16.0).exp();
+            body + slap * 2.5 * (-t * 28.0).exp()
+        })
+        .collect();
+    normalise(&mut samples, 0.9);
+    Synth::new(samples)
+}
+
+/// A part of a gun's action moving, for the reload.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Mechanism {
+    /// A magazine released and slid out.
+    MagOut,
+    /// A magazine seated: one heavy clack.
+    MagIn,
+    /// The bolt drawn back and let go: two clacks, a scrape between.
+    Bolt,
+    /// A break-action dropped open.
+    Open,
+    /// A cartridge or a dart pushed into a chamber.
+    Shell,
+    /// A break-action snapped shut.
+    Close,
+}
+
+impl Mechanism {
+    pub const ALL: [Mechanism; 6] = [
+        Mechanism::MagOut,
+        Mechanism::MagIn,
+        Mechanism::Bolt,
+        Mechanism::Open,
+        Mechanism::Shell,
+        Mechanism::Close,
+    ];
+
+    pub fn index(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|&it| it == self)
+            .expect("ALL lists every mechanism")
+    }
+}
+
+/// One metal-on-metal strike added into `samples` at `at` seconds: a click
+/// of bright noise, a ring of two inharmonic partials, and a body thunk
+/// under it. `weight` scales the thunk — a magazine seating is heavier than
+/// a cartridge going in.
+fn strike(samples: &mut [f32], at: f32, weight: f32, ring_hz: f32, salt: u32) {
+    let start = (at * SAMPLE_RATE as f32) as usize;
+    for (offset, sample) in samples.iter_mut().skip(start).enumerate() {
+        let t = offset as f32 / SAMPLE_RATE as f32;
+        if t > 0.2 {
+            break;
+        }
+        let click = noise(offset, salt) * (-t * 320.0).exp();
+        let ring = ((t * ring_hz * std::f32::consts::TAU).sin()
+            + 0.6 * (t * ring_hz * 1.73 * std::f32::consts::TAU).sin())
+            * 0.35
+            * (-t * 45.0).exp();
+        let thunk = (t * 170.0 * std::f32::consts::TAU).sin() * weight * (-t * 30.0).exp();
+        *sample += click + ring + thunk;
+    }
+}
+
+/// Metal sliding on metal from `from` to `to` seconds: band-limited noise
+/// with a swell in the middle.
+fn scrape(samples: &mut [f32], from: f32, to: f32, level: f32, salt: u32) {
+    let rate = SAMPLE_RATE as f32;
+    let (start, end) = (
+        (from * rate) as usize,
+        ((to * rate) as usize).min(samples.len()),
+    );
+    if end <= start {
+        return;
+    }
+    let mut held = 0.0;
+    for (index, sample) in samples.iter_mut().enumerate().take(end).skip(start) {
+        let through = (index - start) as f32 / (end - start).max(1) as f32;
+        let swell = (through * std::f32::consts::PI).sin();
+        held += (noise(index, salt) - held) * 0.35;
+        *sample += held * level * swell;
+    }
+}
+
+/// The sound of one part of a reload. Short and dry — these are inches from
+/// the hunter's ear, so nothing about them should sound like a distance.
+pub fn mechanism(kind: Mechanism) -> Synth {
+    let seconds = match kind {
+        Mechanism::Bolt => 0.42,
+        Mechanism::MagOut | Mechanism::Shell => 0.26,
+        _ => 0.24,
+    };
+    let mut samples = vec![0.0; (seconds * SAMPLE_RATE as f32) as usize];
+    let salt = 0x3EC4_0000 ^ kind.index() as u32;
+    match kind {
+        Mechanism::MagOut => {
+            strike(&mut samples, 0.0, 0.2, 2900.0, salt);
+            scrape(&mut samples, 0.02, 0.16, 0.5, salt + 1);
+        }
+        Mechanism::MagIn => {
+            scrape(&mut samples, 0.0, 0.05, 0.4, salt + 1);
+            strike(&mut samples, 0.05, 1.0, 1700.0, salt);
+        }
+        Mechanism::Bolt => {
+            strike(&mut samples, 0.0, 0.5, 2200.0, salt);
+            scrape(&mut samples, 0.02, 0.17, 0.6, salt + 1);
+            strike(&mut samples, 0.19, 0.9, 1900.0, salt + 2);
+        }
+        Mechanism::Open => strike(&mut samples, 0.0, 1.0, 1200.0, salt),
+        Mechanism::Shell => {
+            scrape(&mut samples, 0.0, 0.07, 0.35, salt + 1);
+            strike(&mut samples, 0.07, 0.25, 3100.0, salt);
+        }
+        Mechanism::Close => {
+            strike(&mut samples, 0.0, 0.6, 2600.0, salt);
+            strike(&mut samples, 0.012, 0.8, 1400.0, salt + 2);
+        }
+    }
+    normalise(&mut samples, 0.85);
+    Synth::new(samples)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -362,9 +502,11 @@ mod tests {
             ("hard step", footstep(Footfall::Hard, 2)),
             ("water step", footstep(Footfall::Water, 3)),
             ("call", creature_call(70.0, 1.6)),
+            ("hit", hit_thump()),
         ];
 
-        for (name, sound) in sounds {
+        let mechanisms = Mechanism::ALL.map(|kind| ("mechanism", mechanism(kind)));
+        for (name, sound) in sounds.into_iter().chain(mechanisms) {
             let mut playback = sound.decoder();
             let loudest = (&mut playback).fold(0.0f32, |worst, s| worst.max(s.abs()));
             assert!(
@@ -438,6 +580,41 @@ mod tests {
         assert_eq!(Footfall::for_surface(Surface::Forest), Footfall::Brush);
         assert_eq!(Footfall::for_surface(Surface::Basalt), Footfall::Hard);
         assert_eq!(Footfall::for_surface(Surface::Seabed), Footfall::Water);
+    }
+
+    /// A hit is a thump and a reload is clicks, and neither may sound like
+    /// the other or like the gun. Measured as roughness — the mean step
+    /// between samples against the mean level — which is high for a bright
+    /// click and low for a dull, low sound.
+    #[test]
+    fn a_hit_is_dull_and_a_reload_is_bright() {
+        let roughness = |sound: Synth| {
+            let samples: Vec<f32> = sound.decoder().collect();
+            let level = samples.iter().map(|s| s.abs()).sum::<f32>() / samples.len() as f32;
+            let steps = samples
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .sum::<f32>()
+                / samples.len() as f32;
+            steps / level.max(1e-6)
+        };
+        let thump = roughness(hit_thump());
+        let crack = roughness(gunshot());
+        assert!(thump < crack * 0.5, "a hit {thump} against the gun {crack}");
+        for kind in Mechanism::ALL {
+            let click = roughness(mechanism(kind));
+            // Twice, not more: a break-action dropping open is a clunk, the
+            // dullest of them by design (0.18 against the hit's 0.08 when
+            // written), and it only has to be unmistakable for a hit.
+            assert!(
+                click > thump * 2.0,
+                "{kind:?} {click} against a hit {thump}"
+            );
+            assert!(
+                mechanism(kind).seconds() < 0.5,
+                "{kind:?} is a click, not a sound"
+            );
+        }
     }
 
     /// The buffer length has to match the duration asked for, or every timer

@@ -95,6 +95,18 @@ scripted beat: predator navigation is driven by body-size volume tests
 against the navmesh, so any sufficiently tight or elevated space is genuinely
 safe, including ones we never explicitly designed as such.
 
+**Andrew's calls for the compound, 2026-12-11** (built at M4, after a
+gameplay polish pass and the M1 visual debt, in that order):
+
+- **The raptor is a new procedural Velociraptor, hunting in packs of 2–4** —
+  about 2 m, fast, three or four bites to kill you (the bite table below).
+- **A gate leaks because it cycles.** It opens for the hunter and closes
+  slowly; anything close behind can slip through. The incursion is caused by
+  the player's own timing, not a dice roll.
+- **Two escapes: a roof reached by ladder** (`E`, the same as a tree; a
+  raptor cannot climb a ladder) **and a catwalk**, a raised walkway reached
+  by stairs too steep or narrow for one.
+
 **Volcanoes are randomised per island.** Some seeds have one, some do not —
 a landmark that is always present stops being a landmark. When one is placed
 it is cut into the heightfield rather than dropped on as a prop, so terrain
@@ -1228,6 +1240,23 @@ numbers above in doing so:
   1.8 s and is drawn true size within 100 m and larger beyond, so a far miss
   is still visible. A puff, not a decal: the ground keeps no marks. Sliders
   for size and seconds.
+- **A hit is seen and heard, as built 2026-12-11** (Andrew's picks from a
+  polish list). A rifle round going into an animal throws **a short burst of
+  red mist** where it went in, sprayed back towards the shooter so it is on
+  the side the hunter can see, gone in under a second. And a beat later the
+  hunter hears **the thump of the hit** — a dull *thwop*, nothing like the
+  gun — from where the round went in, late by the speed of sound (half a
+  second back from 200 m), fainter with distance, muffled by wind like every
+  sound in the world. It says *hit*, not where or how badly; the blood trail
+  is still how you learn that. A miss sends nothing back. **Darts throw no
+  mist and make no thump**: the animal bolting is the news.
+- **A reload is heard part by part** (also 2026-12-11): magazine out,
+  magazine in, the bolt for the semi-auto; open, a cartridge or a dart into
+  each barrel, shut for the two break-actions. Timed as shares of the reload,
+  so the reload-time sliders move the sounds with them. In the hunter's
+  hands, so not spatial and not muffled; **the animals do not hear it**.
+  Synthesised like the rest of the audio; the volumes, the hit's range and
+  the speed of sound are sliders.
 - **The gun is on screen, as built 2026-12-11.** Each weapon is a simple
   model held at the lower right — semi-auto, double rifle, tranquiliser with
   a dart showing in the breech while loaded. It kicks on a shot, drops and

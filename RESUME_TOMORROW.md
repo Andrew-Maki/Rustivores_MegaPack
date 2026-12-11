@@ -34,8 +34,37 @@ and picked two to build:
 
 **Pick up here.** 118 tests, clippy and fmt clean, `--miss-test`,
 `--shoot-test`, `--track-test`, `--session-test`, `--climb-test` pass;
-the iGPU benchmark still holds a 30 fps average. Committed locally, **not
-pushed** — ask Andrew. Left open: the trophy count feeding an armoury (M5).
+the iGPU benchmark still holds a 30 fps average. Committed locally (`b1db94d`).
+
+**Then, the same day, a gameplay polish pass** — Andrew picked three from a
+list of six (not chosen: muzzle flash, a dart pop, aim down sights):
+
+- **A hit thumps back.** `impact::Struck` is written by `fly_rounds` for
+  every rifle hit; `audio::hear_hits` queues `synth::hit_thump` at the entry
+  point as an `OnItsWay` entity that becomes an `AudioPlayer` after
+  `AudioParams::heard_after(distance)` (speed of sound, 343 m/s). Fainter
+  with distance (`hit_level`, to 450 m), wind-masked. Darts: nothing.
+- **Reload sounds.** `audio::reload_cues(weapon)` lists the parts of each
+  reload as shares of its length; `play_reloads` sweeps the reload's
+  progress each frame and `cues_between` plays each part exactly once
+  (tested over 1 to 1000 frames). Six `synth::Mechanism` sounds.
+- **Blood mist on a hit.** `Kick::Blood` in `impact.rs`, from the same
+  `Struck`; `blood_puff_size` 1.4 (at 1.0 it was a dot at 50 m) and
+  `blood_puff_seconds` 0.9. `Puff::splash` became `Puff::kick`.
+- `audio::Heard` counts hits and reload parts for the self-tests, which
+  run muted. `--track-test` checks one blood puff and one hit heard after
+  the tail shot and photographs it to `hit.png` (the hunter now stands 12 m
+  north of the drop zone, because the obelisk was filling that frame);
+  `--miss-test` checks the reload's three parts sound and no hit is heard.
+- **Nobody has listened to the new sounds yet.** Every automated run is
+  muted. Fire at something and press `R` in a normal `cargo run`; the
+  levels are in the panel's audio section.
+
+121 tests; clippy and fmt clean; `--miss-test`, `--track-test`,
+`--shoot-test`, `--session-test` pass. Next by Andrew's order: **the M1
+visual debt** (LOD cracks, splat-mapped terrain textures, sky and fog), then
+M4's compound, whose answers are in DESIGN.md under the islands. Not pushed
+— ask Andrew.
 
 Before that, **2026-12-07**, a long one. The three minimap loose ends and
 every small item queued behind them landed, plus what Andrew asked for on the
@@ -291,6 +320,7 @@ Local commits on `main`:
 | `e18b360` | Ballistics: rounds fall and take time from a zeroed sight |
 | `50f6b22` | Bleeding out past 75%, and hungry predators following blood |
 | `b1db94d` | A puff where a miss lands, the gun on screen, a 120 m/s dart; `--miss-test` |
+| *(next)* | A hit thumps back and throws blood mist; reloads are heard part by part |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -397,7 +427,7 @@ cargo run -- --scatter-test    # an attack in a herd: scatter, wait, drift home
 cargo run -- --climb-test      # up a tree: an Allosaurus gives up, a T. rex shakes you out
 cargo run -- --lake-test       # seed 2: an Allosaurus swims the lake after you, never the sea
 cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
-cargo run -- --track-test      # tail shot, trail, body shot, a bleed-out, a predator on the blood
+cargo run -- --track-test      # tail shot (blood mist, a hit heard), trail, body shot, a bleed-out, a predator on the blood
 cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
 cargo run -- --miss-test       # misses into dirt, far dirt and the sea leave a puff; the reload pose
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt

@@ -646,6 +646,14 @@ type TrackDrops<'w, 's> = Query<
     ),
 >;
 
+/// The puffs in the air — the blood off the tail shot.
+type TrackPuffs<'w, 's> = Query<
+    'w,
+    's,
+    (&'static GlobalTransform, &'static crate::impact::Puff),
+    (Without<Creature>, Without<Player>),
+>;
+
 /// Wound a Stegosaurus badly, follow its trail, then hit it properly.
 #[expect(
     clippy::too_many_arguments,
@@ -665,6 +673,9 @@ fn track_test(
     drops: TrackDrops,
     wind: Res<Wind>,
     player: Single<(&mut Transform, &mut Player), Without<Creature>>,
+    puffs: TrackPuffs,
+    heard: Res<crate::audio::Heard>,
+    drop_zone: Res<crate::world::terrain::DropZone>,
 ) {
     use crate::weapons::{HuntType, Rifle, TAIL, body_capsules};
 
@@ -682,7 +693,12 @@ fn track_test(
     match state.phase {
         0 => {
             // The Allosaurus waits well away, fed and minding its own
-            // business, until phase 5 wants it.
+            // business, until phase 5 wants it. The hunter stands 12 m north
+            // of the drop zone: the obelisk is 5 m east of it, squarely
+            // between the hunter and the animal in `hit.png` otherwise.
+            let north = drop_zone.0.xz() + Vec2::new(0.0, 12.0);
+            hunter.translation.x = north.x;
+            hunter.translation.z = north.y;
             let ground = field.height_at(hunter.translation.x, hunter.translation.z);
             hunter.translation.y = ground + 1.75;
             hunter_state.noclip = false;
@@ -757,6 +773,8 @@ fn track_test(
             )[TAIL];
             // Two thirds of the way out along the tail, clear of the hips.
             let point = a + (b - a) * 0.35;
+            // Looking where it is aimed, so `hit.png` shows the hit.
+            hunter.look_at(point, Vec3::Y);
             fire.write(crate::weapons::Fire {
                 from: hunter.translation,
                 dir: (point - hunter.translation).normalize_or_zero(),
@@ -794,6 +812,29 @@ fn track_test(
             if !pass {
                 fail(&mut state, "the tail shot".into());
             }
+            // Seen and heard: a puff of blood where it went in, and the hit
+            // sent back to the hunter. Photographed while it hangs.
+            let blood = puffs
+                .iter()
+                .filter(|(at, puff)| {
+                    puff.kick == crate::impact::Kick::Blood
+                        && at.translation().xz().distance(state.hit_site) < 10.0
+                })
+                .count();
+            let pass = blood == 1 && heard.hits == 1;
+            info!(
+                "--track-test: 1 — {} — {blood} puff of blood at the hit, {} hit heard",
+                if pass { "PASS" } else { "FAIL" },
+                heard.hits,
+            );
+            if !pass {
+                fail(&mut state, "the hit's puff and thump".into());
+            }
+            std::fs::create_dir_all(SHOT_DIR).ok();
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{SHOT_DIR}/hit.png")));
+            info!("--track-test: the hit photographed to {SHOT_DIR}/hit.png");
             state.health_before = health.current;
             state.phase = 3;
             state.started = now;
@@ -1088,6 +1129,8 @@ fn miss_test(
     puffs: MissPuffs,
     player: Single<(&mut Transform, &mut Player)>,
     mut armoury: ResMut<crate::weapons::Armoury>,
+    hunt: Res<crate::weapons::Hunt>,
+    heard: Res<crate::audio::Heard>,
 ) {
     let now = time.elapsed_secs();
     if now < 3.0 {
@@ -1103,7 +1146,7 @@ fn miss_test(
             let here = drop_zone.0.xz();
             hunter_state.noclip = false;
             hunter.translation = Vec3::new(here.x, field.height_at(here.x, here.y) + 1.75, here.y);
-            armoury.reloading_for = 3.0;
+            armoury.reloading_for = weapon_params.gun(hunt.weapon()).reload_seconds;
             state.step = 1;
             state.started = now;
             return;
@@ -1130,6 +1173,26 @@ fn miss_test(
             );
             if left > 0 {
                 state.failures.push("puffs that never cleared".into());
+            }
+            // The reload was heard, every part of it, by the time it is all
+            // but done — and nothing was heard being hit, with nothing there.
+            let cues = crate::audio::reload_cues(hunt.weapon());
+            let reload = weapon_params.gun(hunt.weapon()).reload_seconds;
+            let wanted = cues
+                .iter()
+                .filter(|(at, _)| *at * reload <= elapsed)
+                .count() as u32;
+            let pass = heard.reload_cues == wanted && wanted > 0 && heard.hits == 0;
+            info!(
+                "--miss-test: {} — the reload sounded {} of {} parts by {elapsed:.1} s ({wanted} \
+                 due); {} hits heard",
+                if pass { "PASS" } else { "FAIL" },
+                heard.reload_cues,
+                cues.len(),
+                heard.hits,
+            );
+            if !pass {
+                state.failures.push("the reload's sounds".into());
             }
             if state.failures.is_empty() {
                 info!("--miss-test: PASS — a miss shows where it landed.");
@@ -1210,15 +1273,12 @@ fn miss_test(
             }
             // The flight steps half a metre at a time; at a grazing angle
             // that is a couple of metres along the ground.
-            let pass = off < 4.0 && puff.splash == splash;
+            let splashed = puff.kick == crate::impact::Kick::Splash;
+            let pass = off < 4.0 && splashed == splash;
             info!(
                 "--miss-test: {name} — {} — a {} {off:.1} m from where it was aimed",
                 if pass { "PASS" } else { "FAIL" },
-                if puff.splash {
-                    "splash"
-                } else {
-                    "puff of dirt"
-                },
+                if splashed { "splash" } else { "puff of dirt" },
             );
             if !pass {
                 state.failures.push(name.into());

@@ -233,6 +233,13 @@ pub struct WeaponParams {
     pub puff_size: f32,
     /// How long it hangs before it is gone.
     pub puff_seconds: f32,
+    /// The burst of blood mist a rifle hit throws, Andrew's pick 2026-12-11,
+    /// as a multiple of the default — about two metres of mist at 1.4, the
+    /// dirt's figure, and drawn larger beyond 100 m like the dirt. At 1.0 it
+    /// was a dot at 50 m in `hit.png`.
+    pub blood_puff_size: f32,
+    /// And how long that hangs: shorter than dirt, a hit is a flash.
+    pub blood_puff_seconds: f32,
 }
 
 impl Default for WeaponParams {
@@ -267,6 +274,8 @@ impl Default for WeaponParams {
             gravity: 9.81,
             puff_size: 1.4,
             puff_seconds: 1.8,
+            blood_puff_size: 1.4,
+            blood_puff_seconds: 0.9,
         }
     }
 }
@@ -765,6 +774,7 @@ fn fly_rounds(
     mut in_flight: ResMut<InFlight>,
     mut animals: Targets,
     mut missed: MessageWriter<crate::impact::Missed>,
+    mut struck: MessageWriter<crate::impact::Struck>,
 ) {
     let dt = time.delta_secs();
     let gravity = Vec3::NEG_Y * params.gravity;
@@ -846,6 +856,13 @@ fn fly_rounds(
 
         match round.weapon {
             Weapon::SemiAuto | Weapon::DoubleRifle => {
+                // Seen and heard: a puff of blood where it went in, and the
+                // thump that comes back from a hit (`impact`, `audio`).
+                struck.write(crate::impact::Struck {
+                    at: start + dir * along,
+                    from: round.from,
+                    dir,
+                });
                 // The gun's power off the same pool the animals' teeth draw
                 // from — one round for the semi-auto, three for the double — or
                 // all of it, through the skull. Andrew, 2026-12-04: "head shot

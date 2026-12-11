@@ -8,9 +8,12 @@
 //! readability, which is inside DESIGN.md's exception to the visuals-are-
 //! deferred rule.
 //!
-//! A hit makes no puff — the blood does that job, and a dart that lands is
-//! the animal running. Only rounds that stop in the ground or the water do.
-//! The puff makes no sound of its own: the gunshot already told the island.
+//! A hit throws a puff too, since 2026-12-11 — Andrew's pick: a short burst
+//! of blood mist where a rifle round went in, so a hunter knows the shot
+//! connected and roughly where. Darts draw no blood and throw nothing; the
+//! animal bolting is the news. Neither puff makes a sound of its own here:
+//! the gunshot already told the island, and the thump a hit sends back is
+//! the audio's (`audio::hear_hits`).
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -26,6 +29,15 @@ pub struct Missed {
     pub at: Vec3,
     /// Where it was fired from: how far off the hunter is watching it land.
     pub from: Vec3,
+}
+
+/// A rifle round went into an animal here, travelling along `dir`.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Struck {
+    pub at: Vec3,
+    pub from: Vec3,
+    /// Unit length.
+    pub dir: Vec3,
 }
 
 /// Beyond this a puff grows with distance, so it covers about the same patch
@@ -47,7 +59,13 @@ pub enum Kick {
     Dust(Color),
     /// Water.
     Splash,
+    /// Blood mist off a hit animal.
+    Blood,
 }
+
+/// The colour of the mist off a hit. Brighter than real blood, on purpose:
+/// it has to read against a hide at rifle range.
+pub const BLOOD_MIST: Color = Color::srgb(0.72, 0.06, 0.05);
 
 impl Kick {
     /// What a round landing at `at` throws up. Water wherever the point is at
@@ -85,8 +103,8 @@ pub fn dust_colour(surface: Surface) -> Color {
 #[derive(Component)]
 pub struct Puff {
     pub age: f32,
-    /// Water, not dust.
-    pub splash: bool,
+    /// What it is made of.
+    pub kick: Kick,
     life: f32,
     alpha: f32,
     material: Handle<StandardMaterial>,
@@ -124,6 +142,7 @@ impl Plugin for ImpactPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<PuffMesh>()
             .add_message::<Missed>()
+            .add_message::<Struck>()
             .add_systems(
                 Update,
                 (kick_up, drift).chain().after(crate::weapons::Shooting),
@@ -131,7 +150,8 @@ impl Plugin for ImpactPlugin {
     }
 }
 
-/// Every miss this frame becomes a puff.
+/// Every miss this frame becomes a puff of dirt or a splash, and every rifle
+/// hit a puff of blood.
 #[expect(
     clippy::too_many_arguments,
     reason = "a puff reads the ground it came off and the size it should be, \
@@ -145,98 +165,157 @@ fn kick_up(
     mesh: Res<PuffMesh>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut missed: MessageReader<Missed>,
+    mut struck: MessageReader<Struck>,
     mut count: Local<u32>,
 ) {
     for miss in missed.read() {
         *count = count.wrapping_add(1);
         let kick = Kick::at(&field, &terrain, miss.at);
-        let (colour, alpha, life) = match kick {
-            Kick::Dust(colour) => (colour, 0.85, params.puff_seconds.max(0.1)),
-            // Spray is gone sooner than dust: it falls back.
-            Kick::Splash => (
-                Color::srgb(1.0, 1.0, 1.0),
-                0.9,
-                (params.puff_seconds * 0.75).max(0.1),
-            ),
-        };
-        let material = materials.add(StandardMaterial {
-            base_color: colour.with_alpha(alpha),
-            alpha_mode: AlphaMode::Blend,
-            // Unlit, so a puff reads the same whichever side the sun is on.
-            // Lit, the first version was a dark smudge against the light
-            // whenever the hunter faced the sun — which is most shots half
-            // the day — and the splash came out slate grey. Dust and spray
-            // lit from behind glow, if anything; they do not go black.
-            unlit: true,
-            ..default()
-        });
-        let size = puff_scale(params.puff_size, miss.at.distance(miss.from));
         // On the surface it struck, not half a metre into it — the flight
         // steps in half-metre stages.
         let ground = field.height_at(miss.at.x, miss.at.z).max(SEA_LEVEL);
         let at = Vec3::new(miss.at.x, ground, miss.at.z);
-        let roll = |salt: u32| unit(hash3(*count, salt, 0x9F0F));
-
-        commands
-            .spawn((
-                Transform::from_translation(at),
-                Visibility::default(),
-                Puff {
-                    age: 0.0,
-                    splash: kick == Kick::Splash,
-                    life,
-                    alpha,
-                    material: material.clone(),
-                },
-                WorldEntity,
-            ))
-            .with_children(|cloud| {
-                let clods = if kick == Kick::Splash { 8 } else { 10 };
-                for i in 0..clods {
-                    let around = i as f32 / clods as f32 * std::f32::consts::TAU + roll(i) * 0.6;
-                    let out = Vec3::new(around.cos(), 0.0, around.sin());
-                    let (velocity, from, to, gravity, drag) = match kick {
-                        // A low burst out and a column up, the way dirt
-                        // leaves a strike: the middle clods climb highest.
-                        Kick::Dust(_) => {
-                            let up = if i % 3 == 0 { 4.5 } else { 2.2 } + roll(i + 40) * 1.5;
-                            let side = 1.2 + roll(i + 80) * 2.0;
-                            (
-                                (out * side + Vec3::Y * up) * size,
-                                (0.22 + roll(i + 120) * 0.12) * size,
-                                (0.65 + roll(i + 160) * 0.35) * size,
-                                0.4,
-                                2.4,
-                            )
-                        }
-                        // A narrow column thrown straight up, falling back.
-                        Kick::Splash => {
-                            let up = 5.0 + roll(i + 40) * 3.0;
-                            (
-                                (out * (0.5 + roll(i + 80) * 0.6) + Vec3::Y * up) * size,
-                                (0.18 + roll(i + 120) * 0.08) * size,
-                                (0.40 + roll(i + 160) * 0.15) * size,
-                                9.81,
-                                0.6,
-                            )
-                        }
-                    };
-                    cloud.spawn((
-                        Mesh3d(mesh.0.clone()),
-                        MeshMaterial3d(material.clone()),
-                        Transform::from_translation(Vec3::Y * from).with_scale(Vec3::splat(from)),
-                        Clod {
-                            velocity,
-                            from,
-                            to,
-                            gravity,
-                            drag,
-                        },
-                        NotShadowCaster,
-                    ));
-                }
-            });
+        let size = puff_scale(params.puff_size, miss.at.distance(miss.from));
+        let life = match kick {
+            // Spray is gone sooner than dust: it falls back.
+            Kick::Splash => params.puff_seconds * 0.75,
+            _ => params.puff_seconds,
+        };
+        let dir = (miss.at - miss.from).normalize_or_zero();
+        spawn_puff(
+            &mut commands,
+            &mesh,
+            &mut materials,
+            (kick, at, dir),
+            size,
+            life,
+            *count,
+        );
     }
+    for hit in struck.read() {
+        *count = count.wrapping_add(1);
+        let size = puff_scale(params.blood_puff_size, hit.at.distance(hit.from));
+        spawn_puff(
+            &mut commands,
+            &mesh,
+            &mut materials,
+            (Kick::Blood, hit.at, hit.dir),
+            size,
+            params.blood_puff_seconds,
+            *count,
+        );
+    }
+}
+
+/// One cloud of `kick`, at `at`, from a round travelling along `dir`.
+fn spawn_puff(
+    commands: &mut Commands,
+    mesh: &PuffMesh,
+    materials: &mut Assets<StandardMaterial>,
+    (kick, at, dir): (Kick, Vec3, Vec3),
+    size: f32,
+    life: f32,
+    count: u32,
+) {
+    let (colour, alpha) = match kick {
+        Kick::Dust(colour) => (colour, 0.85),
+        Kick::Splash => (Color::srgb(1.0, 1.0, 1.0), 0.9),
+        Kick::Blood => (BLOOD_MIST, 0.9),
+    };
+    let material = materials.add(StandardMaterial {
+        base_color: colour.with_alpha(alpha),
+        alpha_mode: AlphaMode::Blend,
+        // Unlit, so a puff reads the same whichever side the sun is on.
+        // Lit, the first version was a dark smudge against the light
+        // whenever the hunter faced the sun — which is most shots half
+        // the day — and the splash came out slate grey. Dust and spray
+        // lit from behind glow, if anything; they do not go black.
+        unlit: true,
+        ..default()
+    });
+    let roll = |salt: u32| unit(hash3(count, salt, 0x9F0F));
+
+    commands
+        .spawn((
+            Transform::from_translation(at),
+            Visibility::default(),
+            Puff {
+                age: 0.0,
+                kick,
+                life: life.max(0.1),
+                alpha,
+                material: material.clone(),
+            },
+            WorldEntity,
+        ))
+        .with_children(|cloud| {
+            let clods = match kick {
+                Kick::Dust(_) => 10,
+                Kick::Splash | Kick::Blood => 8,
+            };
+            for i in 0..clods {
+                let around = i as f32 / clods as f32 * std::f32::consts::TAU + roll(i) * 0.6;
+                let out = Vec3::new(around.cos(), 0.0, around.sin());
+                let (velocity, from, to, gravity, drag) = match kick {
+                    // A low burst out and a column up, the way dirt
+                    // leaves a strike: the middle clods climb highest.
+                    Kick::Dust(_) => {
+                        let up = if i % 3 == 0 { 4.5 } else { 2.2 } + roll(i + 40) * 1.5;
+                        let side = 1.2 + roll(i + 80) * 2.0;
+                        (
+                            (out * side + Vec3::Y * up) * size,
+                            (0.22 + roll(i + 120) * 0.12) * size,
+                            (0.65 + roll(i + 160) * 0.35) * size,
+                            0.4,
+                            2.4,
+                        )
+                    }
+                    // A narrow column thrown straight up, falling back.
+                    Kick::Splash => {
+                        let up = 5.0 + roll(i + 40) * 3.0;
+                        (
+                            (out * (0.5 + roll(i + 80) * 0.6) + Vec3::Y * up) * size,
+                            (0.18 + roll(i + 120) * 0.08) * size,
+                            (0.40 + roll(i + 160) * 0.15) * size,
+                            9.81,
+                            0.6,
+                        )
+                    }
+                    // A spray back towards the shooter and out to the
+                    // sides, in the air where the round went in: the near
+                    // side of the animal is the side the hunter can see,
+                    // and a mist straight out of the far side would be
+                    // hidden behind the body that made it.
+                    Kick::Blood => {
+                        let back = -dir * (1.0 + roll(i + 40) * 1.5);
+                        let side = out * (0.8 + roll(i + 80) * 1.2);
+                        (
+                            (back + side + Vec3::Y * (0.4 + roll(i + 200) * 0.8)) * size,
+                            (0.14 + roll(i + 120) * 0.06) * size,
+                            (0.42 + roll(i + 160) * 0.18) * size,
+                            1.5,
+                            3.5,
+                        )
+                    }
+                };
+                // Ground puffs start sitting on the ground; blood starts
+                // where the round went in.
+                let lift = if kick == Kick::Blood { 0.0 } else { from };
+                cloud.spawn((
+                    Mesh3d(mesh.0.clone()),
+                    MeshMaterial3d(material.clone()),
+                    Transform::from_translation(Vec3::Y * lift).with_scale(Vec3::splat(from)),
+                    Clod {
+                        velocity,
+                        from,
+                        to,
+                        gravity,
+                        drag,
+                    },
+                    NotShadowCaster,
+                ));
+            }
+        });
 }
 
 /// The clouds swell, drift, thin out and go.

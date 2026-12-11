@@ -34,9 +34,10 @@ use crate::creatures::{Creature, Species};
 use crate::perception::HunterSignals;
 use crate::player::{Gait, Player};
 use crate::util::{hash3, unit};
+use crate::weapons::{Armoury, Hunt, Weapon, WeaponParams};
 use crate::world::heightfield::{Heightfield, TerrainParams};
 use crate::world::wind::WindParams;
-use synth::{Footfall, Synth, footstep};
+use synth::{Footfall, Mechanism, Synth, footstep};
 
 /// Mixing and the tuning behind it.
 ///
@@ -108,6 +109,19 @@ pub struct AudioParams {
     pub call_distance: f32,
     /// The player's rifle.
     pub gunshot_volume: f32,
+    /// A round going into an animal, heard from right beside it. Andrew's
+    /// pick, 2026-12-11: the thump that comes back from a hit and never from
+    /// a miss. It says *hit*, not where or how badly — the blood says that.
+    pub hit_volume: f32,
+    /// How far off a hit is still heard, in metres. Past the rifle's 400 m
+    /// range, so every hit the gun can make can be heard.
+    pub hit_distance: f32,
+    /// Metres a second. Why the thump comes late: at 200 m it is back over
+    /// half a second after the round arrived.
+    pub speed_of_sound: f32,
+    /// The gun's action through a reload, in the hunter's hands. The animals
+    /// do not hear it — it is the hunter's cue, not a noise rule.
+    pub reload_volume: f32,
 }
 
 impl Default for AudioParams {
@@ -138,6 +152,10 @@ impl Default for AudioParams {
             // distance at which a call is just audible.
             call_distance: 260.0,
             gunshot_volume: 0.8,
+            hit_volume: 0.75,
+            hit_distance: 450.0,
+            speed_of_sound: 343.0,
+            reload_volume: 0.5,
         }
     }
 }
@@ -175,6 +193,80 @@ impl AudioParams {
             self.master_volume.clamp(0.0, 1.0) * self.music_volume.clamp(0.0, 1.0)
         }
     }
+
+    /// How loud a hit `distance` off is, before the bus and the wind: full
+    /// beside it, falling to nothing at [`Self::hit_distance`].
+    pub fn hit_level(&self, distance: f32) -> f32 {
+        let near = (1.0 - distance / self.hit_distance.max(1.0)).clamp(0.0, 1.0);
+        self.hit_volume.clamp(0.0, 1.0) * near
+    }
+
+    /// Seconds between a round arriving `distance` off and the hunter hearing
+    /// it land.
+    pub fn heard_after(&self, distance: f32) -> f32 {
+        distance.max(0.0) / self.speed_of_sound.max(1.0)
+    }
+}
+
+/// When, through a reload, each part of the action sounds — as a share of
+/// the reload's length, so a slider that changes the reload time moves the
+/// sounds with it. In step with the gun lowered for a reload on screen.
+pub fn reload_cues(weapon: Weapon) -> &'static [(f32, Mechanism)] {
+    match weapon {
+        Weapon::SemiAuto => &[
+            (0.10, Mechanism::MagOut),
+            (0.55, Mechanism::MagIn),
+            (0.85, Mechanism::Bolt),
+        ],
+        // Break-actions, both: open, a cartridge or a dart into each barrel,
+        // and shut.
+        Weapon::DoubleRifle | Weapon::Tranquiliser => &[
+            (0.08, Mechanism::Open),
+            (0.45, Mechanism::Shell),
+            (0.62, Mechanism::Shell),
+            (0.88, Mechanism::Close),
+        ],
+    }
+}
+
+/// The cues a reload passes going from `before` to `after` of the way
+/// through it — each exactly once however the frames fall.
+pub fn cues_between(
+    cues: &'static [(f32, Mechanism)],
+    before: f32,
+    after: f32,
+) -> impl Iterator<Item = Mechanism> {
+    cues.iter()
+        .filter(move |(at, _)| *at > before && *at <= after)
+        .map(|(_, kind)| *kind)
+}
+
+/// What the hunter has heard of their own shooting — for the self-tests,
+/// which run muted and so cannot listen.
+#[derive(Resource, Default, Debug)]
+pub struct Heard {
+    /// Hits that will sound or have sounded.
+    pub hits: u32,
+    /// Parts of reloads played.
+    pub reload_cues: u32,
+}
+
+/// A sound that has not reached the hunter yet. Becomes an `AudioPlayer` on
+/// the same entity when it does, and despawns when it has played.
+#[derive(Component)]
+struct OnItsWay {
+    left: f32,
+    sound: Handle<Synth>,
+    level: f32,
+}
+
+/// Where the reload sounds have got to.
+#[derive(Default)]
+struct ReloadEar {
+    weapon: Option<Weapon>,
+    /// How far through the reload the last frame was, or `None` if there
+    /// was none.
+    through: Option<f32>,
 }
 
 /// The generated sounds, built once at startup.
@@ -185,6 +277,9 @@ pub struct Sounds {
     steps: Vec<Handle<Synth>>,
     call: Handle<Synth>,
     gunshot: Handle<Synth>,
+    hit: Handle<Synth>,
+    /// One per [`Mechanism`], in [`Mechanism::ALL`] order.
+    mechanisms: Vec<Handle<Synth>>,
 }
 
 impl Sounds {
@@ -264,6 +359,7 @@ impl Plugin for GameAudioPlugin {
             ..AudioParams::default()
         })
         .init_resource::<Strides>()
+        .init_resource::<Heard>()
         .add_audio_source::<Synth>()
         .add_systems(Startup, generate_sounds)
         .add_systems(PostStartup, start_ambience.after(generate_sounds))
@@ -275,6 +371,8 @@ impl Plugin for GameAudioPlugin {
                 play_footsteps,
                 voice_the_animals,
                 play_gunshots,
+                (hear_hits, arrive).chain(),
+                play_reloads.after(crate::weapons::Shooting),
             ),
         );
     }
@@ -318,7 +416,116 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         steps,
         call: sounds.add(call),
         gunshot: sounds.add(synth::gunshot()),
+        hit: sounds.add(synth::hit_thump()),
+        mechanisms: Mechanism::ALL
+            .iter()
+            .map(|&kind| sounds.add(synth::mechanism(kind)))
+            .collect(),
     });
+}
+
+/// A round going into an animal, heard where it went in — once the sound has
+/// had time to come back. Masked by the wind like every other sound in the
+/// world. Rifle rounds only: a dart that lands makes no sound worth hearing,
+/// and the animal bolting is the news.
+fn hear_hits(
+    mut commands: Commands,
+    audio: Res<AudioParams>,
+    sounds: Res<Sounds>,
+    signals: Res<HunterSignals>,
+    wind_params: Res<WindParams>,
+    mut heard: ResMut<Heard>,
+    mut struck: MessageReader<crate::impact::Struck>,
+) {
+    let masking = wind_params.noise_masking(signals.wind_speed);
+    for hit in struck.read() {
+        let distance = hit.at.distance(hit.from);
+        if distance > audio.hit_distance {
+            continue;
+        }
+        heard.hits += 1;
+        commands.spawn((
+            Transform::from_translation(hit.at),
+            OnItsWay {
+                left: audio.heard_after(distance),
+                sound: sounds.hit.clone(),
+                level: audio.hit_level(distance) * audio.heard_through_wind(masking, 0.0),
+            },
+        ));
+    }
+}
+
+/// Sounds on their way arrive and play. The bus is read on arrival, so a mute
+/// in between is honoured.
+fn arrive(
+    mut commands: Commands,
+    time: Res<Time>,
+    audio: Res<AudioParams>,
+    mut coming: Query<(Entity, &mut OnItsWay)>,
+) {
+    for (entity, mut sound) in &mut coming {
+        sound.left -= time.delta_secs();
+        if sound.left > 0.0 {
+            continue;
+        }
+        commands.entity(entity).remove::<OnItsWay>().insert((
+            AudioPlayer(sound.sound.clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(audio.sfx() * sound.level))
+                .with_spatial(true),
+        ));
+    }
+}
+
+/// The gun's action through a reload: each part as the reload passes it, so
+/// the hunter hears how far along it is without looking at the HUD. Not
+/// spatial and not muffled — it is in their hands.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the reload's sounds read the gun, how far through its reload it \
+              is, and the mix, and keep a count for the self-tests"
+)]
+fn play_reloads(
+    mut commands: Commands,
+    audio: Res<AudioParams>,
+    sounds: Res<Sounds>,
+    hunt: Res<Hunt>,
+    params: Res<WeaponParams>,
+    armoury: Res<Armoury>,
+    mut heard: ResMut<Heard>,
+    mut ear: Local<ReloadEar>,
+) {
+    let weapon = hunt.weapon();
+    // A different gun is a refilled magazine, not a finished reload.
+    if ear.weapon != Some(weapon) {
+        *ear = ReloadEar {
+            weapon: Some(weapon),
+            through: None,
+        };
+    }
+    let seconds = params.gun(weapon).reload_seconds.max(0.01);
+    let now = if armoury.reloading_for > 0.0 {
+        Some((1.0 - armoury.reloading_for / seconds).clamp(0.0, 1.0))
+    } else {
+        None
+    };
+    let (before, after) = match (ear.through, now) {
+        (None, None) => return,
+        // Started this frame.
+        (None, Some(now)) => (-1.0, now),
+        (Some(was), Some(now)) => (was, now),
+        // Finished this frame: whatever was left plays.
+        (Some(was), None) => (was, 1.0),
+    };
+    ear.through = now;
+    for kind in cues_between(reload_cues(weapon), before, after) {
+        heard.reload_cues += 1;
+        commands.spawn((
+            AudioPlayer(sounds.mechanisms[kind.index()].clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(audio.sfx() * audio.reload_volume)),
+        ));
+    }
 }
 
 /// The player's own rifle. Not spatial — it is in their hands — and not
@@ -764,5 +971,50 @@ mod tests {
             audio.call_distance,
             wind.scent_range_gale,
         );
+    }
+
+    /// A hit comes back late and quieter the further off it is, and every
+    /// hit the rifle can make is within hearing.
+    #[test]
+    fn a_far_hit_is_heard_late_and_faint() {
+        let audio = AudioParams::default();
+        assert!((audio.heard_after(343.0) - 1.0).abs() < 1e-3);
+        assert!(
+            audio.heard_after(200.0) > 0.5,
+            "half a second back from 200 m"
+        );
+        assert_eq!(audio.heard_after(0.0), 0.0);
+        assert!(audio.hit_level(50.0) > audio.hit_level(300.0));
+        assert!(
+            audio.hit_level(crate::weapons::WeaponParams::default().rifle_range) > 0.0,
+            "a hit at the rifle's full range must still be heard"
+        );
+        assert_eq!(audio.hit_level(audio.hit_distance + 1.0), 0.0);
+    }
+
+    /// Every part of a reload sounds once and once only, however coarsely the
+    /// frames step through it — one long frame, many short ones, or a reload
+    /// that finishes between two frames.
+    #[test]
+    fn each_part_of_a_reload_sounds_once() {
+        for weapon in [Weapon::SemiAuto, Weapon::DoubleRifle, Weapon::Tranquiliser] {
+            let cues = reload_cues(weapon);
+            assert!(
+                cues.windows(2).all(|pair| pair[0].0 < pair[1].0),
+                "in order"
+            );
+            assert!(cues.iter().all(|(at, _)| *at > 0.0 && *at < 1.0));
+            for frames in [1usize, 7, 60, 1000] {
+                let mut played = Vec::new();
+                let mut was = -1.0;
+                for frame in 1..=frames {
+                    let now = frame as f32 / frames as f32;
+                    played.extend(cues_between(cues, was, now));
+                    was = now;
+                }
+                let wanted: Vec<_> = cues.iter().map(|(_, kind)| *kind).collect();
+                assert_eq!(played, wanted, "{weapon:?} over {frames} frames");
+            }
+        }
     }
 }

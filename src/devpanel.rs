@@ -1712,6 +1712,29 @@ fn panel_ui(
 
                     ui.add_space(4.0);
                     ui.label(
+                        "the shooting: a hit thumps back where it went in, late by the \
+                         speed of sound, and the reload is heard part by part",
+                    );
+                    slide(ui, &mut mix.gunshot_volume, 0.0..=1.0, "gunshot", "");
+                    slide(ui, &mut mix.hit_volume, 0.0..=1.0, "a hit", "");
+                    slide(
+                        ui,
+                        &mut mix.hit_distance,
+                        50.0..=1000.0,
+                        "a hit heard up to",
+                        " m",
+                    );
+                    slide(
+                        ui,
+                        &mut mix.speed_of_sound,
+                        100.0..=1000.0,
+                        "speed of sound",
+                        " m/s",
+                    );
+                    slide(ui, &mut mix.reload_volume, 0.0..=1.0, "reload", "");
+
+                    ui.add_space(4.0);
+                    ui.label(
                         "the animals. Their footfalls are the close cue the silence makes \
                          room for; a call is the distant warning that has to survive a \
                          gale, because an unseen predator must not be an unavoidable one \
@@ -2142,6 +2165,20 @@ fn panel_ui(
                     ui,
                     &mut arms.puff_seconds,
                     0.2..=6.0,
+                    "which hangs for",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.blood_puff_size,
+                    0.1..=4.0,
+                    "a rifle hit throws blood mist of",
+                    "× size",
+                );
+                slide(
+                    ui,
+                    &mut arms.blood_puff_seconds,
+                    0.1..=4.0,
                     "which hangs for",
                     " s",
                 );
