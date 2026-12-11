@@ -485,7 +485,11 @@ pub fn body_capsules(
     let shoulders = at + forward * species.body_length * 0.5;
     let hips = at - forward * species.body_length * 0.5;
     let tail = hips - forward * species.tail_length;
-    let neck_top = shoulders + forward * species.neck_length + lift;
+    // The neck's forward reach shortens as it rises: a Brachiosaurus's head
+    // is far above its shoulders, not far in front of them. Exactly the
+    // neck's length at the usual 0.42 rad, which every other species has.
+    let reach = species.neck_length * (species.neck_rise.cos() / 0.42f32.cos()).min(1.0);
+    let neck_top = shoulders + forward * reach + lift;
     let snout = neck_top + forward * species.head_length;
     let feet = at - Vec3::Y * species.leg_length;
     let radius = species.body_radius * allowance;

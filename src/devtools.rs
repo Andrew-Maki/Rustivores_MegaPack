@@ -1654,6 +1654,26 @@ impl Plugin for DevToolsPlugin {
             app.insert_resource(FrameLake { done: false })
                 .add_systems(Update, frame_lake);
         }
+        // The self-tests that read the island's own animals were written
+        // against the fixed default roster, and the benchmark's numbers are
+        // only comparable run to run on one; since 2026-12-11 an island rolls
+        // its own mix, so these keep the default instead. Before `--creatures`,
+        // which scales whatever this leaves.
+        if [
+            "--perception-test",
+            "--behaviour-test",
+            "--predation-test",
+            "--attack-test",
+            "--benchmark",
+        ]
+        .iter()
+        .any(|flag| has(flag))
+        {
+            app.insert_resource(CreatureParams {
+                roll: false,
+                ..default()
+            });
+        }
         // Strip the vegetation. Nothing to do with gameplay: it exists because
         // inspecting a creature's shape against a palm trunk in shadow tells
         // you nothing, and because it isolates what a creature actually costs
@@ -1694,6 +1714,8 @@ impl Plugin for DevToolsPlugin {
                 "--creatures: {count} asked for, placing {}",
                 params.summary()
             );
+            // The counts asked for, not a fresh roll that would replace them.
+            params.roll = false;
             app.insert_resource(params);
         }
         if has("--bare") {
@@ -1726,6 +1748,20 @@ impl Plugin for DevToolsPlugin {
                 .filter(|next| !next.starts_with("--"))
                 .map(|name| name.to_lowercase())
                 .unwrap_or_default();
+            // A named species may not be in this island's roll, so the
+            // island carries three of it and nothing else.
+            if !wanted.is_empty()
+                && let Some(species) = crate::creatures::Species::island_pool()
+                    .into_iter()
+                    .find(|it| it.name.to_lowercase().contains(&wanted))
+            {
+                info!("--view-creature: an island of {}", species.name);
+                app.insert_resource(CreatureParams {
+                    roster: vec![Population { species, count: 3 }],
+                    enabled: true,
+                    roll: false,
+                });
+            }
             app.insert_resource(FrameCreature {
                 subject: None,
                 wanted,
@@ -1790,6 +1826,7 @@ impl Plugin for DevToolsPlugin {
                     },
                 ],
                 enabled: true,
+                roll: false,
             })
             // Every pair fights. The test is about what a fight *does* —
             // damage, the break-off, the pecking order — and the 40%/65% roll
@@ -1819,6 +1856,7 @@ impl Plugin for DevToolsPlugin {
             app.insert_resource(CreatureParams {
                 roster,
                 enabled: true,
+                roll: false,
             })
             .insert_resource(BehaviourParams {
                 settle_seconds: SCATTER_TEST_SETTLE,
@@ -1842,6 +1880,7 @@ impl Plugin for DevToolsPlugin {
                     },
                 ],
                 enabled: true,
+                roll: false,
             })
             .insert_resource(BehaviourParams {
                 give_up_seconds: CLIMB_TEST_GIVE_UP,
@@ -1864,6 +1903,7 @@ impl Plugin for DevToolsPlugin {
                     count: 1,
                 }],
                 enabled: true,
+                roll: false,
             })
             .insert_resource(crate::session::SessionParams {
                 marine_chance: 0.0,
@@ -1887,6 +1927,7 @@ impl Plugin for DevToolsPlugin {
                     },
                 ],
                 enabled: true,
+                roll: false,
             })
             .insert_resource(crate::weapons::WeaponParams {
                 bleed_out_seconds: TRACK_TEST_BLEED_OUT,
@@ -1900,6 +1941,7 @@ impl Plugin for DevToolsPlugin {
             app.insert_resource(CreatureParams {
                 roster: Vec::new(),
                 enabled: false,
+                roll: false,
             })
             .init_resource::<MissTest>()
             .add_systems(Update, miss_test.after(crate::weapons::Shooting));
@@ -1921,6 +1963,7 @@ impl Plugin for DevToolsPlugin {
                     },
                 ],
                 enabled: true,
+                roll: false,
             })
             .init_resource::<ShootTest>()
             .add_systems(Update, shoot_test.after(crate::creatures::Deciding));
@@ -1942,6 +1985,7 @@ impl Plugin for DevToolsPlugin {
                     },
                 ],
                 enabled: true,
+                roll: false,
             })
             .init_resource::<SessionTest>()
             .add_systems(Update, session_test.after(crate::creatures::Deciding));
@@ -2365,13 +2409,37 @@ fn perception_test(
             };
             tree.xz() + away * side * 0.8
         }
+        // Dead ahead, on a bearing the trees leave open: the animal is
+        // turned to it, as for the tree placements. Herds standing in forest
+        // (2026-12-11) put a trunk in the way on whatever bearing the animal
+        // happened to face, and the case is about the cone, not the trees.
+        PerceptionPlacement::InFront => {
+            let clear = (0..36)
+                .map(|step| creature.heading + step as f32 * std::f32::consts::TAU / 36.0)
+                .find(|&heading| {
+                    let stand = here + heading_vector(heading) * case.distance;
+                    let eye = Vec3::new(
+                        stand.x,
+                        field.height_at(stand.x, stand.y) + player_params.stand_eye_height,
+                        stand.y,
+                    );
+                    crate::perception::line_of_sight_clear(
+                        &field,
+                        animal_eye,
+                        eye,
+                        perception.sight_step,
+                    ) && !trees.hides(animal_eye, eye, perception.tree_cover_margin, None)
+                })
+                .unwrap_or(creature.heading);
+            turn_to = Some(clear);
+            here + heading_vector(clear) * case.distance
+        }
         _ => {
             let offset = match case.placement {
                 // For the animal to be downwind of the hunter, the hunter
                 // stands *against* the flow from the animal — upwind of it.
                 PerceptionPlacement::AnimalDownwind => -flow,
                 PerceptionPlacement::AnimalUpwind => flow,
-                PerceptionPlacement::InFront => facing,
                 _ => -facing,
             };
             here + offset * case.distance

@@ -122,6 +122,48 @@ textures; a gradient sky with matched fog rather than Bevy's atmosphere):
 names under "Species" (TV Tropes' Carnivores characters page and Wikipedia's
 Carnivores: Cityscape).
 
+**Done the same day — twelve species, ornaments, herds, a mix per island**
+(Andrew picked all eight offered, ornaments, group spawning and a per-island
+roll; DESIGN.md "The island roster, as built"):
+
+- `Species` gained `neck_rise`, `ornaments: Vec<body::Ornament>`,
+  `group: [min, max]` and `island_weight`; `Species::island_pool()` is all
+  twelve. New: `velociraptor`, `ceratosaurus`, `spinosaurus`, `gallimimus`,
+  `parasaurolophus`, `ankylosaurus`, `pachycephalosaurus`, `brachiosaurus`,
+  each with a `SpeciesSenses` constructor. `body.rs` is `pub` now.
+- **`body::ornament_meshes`** (a subagent wrote it, tested against the real
+  meshes): nine kinds, each riding the head, the torso or the tail tip in
+  that bone's space, in hide or in horn (the teeth's ivory). `Parts::build`
+  makes them and `spawn_one` hangs them on the bone.
+- **`roll_roster(pool, seed)`** and the `roll_the_island` system: a new mix
+  whenever `TerrainParams::seed` changes, if `CreatureParams::roll` (default
+  on; a panel checkbox). Every devtools roster literal says `roll: false`;
+  `--perception-test`, `--behaviour-test`, `--predation-test`,
+  `--attack-test` and `--benchmark` pin the old default roster;
+  `--view-creature NAME` makes an island of three of that species.
+- **Groups** in `maintain_herd`: the first of a group placed as before, the
+  rest by `place_near` a few body-lengths off.
+- `body_capsules` shortens the neck's reach for a steep neck (Brachiosaurus);
+  every other species is unchanged.
+- Tests: the playable-roster test runs over all twelve, with ornaments as a
+  way to differ; every island over 200 seeds is a legal mix with whole groups
+  and every species turns up; every species stands on the ground; the
+  Brachiosaurus's head is the highest. 142 tests.
+- **Looked at**: portraits of all twelve (`--shot --view-creature NAME
+  --bare`). The ornaments read — sail, crest, plates, frill and horns, club,
+  dome, the Brachiosaurus's neck. The raptors are small at 15 m, as they
+  should be. **The rock texture read as hexagonal paving** behind the
+  Pachycephalosaurus; its cracks are now warped and faint.
+- `--perception-test`'s "dead ahead" placement now turns the animal to a
+  bearing clear of trees (herds stand in forest), and every self-test
+  passes: perception, behaviour, predation, attack, shoot, track, session,
+  climb, scatter, lake.
+
+**Next: the Ice Age roster.** The research is in DESIGN.md under "Glacier"
+— and it needs Andrew's decision first: seven of the source game's glacier
+animals are from the wrong period, so "follow the source games" and
+"period-correct" disagree. Ask before building.
+
 Before that, **2026-12-07**, a long one. The three minimap loose ends and
 every small item queued behind them landed, plus what Andrew asked for on the
 day:

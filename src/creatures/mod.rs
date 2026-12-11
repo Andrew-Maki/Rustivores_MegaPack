@@ -20,7 +20,7 @@
 //! rotating a thigh carries its shin and foot with it for free.
 
 pub mod behaviour;
-mod body;
+pub mod body;
 pub mod skin;
 pub mod steering;
 
@@ -125,6 +125,22 @@ pub struct Species {
     /// herbivore to watch them on. A rule that cannot be seen is a rule that
     /// is probably wrong.
     pub temperament: behaviour::Temperament,
+    /// How steeply the neck rises from the shoulder, in radians. 0.42 for
+    /// almost everything; a Brachiosaurus carries its head high, and that
+    /// one number is most of what makes it one. The head levels itself off
+    /// against it, so it still looks ahead.
+    pub neck_rise: f32,
+    /// What the tube body plan cannot draw by itself: a crest, horns, a
+    /// frill, a sail, plates, a tail club, a dome. Andrew, 2026-12-11: most
+    /// of the roster is recognised by exactly these, so they are data on the
+    /// species rather than code per animal. Baked into meshes.
+    pub ornaments: Vec<body::Ornament>,
+    /// How many spawn together, fewest to most. Andrew, 2026-12-11: herds
+    /// of herbivores, packs of two to four raptors, the big predators alone.
+    pub group: [u32; 2],
+    /// How likely this species is to be rolled onto an island, against the
+    /// others of its temperament. A Brachiosaurus is a sight, not a fixture.
+    pub island_weight: f32,
 }
 
 impl Species {
@@ -162,6 +178,11 @@ impl Species {
             strike_cooldown: 2.2,
             senses: SpeciesSenses::allosaurus(),
             temperament: behaviour::Temperament::Dangerous,
+            neck_rise: 0.42,
+            ornaments: Vec::new(),
+            // A territory each: the big predators hunt alone.
+            group: [1, 1],
+            island_weight: 1.0,
         }
     }
 
@@ -206,6 +227,16 @@ impl Species {
             strike_cooldown: 3.0,
             senses: SpeciesSenses::stegosaurus(),
             temperament: behaviour::Temperament::Benign,
+            neck_rise: 0.42,
+            ornaments: vec![
+                body::Ornament::Plates {
+                    count: 9,
+                    height: 0.95,
+                },
+                body::Ornament::TailSpikes { length: 0.85 },
+            ],
+            group: [3, 6],
+            island_weight: 1.0,
         }
     }
 
@@ -249,6 +280,11 @@ impl Species {
             strike_cooldown: 2.6,
             senses: SpeciesSenses::tyrannosaurus(),
             temperament: behaviour::Temperament::Dangerous,
+            neck_rise: 0.42,
+            ornaments: Vec::new(),
+            group: [1, 1],
+            // The apex predator is not on every island.
+            island_weight: 0.6,
         }
     }
 
@@ -299,6 +335,313 @@ impl Species {
             strike_cooldown: 2.8,
             senses: SpeciesSenses::triceratops(),
             temperament: behaviour::Temperament::Benign,
+            neck_rise: 0.42,
+            // The three horns and the frill are the animal; without them it
+            // was a big-headed Stegosaurus with no plates.
+            ornaments: vec![
+                body::Ornament::NoseHorn { length: 0.35 },
+                body::Ornament::BrowHorns { length: 0.95 },
+                body::Ornament::Frill { radius: 1.05 },
+            ],
+            group: [2, 4],
+            island_weight: 1.0,
+        }
+    }
+}
+
+impl Species {
+    /// Every species the tropical islands can carry, in the order the dev
+    /// panel offers them. Andrew, 2026-12-11: the eight from the source
+    /// games' island rosters on top of the first four — each a real animal,
+    /// modelled here from its numbers.
+    pub fn island_pool() -> Vec<Species> {
+        vec![
+            Self::allosaurus(),
+            Self::tyrannosaurus(),
+            Self::velociraptor(),
+            Self::ceratosaurus(),
+            Self::spinosaurus(),
+            Self::stegosaurus(),
+            Self::triceratops(),
+            Self::gallimimus(),
+            Self::parasaurolophus(),
+            Self::ankylosaurus(),
+            Self::pachycephalosaurus(),
+            Self::brachiosaurus(),
+        ]
+    }
+
+    /// **Velociraptor** — the source games' raptor, and the one that
+    /// "requires good reflexes, very few missed shots". DESIGN.md's bite
+    /// table already names it: about 2 m, three or four bites to kill you,
+    /// one round to drop. Andrew, 2026-12-11: **hunts in packs of two to
+    /// four**, which is also what lets the pack rule have it take on things
+    /// far bigger than itself.
+    ///
+    /// Fast — the fastest predator on the island — and small enough to be
+    /// mistaken at a distance for something harmless, which is the trap the
+    /// originals were known for.
+    pub fn velociraptor() -> Self {
+        Self {
+            name: "Velociraptor".into(),
+            body_length: 0.6,
+            body_radius: 0.17,
+            neck_length: 0.35,
+            head_length: 0.26,
+            tail_length: 0.8,
+            leg_length: 0.58,
+            walk_speed: 1.4,
+            stride_rate: 1.5,
+            stride_swing: 0.50,
+            tail_sway: 0.14,
+            head_bob: 0.10,
+            foreleg_length: 0.24,
+            gape: 0.45,
+            charge_speed: 12.0,
+            strike_reach: 1.0,
+            threaten_seconds: 0.6,
+            strike_cooldown: 1.1,
+            senses: SpeciesSenses::velociraptor(),
+            temperament: behaviour::Temperament::Dangerous,
+            neck_rise: 0.42,
+            ornaments: Vec::new(),
+            group: [2, 4],
+            island_weight: 1.0,
+        }
+    }
+
+    /// **Ceratosaurus** — the horned predator, "impressive senses", and the
+    /// one that gives the least warning. The warning is still there: a fatal
+    /// bite without a telegraph is unfair rather than hard, so it is merely
+    /// the shortest on the roster.
+    pub fn ceratosaurus() -> Self {
+        Self {
+            name: "Ceratosaurus".into(),
+            body_length: 2.9,
+            body_radius: 0.56,
+            neck_length: 1.3,
+            head_length: 1.0,
+            tail_length: 3.3,
+            leg_length: 1.9,
+            walk_speed: 1.4,
+            stride_rate: 0.78,
+            stride_swing: 0.42,
+            tail_sway: 0.20,
+            head_bob: 0.09,
+            foreleg_length: 0.6,
+            gape: 0.50,
+            charge_speed: 10.0,
+            strike_reach: 3.0,
+            threaten_seconds: 0.55,
+            strike_cooldown: 2.0,
+            senses: SpeciesSenses::ceratosaurus(),
+            temperament: behaviour::Temperament::Dangerous,
+            neck_rise: 0.42,
+            ornaments: vec![body::Ornament::NoseHorn { length: 0.34 }],
+            group: [1, 1],
+            island_weight: 0.9,
+        }
+    }
+
+    /// **Spinosaurus** — the sail-back, "as dangerous as the Allosaurus" in
+    /// the originals and larger than it; here the largest predator there is,
+    /// which DESIGN.md's tables were already pinned to at about 15 m. The
+    /// sail is the animal: without it this is a long Tyrannosaurus.
+    pub fn spinosaurus() -> Self {
+        Self {
+            name: "Spinosaurus".into(),
+            body_length: 4.6,
+            body_radius: 0.85,
+            neck_length: 1.8,
+            head_length: 1.8,
+            tail_length: 6.0,
+            leg_length: 2.6,
+            walk_speed: 1.5,
+            stride_rate: 0.58,
+            stride_swing: 0.38,
+            tail_sway: 0.18,
+            head_bob: 0.08,
+            foreleg_length: 1.1,
+            gape: 0.40,
+            // Slower than the Tyrannosaur, quicker than the Allosaurus.
+            charge_speed: 10.5,
+            strike_reach: 4.2,
+            threaten_seconds: 1.2,
+            strike_cooldown: 2.6,
+            senses: SpeciesSenses::spinosaurus(),
+            temperament: behaviour::Temperament::Dangerous,
+            neck_rise: 0.42,
+            ornaments: vec![body::Ornament::Sail { height: 1.9 }],
+            group: [1, 1],
+            island_weight: 0.5,
+        }
+    }
+
+    /// **Gallimimus** — the ostrich of the island: long legs, long neck, a
+    /// small beaked head, and **the fastest thing there is**, so a startled
+    /// one is simply gone. Harmless, and from a distance easily taken for a
+    /// raptor — or a raptor taken for one.
+    pub fn gallimimus() -> Self {
+        Self {
+            name: "Gallimimus".into(),
+            body_length: 1.5,
+            body_radius: 0.38,
+            neck_length: 1.4,
+            head_length: 0.36,
+            tail_length: 2.6,
+            leg_length: 1.75,
+            walk_speed: 1.6,
+            stride_rate: 0.95,
+            stride_swing: 0.50,
+            tail_sway: 0.08,
+            head_bob: 0.12,
+            foreleg_length: 0.5,
+            gape: 0.04,
+            charge_speed: 14.0,
+            strike_reach: 1.2,
+            threaten_seconds: 0.8,
+            strike_cooldown: 2.0,
+            senses: SpeciesSenses::gallimimus(),
+            temperament: behaviour::Temperament::Benign,
+            // Carried high, the way an ostrich carries its head.
+            neck_rise: 0.75,
+            ornaments: Vec::new(),
+            group: [3, 6],
+            island_weight: 1.0,
+        }
+    }
+
+    /// **Parasaurolophus** — the crested duckbill, the originals' first
+    /// "hard" quarry: a nose good enough that it knows you are there before
+    /// you know it is. Upright on its hind legs as the source games had it.
+    pub fn parasaurolophus() -> Self {
+        Self {
+            name: "Parasaurolophus".into(),
+            body_length: 3.2,
+            body_radius: 0.74,
+            neck_length: 1.2,
+            head_length: 0.9,
+            tail_length: 4.0,
+            leg_length: 2.0,
+            walk_speed: 1.3,
+            stride_rate: 0.7,
+            stride_swing: 0.38,
+            tail_sway: 0.10,
+            head_bob: 0.07,
+            foreleg_length: 0.8,
+            gape: 0.05,
+            charge_speed: 10.0,
+            strike_reach: 2.2,
+            threaten_seconds: 1.0,
+            strike_cooldown: 2.6,
+            senses: SpeciesSenses::parasaurolophus(),
+            temperament: behaviour::Temperament::Benign,
+            neck_rise: 0.42,
+            ornaments: vec![body::Ornament::Crest { length: 1.6 }],
+            group: [3, 6],
+            island_weight: 1.0,
+        }
+    }
+
+    /// **Ankylosaurus** — low, wide, armoured and clubbed; poor eyes and a
+    /// good nose and ears. Slow by herbivore standards, and with nothing to
+    /// fear from most of the island it does not need to be quick.
+    pub fn ankylosaurus() -> Self {
+        Self {
+            name: "Ankylosaurus".into(),
+            body_length: 3.0,
+            body_radius: 1.0,
+            neck_length: 0.5,
+            head_length: 0.7,
+            tail_length: 2.8,
+            leg_length: 1.0,
+            walk_speed: 0.8,
+            stride_rate: 0.7,
+            stride_swing: 0.30,
+            tail_sway: 0.16,
+            head_bob: 0.03,
+            foreleg_length: 0.95,
+            gape: 0.05,
+            charge_speed: 7.8,
+            strike_reach: 2.4,
+            threaten_seconds: 1.0,
+            strike_cooldown: 2.8,
+            senses: SpeciesSenses::ankylosaurus(),
+            temperament: behaviour::Temperament::Benign,
+            neck_rise: 0.25,
+            ornaments: vec![
+                body::Ornament::Plates {
+                    count: 8,
+                    height: 0.32,
+                },
+                body::Ornament::TailClub { radius: 0.45 },
+            ],
+            group: [1, 2],
+            island_weight: 0.8,
+        }
+    }
+
+    /// **Pachycephalosaurus** — the dome-head: small, sharp-sensed, and
+    /// quick to run from a shot. The dome is the whole silhouette at range.
+    pub fn pachycephalosaurus() -> Self {
+        Self {
+            name: "Pachycephalosaurus".into(),
+            body_length: 1.5,
+            body_radius: 0.42,
+            neck_length: 0.6,
+            head_length: 0.55,
+            tail_length: 1.9,
+            leg_length: 1.2,
+            walk_speed: 1.3,
+            stride_rate: 0.95,
+            stride_swing: 0.45,
+            tail_sway: 0.10,
+            head_bob: 0.09,
+            foreleg_length: 0.4,
+            gape: 0.05,
+            charge_speed: 9.0,
+            strike_reach: 1.2,
+            threaten_seconds: 0.8,
+            strike_cooldown: 2.0,
+            senses: SpeciesSenses::pachycephalosaurus(),
+            temperament: behaviour::Temperament::Benign,
+            neck_rise: 0.42,
+            ornaments: vec![body::Ornament::Dome { radius: 0.26 }],
+            group: [2, 4],
+            island_weight: 0.9,
+        }
+    }
+
+    /// **Brachiosaurus** — the long-necked giant, an ambient animal in the
+    /// originals and a sight here: over twenty metres nose to tail and its
+    /// head higher than the palms. Rare on an island, never in a crowd.
+    pub fn brachiosaurus() -> Self {
+        Self {
+            name: "Brachiosaurus".into(),
+            body_length: 6.0,
+            body_radius: 1.6,
+            neck_length: 8.5,
+            head_length: 1.0,
+            tail_length: 7.0,
+            leg_length: 3.6,
+            walk_speed: 1.2,
+            stride_rate: 0.32,
+            stride_swing: 0.22,
+            tail_sway: 0.08,
+            head_bob: 0.02,
+            // Front legs as long as the back: a quadruped, standing tall.
+            foreleg_length: 3.6,
+            gape: 0.04,
+            charge_speed: 7.6,
+            strike_reach: 4.5,
+            threaten_seconds: 1.4,
+            strike_cooldown: 3.5,
+            senses: SpeciesSenses::brachiosaurus(),
+            temperament: behaviour::Temperament::Benign,
+            neck_rise: 1.0,
+            ornaments: Vec::new(),
+            group: [1, 3],
+            island_weight: 0.35,
         }
     }
 }
@@ -333,6 +676,12 @@ pub struct CreatureParams {
     /// enough, which stops being true the moment there is a third animal.
     pub roster: Vec<Population>,
     pub enabled: bool,
+    /// Roll a fresh mix of species for every island, from
+    /// [`Species::island_pool`] — Andrew, 2026-12-11: with twelve species
+    /// no island carries all of them, so islands differ and the frame budget
+    /// holds. Off in the self-tests, which want the animals they name, and
+    /// whenever the roster is pinned by hand.
+    pub roll: bool,
 }
 
 /// One entry on the island's roster: a species and how many to place.
@@ -368,8 +717,112 @@ impl Default for CreatureParams {
                 },
             ],
             enabled: true,
+            roll: true,
         }
     }
+}
+
+/// The share of an island's dangerous animals, and of its benign ones, that
+/// a roll aims for: DESIGN.md's settled 2-5 and 10-20.
+const ROLL_DANGEROUS: [usize; 2] = [3, 5];
+const ROLL_BENIGN: [usize; 2] = [12, 18];
+
+/// An island's population, rolled from `pool` for island `seed`.
+///
+/// Two or three predator species and three or four prey species, picked by
+/// [`Species::island_weight`] without repeats, then given whole groups —
+/// a raptor pack is two to four or nothing — until the island holds
+/// DESIGN.md's 2-5 dangerous and 10-20 benign. Hashed from the seed, so the
+/// same island always has the same animals.
+pub fn roll_roster(pool: &[Species], seed: u32) -> Vec<Population> {
+    let roll = |salt: u32| unit(hash3(seed, salt, 0x5EED_F00D));
+    let mut roster = Vec::new();
+    for (temperament, kinds, [low, high], salt) in [
+        (
+            behaviour::Temperament::Dangerous,
+            2 + (roll(1) > 0.5) as usize,
+            ROLL_DANGEROUS,
+            100,
+        ),
+        (
+            behaviour::Temperament::Benign,
+            3 + (roll(2) > 0.5) as usize,
+            ROLL_BENIGN,
+            200,
+        ),
+    ] {
+        let mut candidates: Vec<&Species> = pool
+            .iter()
+            .filter(|it| it.temperament == temperament)
+            .collect();
+        let mut picked: Vec<&Species> = Vec::new();
+        while picked.len() < kinds && !candidates.is_empty() {
+            let total: f32 = candidates.iter().map(|it| it.island_weight.max(0.0)).sum();
+            let mut aim = roll(salt + picked.len() as u32) * total;
+            let mut at = candidates.len() - 1;
+            for (i, it) in candidates.iter().enumerate() {
+                aim -= it.island_weight.max(0.0);
+                if aim <= 0.0 {
+                    at = i;
+                    break;
+                }
+            }
+            picked.push(candidates.remove(at));
+        }
+        let target = low + (roll(salt + 50) * (high - low + 1) as f32) as usize;
+        let target = target.min(high);
+        // One group of each first, so every species picked is on the island,
+        // then more groups round-robin while there is room for a whole one.
+        let mut counts = vec![0usize; picked.len()];
+        let mut placed = 0usize;
+        let mut turn = 0u32;
+        let group = |species: &Species, turn: u32| {
+            let [few, many] = species.group;
+            let (few, many) = (few.max(1) as usize, many.max(few).max(1) as usize);
+            few + (roll(salt + 1000 + turn) * (many - few + 1) as f32) as usize
+        };
+        for (i, species) in picked.iter().enumerate() {
+            // Never below the species' smallest group: a raptor pack is two
+            // to four, not one.
+            let few = species.group[0].max(1) as usize;
+            let size = group(species, turn).min(target.saturating_sub(placed).max(few));
+            counts[i] += size;
+            placed += size;
+            turn += 1;
+        }
+        let mut stalled = 0;
+        while placed < target && stalled < picked.len() {
+            let i = turn as usize % picked.len();
+            let size = group(picked[i], turn);
+            turn += 1;
+            if placed + size <= high {
+                counts[i] += size;
+                placed += size;
+                stalled = 0;
+            } else {
+                stalled += 1;
+            }
+        }
+        // Whole groups can overshoot DESIGN.md's ceiling; take the excess off
+        // the biggest, never below a group.
+        while placed > high {
+            let Some(i) = (0..picked.len())
+                .filter(|&i| counts[i] > picked[i].group[0].max(1) as usize)
+                .max_by_key(|&i| counts[i])
+            else {
+                break;
+            };
+            counts[i] -= 1;
+            placed -= 1;
+        }
+        for (species, count) in picked.into_iter().zip(counts) {
+            roster.push(Population {
+                species: species.clone(),
+                count,
+            });
+        }
+    }
+    roster
 }
 
 /// The parts of [`CreatureParams`] that are baked into meshes and placement,
@@ -405,6 +858,8 @@ struct SpeciesShape {
     leg_length: f32,
     foreleg_length: f32,
     gape: f32,
+    neck_rise: f32,
+    ornaments: Vec<body::Ornament>,
     /// Whether it wears teeth. Read off the temperament, so flipping a
     /// species' temperament in the panel respawns it with or without them —
     /// the one live setting that changes the mesh, because the look of a
@@ -539,6 +994,8 @@ impl Species {
             leg_length: self.leg_length,
             foreleg_length: self.foreleg_length,
             gape: self.gape,
+            neck_rise: self.neck_rise,
+            ornaments: self.ornaments.clone(),
             toothed: self.shows_teeth(),
         }
     }
@@ -808,6 +1265,7 @@ impl Plugin for CreaturesPlugin {
             .add_systems(
                 Update,
                 (
+                    roll_the_island,
                     maintain_herd,
                     refresh_species,
                     behaviour::decide_and_move,
@@ -825,6 +1283,25 @@ impl Plugin for CreaturesPlugin {
                     .after(crate::perception::Sensing),
             );
     }
+}
+
+/// A new island, a new mix of animals — see [`CreatureParams::roll`]. The
+/// changed roster changes the herd's shape, which respawns it.
+fn roll_the_island(
+    mut params: ResMut<CreatureParams>,
+    terrain: Res<TerrainParams>,
+    mut rolled_for: Local<Option<u32>>,
+) {
+    if !params.roll || *rolled_for == Some(terrain.seed) {
+        return;
+    }
+    *rolled_for = Some(terrain.seed);
+    params.roster = roll_roster(&Species::island_pool(), terrain.seed);
+    info!(
+        "Creatures: island {} rolled {}",
+        terrain.seed,
+        params.summary()
+    );
 }
 
 /// Spawn or respawn the herd when the island or the creature's shape changes.
@@ -912,35 +1389,61 @@ fn maintain_herd(
             ..default()
         });
 
-        for _ in 0..population.count {
-            let Some(spot) = place(&field, &terrain, drop_zone.0, &placed, index) else {
+        // In groups — Andrew, 2026-12-11: herds of herbivores, packs of
+        // raptors, the big predators alone. A group's first animal is placed
+        // like any other, well clear of every animal already down; the rest
+        // stand round it. Their territories are where they stand, so a herd
+        // that was placed together grazes together.
+        let mut remaining = population.count;
+        let mut groups = 0u32;
+        while remaining > 0 {
+            let [few, many] = species.group;
+            let (few, many) = (few.max(1) as usize, many.max(few).max(1) as usize);
+            let roll = unit(hash3(0xBEA5_0004, slot as u32, groups));
+            let size = (few + (roll * (many - few + 1) as f32) as usize).min(remaining);
+            groups += 1;
+            remaining -= size;
+            let Some(anchor) = place(&field, &terrain, drop_zone.0, &placed, index) else {
                 continue;
             };
-            placed.push(spot);
+            let mut members: Vec<Vec2> = Vec::new();
+            for member in 0..size {
+                let spot = if member == 0 {
+                    Some(anchor)
+                } else {
+                    place_near(&field, &terrain, anchor, species, &members, index)
+                };
+                let Some(spot) = spot else {
+                    continue;
+                };
+                members.push(spot);
+                placed.push(spot);
 
-            let heading = unit(hash3(0xBEA5_0001, index, 7)) * TAU;
-            let ground = field.height_at(spot.x, spot.y);
-            let entity = spawn_one(
-                &mut commands,
-                &parts,
-                &hide,
-                &ivory,
-                species,
-                Vec3::new(spot.x, ground + species.leg_length, spot.y),
-                heading,
-            );
-            // Where it was placed becomes the middle of its territory, which
-            // is how predators end up spread across the island without a
-            // spawn rule that has to arrange it: placement already keeps them
-            // apart, and being territorial keeps them there.
-            commands.entity(entity).insert((
-                behaviour::Behaviour::roll(&behaviour_params, spot, index),
-                species.clone(),
-                SpeciesSlot(slot),
-                Health::full(species),
-            ));
-            herd.live.push(entity);
-            index += 1;
+                let heading = unit(hash3(0xBEA5_0001, index, 7)) * TAU;
+                let ground = field.height_at(spot.x, spot.y);
+                let entity = spawn_one(
+                    &mut commands,
+                    &parts,
+                    &hide,
+                    &ivory,
+                    species,
+                    Vec3::new(spot.x, ground + species.leg_length, spot.y),
+                    heading,
+                );
+                // Where it was placed becomes the middle of its territory,
+                // which is how predators end up spread across the island
+                // without a spawn rule that has to arrange it: placement
+                // already keeps them apart, and being territorial keeps them
+                // there.
+                commands.entity(entity).insert((
+                    behaviour::Behaviour::roll(&behaviour_params, spot, index),
+                    species.clone(),
+                    SpeciesSlot(slot),
+                    Health::full(species),
+                ));
+                herd.live.push(entity);
+                index += 1;
+            }
         }
     }
 
@@ -1010,6 +1513,8 @@ struct Parts {
     /// A carnivore's teeth, worn by the head in a pale material of their own.
     /// `None` on a herbivore.
     teeth: Option<Handle<Mesh>>,
+    /// The species' ornaments: which bone each rides, in hide or in horn.
+    ornaments: Vec<(body::OrnamentOn, body::OrnamentMaterial, Handle<Mesh>)>,
 }
 
 impl Parts {
@@ -1017,8 +1522,25 @@ impl Parts {
         let tail_piece = species.tail_length / 3.0;
         let r = species.body_radius;
         let head_radius = r * 0.40;
+        // The same numbers the bones and the tubes below are built from, or
+        // a horn floats above its head or sinks into it.
+        let frame = body::OrnamentFrame {
+            body_length: species.body_length,
+            body_radius: r,
+            head_length: species.head_length,
+            head_radius,
+            tail_piece,
+            tail_tip_radius: r * 0.30,
+        };
+        let ornaments = species
+            .ornaments
+            .iter()
+            .flat_map(|&ornament| body::ornament_meshes(ornament, &frame, skin))
+            .map(|(on, material, mesh)| (on, material, meshes.add(mesh)))
+            .collect();
 
         Self {
+            ornaments,
             torso: meshes.add(body::torso(species.body_length, r, skin)),
             neck: meshes.add(body::neck(species.neck_length, r * 0.52, skin)),
             head: meshes.add(body::head(
@@ -1156,7 +1678,7 @@ fn skeleton(species: &Species) -> Vec<Bone> {
             limb: Limb::Neck,
             parent: Some(0),
             translation: Vec3::new(0.0, r * 0.22, species.body_length),
-            rest: Quat::from_rotation_x(-0.42),
+            rest: Quat::from_rotation_x(-species.neck_rise),
             tip: Vec3::new(0.0, 0.0, species.neck_length),
             part: Part::Neck,
         },
@@ -1166,7 +1688,8 @@ fn skeleton(species: &Species) -> Vec<Bone> {
             limb: Limb::Head,
             parent: Some(1),
             translation: Vec3::new(0.0, 0.0, species.neck_length),
-            rest: Quat::from_rotation_x(0.30),
+            // 0.30 against the usual 0.42 rise: the same share for any neck.
+            rest: Quat::from_rotation_x(species.neck_rise * (0.30 / 0.42)),
             tip: Vec3::new(0.0, 0.0, species.head_length),
             part: Part::Head,
         },
@@ -1332,11 +1855,72 @@ fn spawn_one(
                 Transform::IDENTITY,
             ));
         }
+        // And the ornaments ride on theirs, in the bone's own space.
+        let rides = match bone.part {
+            Part::Head => Some(body::OrnamentOn::Head),
+            Part::Torso => Some(body::OrnamentOn::Torso),
+            Part::Tail(2) => Some(body::OrnamentOn::TailTip),
+            _ => None,
+        };
+        for (on, material, mesh) in &parts.ornaments {
+            if Some(*on) != rides {
+                continue;
+            }
+            let material = match material {
+                body::OrnamentMaterial::Hide => hide.clone(),
+                body::OrnamentMaterial::Horn => ivory.clone(),
+            };
+            commands.spawn((
+                ChildOf(entity),
+                Mesh3d(mesh.clone()),
+                MeshMaterial3d(material),
+                Transform::IDENTITY,
+            ));
+        }
 
         entities.push(entity);
     }
 
     entities[0]
+}
+
+/// Somewhere for the next member of a group, near the first: the same dry,
+/// gentle ground [`place`] asks for, a few body-lengths from the others —
+/// close enough to read as a herd or a pack, not so close they overlap.
+pub fn place_near(
+    field: &Heightfield,
+    terrain: &TerrainParams,
+    anchor: Vec2,
+    species: &Species,
+    members: &[Vec2],
+    index: u32,
+) -> Option<Vec2> {
+    let spacing = species.total_length() * 0.5 + 2.0;
+    let reach = spacing * (2.0 + members.len() as f32 * 0.6);
+    for attempt in 0..96u32 {
+        let angle = unit(hash3(0xBEA5_0005, index, attempt)) * TAU;
+        let distance = spacing + unit(hash3(0xBEA5_0006, index, attempt)) * reach;
+        let spot = anchor + Vec2::from_angle(angle) * distance;
+        if !standable(field, terrain, spot) {
+            continue;
+        }
+        if members.iter().any(|&other| other.distance(spot) < spacing) {
+            continue;
+        }
+        return Some(spot);
+    }
+    None
+}
+
+/// Ground an animal can be put down on: dry, not too steep, not lava or snow.
+fn standable(field: &Heightfield, terrain: &TerrainParams, spot: Vec2) -> bool {
+    let height = field.height_at(spot.x, spot.y);
+    (3.0..90.0).contains(&height)
+        && 1.0 - field.normal_at(spot.x, spot.y).y <= 0.22
+        && !matches!(
+            field.surface_at_world(spot.x, spot.y, terrain),
+            Surface::Seabed | Surface::Lava | Surface::Alpine
+        )
 }
 
 /// Find somewhere to put a creature: dry, gentle, not in the drop zone, and not
@@ -1356,17 +1940,7 @@ fn place(
         let distance = unit(hash3(0xBEA5_0003, index, attempt)) * WORLD_SIZE * 0.42;
         let spot = Vec2::from_angle(angle) * distance;
 
-        let height = field.height_at(spot.x, spot.y);
-        if !(3.0..90.0).contains(&height) {
-            continue;
-        }
-        if 1.0 - field.normal_at(spot.x, spot.y).y > 0.22 {
-            continue;
-        }
-        if matches!(
-            field.surface_at_world(spot.x, spot.y, terrain),
-            Surface::Seabed | Surface::Lava | Surface::Alpine
-        ) {
+        if !standable(field, terrain, spot) {
             continue;
         }
         // Not within sight of the player's landing spot, so the first thing a
@@ -1844,12 +2418,12 @@ mod tests {
     #[test]
     fn every_species_is_a_playable_animal() {
         let sprint = crate::player::PlayerParams::default().sprint_speed;
-        let species = [
-            Species::allosaurus(),
-            Species::tyrannosaurus(),
-            Species::stegosaurus(),
-            Species::triceratops(),
-        ];
+        let species = Species::island_pool();
+        assert_eq!(
+            species.len(),
+            12,
+            "the four first species and Andrew's eight"
+        );
 
         for animal in &species {
             let name = &animal.name;
@@ -1923,7 +2497,7 @@ mod tests {
         // in DESIGN.md's prose. The Tyrannosaur is the apex: faster than the
         // Allosaurus and the only one whose bite is outright fatal.
         let health = crate::player::PlayerParams::default().max_health;
-        let (allo, rex) = (&species[0], &species[1]);
+        let (allo, rex) = (&Species::allosaurus(), &Species::tyrannosaurus());
         assert!(
             allo.bite_damage() < health,
             "an Allosaurus bite is survivable"
@@ -1934,7 +2508,7 @@ mod tests {
         // A Triceratops outruns the entry-level carnivore and not the apex
         // one, which is what puts it at the hard end of the herbivores
         // without needing a new rule.
-        let trike = &species[3];
+        let trike = &Species::triceratops();
         assert!(
             trike.charge_speed > allo.charge_speed,
             "a Triceratops should outrun an Allosaurus",
@@ -1962,6 +2536,16 @@ mod tests {
         // against 22%.
         let head_share = |it: &Species| it.head_length / it.total_length();
         let tail_share = |it: &Species| it.tail_length / it.total_length();
+        // And since 2026-12-11, **what it wears**: a crest, a horn, a sail.
+        // These are how most of the roster is told apart in life — a
+        // Spinosaurus is a Tyrannosaur's size and shape with a sail on — and
+        // they are drawn large enough to carry at range. Compared by kind,
+        // not by size, because a bigger horn is not a different animal.
+        let kinds = |it: &Species| {
+            let mut kinds: Vec<_> = it.ornaments.iter().map(std::mem::discriminant).collect();
+            kinds.sort_by_key(|kind| format!("{kind:?}"));
+            kinds
+        };
 
         for (i, a) in species.iter().enumerate() {
             for b in &species[i + 1..] {
@@ -1972,8 +2556,9 @@ mod tests {
                     > a.eye_height().min(b.eye_height()) * 0.25;
                 let shape = (head_share(a) - head_share(b)).abs() > 0.08
                     || (tail_share(a) - tail_share(b)).abs() > 0.08;
+                let worn = kinds(a) != kinds(b);
                 assert!(
-                    stance || length || height || shape,
+                    stance || length || height || shape || worn,
                     "{} and {} are the same animal to look at: stance {:.2} vs {:.2}, \
                      {:.1} m vs {:.1} m long, eye {:.1} m vs {:.1} m, head {:.0}% vs \
                      {:.0}%, tail {:.0}% vs {:.0}%",
@@ -2030,5 +2615,121 @@ mod tests {
             params.roster.len() - carnivores >= 2,
             "and more than one herbivore species",
         );
+    }
+
+    /// **Every island's roll is an island DESIGN.md allows** — 2-5
+    /// dangerous, 10-20 benign, more than one species of each, none twice —
+    /// over many seeds; groups come whole; the same seed rolls the same
+    /// island; and across the seeds every species turns up somewhere.
+    #[test]
+    fn every_island_rolls_a_mix_design_allows() {
+        let pool = Species::island_pool();
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..200u32 {
+            let roster = roll_roster(&pool, seed);
+            let params = CreatureParams {
+                roster: roster.clone(),
+                enabled: true,
+                roll: false,
+            };
+            let dangerous = params.dangerous_count();
+            let benign = params.total_count() - dangerous;
+            assert!(
+                (2..=5).contains(&dangerous) && (10..=20).contains(&benign),
+                "seed {seed}: {dangerous} dangerous, {benign} benign — {}",
+                params.summary(),
+            );
+            let hunters = roster
+                .iter()
+                .filter(|it| it.species.temperament == behaviour::Temperament::Dangerous)
+                .count();
+            assert!(hunters >= 2 && roster.len() - hunters >= 2, "seed {seed}");
+            for it in &roster {
+                assert!(
+                    seen.insert((seed, it.species.name.clone())),
+                    "seed {seed}: {} twice",
+                    it.species.name
+                );
+                assert!(
+                    it.count >= it.species.group[0] as usize,
+                    "seed {seed}: {} {} is less than a group",
+                    it.count,
+                    it.species.name
+                );
+            }
+            assert_eq!(
+                roster,
+                roll_roster(&pool, seed),
+                "seed {seed} rolls the same"
+            );
+        }
+        for species in &pool {
+            assert!(
+                (0..200u32).any(|seed| seen.contains(&(seed, species.name.clone()))),
+                "{} never turns up on an island",
+                species.name
+            );
+        }
+    }
+
+    /// Every species stands up: head forward of the shoulder and above the
+    /// hips, the hind feet on the ground, a quadruped's forefeet too, and the
+    /// eye-height shortcut within half a neck of the posed head. The first
+    /// four were checked one at a time; eight more at once is when one of
+    /// them floats or kneels through the ground and nothing says so.
+    #[test]
+    fn every_species_stands_on_the_ground() {
+        for species in Species::island_pool() {
+            let name = &species.name;
+            let pose = rest_pose(&species);
+            let (_, nose) = find(&pose, Part::Head);
+            let (_, foot) = find(&pose, Part::Foot);
+            let (_, hand) = find(&pose, Part::Arm);
+            assert!(
+                nose.z > species.body_length * 0.9,
+                "{name}: head behind the shoulder"
+            );
+            assert!(nose.y > 0.0, "{name}: head below the hips");
+            assert!(
+                (-foot.y - species.leg_length).abs() < species.leg_length * 0.2,
+                "{name}: feet {:.2} m down against legs {:.2} m",
+                -foot.y,
+                species.leg_length,
+            );
+            if forelimb_is_planted(&species) > 0.8 {
+                let gap = species.leg_length + hand.y;
+                assert!(
+                    gap.abs() < species.leg_length * 0.25,
+                    "{name}: forefoot {gap:.2} m off the ground",
+                );
+            }
+            let posed = species.leg_length + nose.y;
+            assert!(
+                (posed - species.eye_height()).abs() < species.neck_length * 0.5,
+                "{name}: eye {:.2} m against a posed head at {posed:.2} m",
+                species.eye_height(),
+            );
+        }
+    }
+
+    /// The Brachiosaurus's head is higher than anything else's, and higher
+    /// than a palm — its neck rise is what makes it one.
+    #[test]
+    fn the_brachiosaurus_carries_its_head_high() {
+        let brachio = Species::brachiosaurus();
+        let pose = rest_pose(&brachio);
+        let (_, nose) = find(&pose, Part::Head);
+        let head = brachio.leg_length + nose.y;
+        assert!(head > 9.0, "its head is only {head:.1} m up");
+        for other in Species::island_pool() {
+            if other.name != brachio.name {
+                let (_, theirs) = find(&rest_pose(&other), Part::Head);
+                assert!(
+                    other.leg_length + theirs.y < head,
+                    "{} looks it in the eye",
+                    other.name
+                );
+            }
+        }
     }
 }

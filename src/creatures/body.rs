@@ -381,3 +381,728 @@ pub fn foot(length: f32, radius: f32, skin: &Skin) -> Mesh {
     );
     builder.build_welded()
 }
+
+/// A distinguishing feature beyond the tube body plan.
+///
+/// The tube plan gives every animal the same outline — a spindle on legs with
+/// a head at one end and a tail at the other — and at 150 m that outline is
+/// all a hunter sees. A crest, a frill or a row of plates is what turns "a
+/// dinosaur" into *that* dinosaur at a range where the skin is a blur, so each
+/// of these is sized for silhouette first and anatomy second.
+///
+/// Sizes are in metres, as fields rather than constants, so the dev panel can
+/// grow a horn without a recompile.
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub enum Ornament {
+    /// A hollow tube crest swept back from the skull (Parasaurolophus).
+    Crest { length: f32 },
+    /// One horn on the snout (Ceratosaurus, Triceratops).
+    NoseHorn { length: f32 },
+    /// A pair of horns over the eyes, pointing forward (Triceratops).
+    BrowHorns { length: f32 },
+    /// A bony shield rising behind the skull (Triceratops).
+    Frill { radius: f32 },
+    /// A tall thin sail along the back (Spinosaurus); `height` above the back.
+    Sail { height: f32 },
+    /// A row of upright plates along the back, alternating sides (Stegosaurus;
+    /// Ankylosaurus with a low height as armour).
+    Plates { count: u32, height: f32 },
+    /// A bony club at the tail tip (Ankylosaurus).
+    TailClub { radius: f32 },
+    /// Spikes at the tail tip (Stegosaurus's thagomizer): two pairs, pointing out and back.
+    TailSpikes { length: f32 },
+    /// A thick dome on top of the skull (Pachycephalosaurus).
+    Dome { radius: f32 },
+}
+
+/// Which bone an ornament rides on; its mesh is in that bone's local space.
+///
+/// An ornament is a separate mesh on the bone rather than part of the bone's
+/// own mesh so that a species is a list of extras on the shared body plan —
+/// the head, torso and tail generators never learn what a Triceratops is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrnamentOn {
+    Head,
+    Torso,
+    TailTip,
+}
+
+/// Which material: the animal's own hide (painted mesh), or the ivory used for
+/// teeth (unpainted mesh).
+///
+/// Horn is pale for the same reason teeth are: against a dark hide it is what
+/// reads at range. And it is unpainted because a mesh is either painted on
+/// every vertex or on none — the ivory material would multiply a hide colour
+/// into itself and turn a horn green.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum OrnamentMaterial {
+    Hide,
+    Horn,
+}
+
+/// The body dimensions an ornament is sized and placed against.
+///
+/// Passed in rather than recomputed, so there is one answer to "where is the
+/// skull's surface" — the one the head mesh was built with. A horn placed
+/// against a skull that disagreed with it would float above the snout or sink
+/// out of sight, the limb-length bug in a new place.
+#[derive(Clone, Copy, Debug)]
+pub struct OrnamentFrame {
+    pub body_length: f32,
+    pub body_radius: f32,
+    pub head_length: f32,
+    /// The skull radius, = body_radius * 0.40 (what mod.rs passes to `head`).
+    pub head_radius: f32,
+    /// Length of the last tail segment (tail_length / 3).
+    pub tail_piece: f32,
+    /// Base radius of the last tail segment (body_radius * 0.30); it tapers to body_radius*0.06.
+    pub tail_tip_radius: f32,
+}
+
+/// The meshes one ornament needs: where each rides, what it is made of, and
+/// the mesh.
+///
+/// A list rather than one mesh, so an ornament that is part hide and part horn
+/// can be added later without changing the caller. Every ornament today is
+/// one mesh; `Plates` with a count of zero is none at all.
+pub fn ornament_meshes(
+    ornament: Ornament,
+    frame: &OrnamentFrame,
+    skin: &Skin,
+) -> Vec<(OrnamentOn, OrnamentMaterial, Mesh)> {
+    use OrnamentMaterial::{Hide, Horn};
+    let (on, material, builder) = match ornament {
+        Ornament::Crest { length } => (OrnamentOn::Head, Hide, crest(frame, length, skin)),
+        Ornament::NoseHorn { length } => (OrnamentOn::Head, Horn, nose_horn(frame, length)),
+        Ornament::BrowHorns { length } => (OrnamentOn::Head, Horn, brow_horns(frame, length)),
+        Ornament::Frill { radius } => (OrnamentOn::Head, Hide, frill(frame, radius, skin)),
+        Ornament::Sail { height } => (OrnamentOn::Torso, Hide, sail(frame, height, skin)),
+        Ornament::Plates { count: 0, .. } => return Vec::new(),
+        Ornament::Plates { count, height } => {
+            (OrnamentOn::Torso, Hide, plates(frame, count, height, skin))
+        }
+        Ornament::TailClub { radius } => {
+            (OrnamentOn::TailTip, Hide, tail_club(frame, radius, skin))
+        }
+        Ornament::TailSpikes { length } => (OrnamentOn::TailTip, Horn, tail_spikes(frame, length)),
+        Ornament::Dome { radius } => (OrnamentOn::Head, Hide, dome(frame, radius, skin)),
+    };
+    let mesh = match material {
+        Hide => builder.build_welded(),
+        Horn => builder.build(),
+    };
+    vec![(on, material, mesh)]
+}
+
+/// How far the skull's surface sits from its axis, `t` of the way from the
+/// back of the skull to the snout — the profile [`head`] builds the skull with.
+fn skull_radius(radius: f32, t: f32) -> f32 {
+    profile(radius, radius * SKULL_TIP, SKULL_BULGE, t)
+}
+
+/// A rotation taking local +Z onto `direction`, with local +Y kept as near
+/// world up as it will go.
+///
+/// Not `Quat::from_rotation_arc`: the shortest arc from +Z to a direction
+/// that points backward flips the part over, and the skin paints its darker
+/// back onto whatever local +Y is — a crest swept back that way wears its
+/// belly on top. Straight up, where "nearest to up" means nothing, local X is
+/// kept as world X, which is what lets a plate be flattened in X.
+fn aim(direction: Vec3) -> Mat4 {
+    let z = direction.normalize();
+    let x = Vec3::Y.cross(z).try_normalize().unwrap_or(Vec3::X);
+    let y = z.cross(x);
+    Mat4::from_cols(x.extend(0.0), y.extend(0.0), z.extend(0.0), Vec4::W)
+}
+
+/// Sides around a horn. Six, not the tube's twelve: a horn carries no
+/// pattern, and its silhouette is a spike whatever the count.
+const HORN_SIDES: usize = 6;
+
+/// One horn: a six-sided cone from `base` along `direction`, unpainted.
+///
+/// The base is capped, with its own vertices so the cap is not smoothed into
+/// the sides — a horn seen from behind, where it meets the skull, would
+/// otherwise be a hollow shell. A bigger cousin of [`tooth`].
+fn horn(builder: &mut MeshBuilder, base: Vec3, direction: Vec3, length: f32, radius: f32) {
+    let direction = direction.normalize();
+    let side = direction.any_orthonormal_vector();
+    let across = direction.cross(side);
+    let rim_at = |k: usize| {
+        let angle = k as f32 / HORN_SIDES as f32 * TAU;
+        base + (side * angle.cos() + across * angle.sin()) * radius
+    };
+
+    let rim: Vec<u32> = (0..HORN_SIDES)
+        .map(|k| builder.push(rim_at(k), Vec2::new(k as f32 / HORN_SIDES as f32, 0.0)))
+        .collect();
+    let tip = builder.push(base + direction * length, Vec2::new(0.5, 1.0));
+    for k in 0..HORN_SIDES {
+        builder.tri(rim[k], rim[(k + 1) % HORN_SIDES], tip);
+    }
+
+    let cap: Vec<u32> = (0..HORN_SIDES)
+        .map(|k| builder.push(rim_at(k), Vec2::new(k as f32 / HORN_SIDES as f32, 0.0)))
+        .collect();
+    let centre = builder.push(base, Vec2::new(0.5, 0.0));
+    for k in 0..HORN_SIDES {
+        builder.tri(centre, cap[(k + 1) % HORN_SIDES], cap[k]);
+    }
+}
+
+/// Rings along a blade. Ten, so a sail's arched top edge reads as a curve
+/// rather than a roofline.
+const BLADE_RINGS: usize = 10;
+
+/// A thin upright blade along local +Z from `span[0]` to `span[1]`, painted as
+/// `region`: `edges(z)` gives its foot and its top edge at `z`.
+///
+/// Not a flattened [`tube`]: a tube's cross-section is symmetric about its
+/// axis, so a sail tall enough to read would push as far out of the belly as
+/// it stands above the back. A blade's foot can follow the body round inside
+/// it while the top does whatever the silhouette needs.
+///
+/// Four vertices a ring — a slab, slightly narrower along the top edge —
+/// painted as the upper flank of the body, clear of the carnivore's flank
+/// stripe, which over a whole sail was a single teal sheet.
+fn blade(
+    builder: &mut MeshBuilder,
+    span: [f32; 2],
+    thickness: f32,
+    edges: impl Fn(f32) -> (f32, f32),
+    skin: &Skin,
+    region: Region,
+) {
+    const ANGLES: [f32; 4] = [0.6, 1.2, PI - 1.2, PI - 0.6];
+    let half = thickness * 0.5;
+
+    let mut first: Option<[u32; 4]> = None;
+    let mut previous: Option<[u32; 4]> = None;
+    for ring in 0..=BLADE_RINGS {
+        let t = ring as f32 / BLADE_RINGS as f32;
+        let z = span[0] + (span[1] - span[0]) * t;
+        let (foot, top) = edges(z);
+        // Round the slab anticlockwise seen from +Z, the way `tube` goes, so
+        // the faces' normals point outward.
+        let corners = [
+            Vec3::new(half, foot, z),
+            Vec3::new(half * 0.5, top, z),
+            Vec3::new(-half * 0.5, top, z),
+            Vec3::new(-half, foot, z),
+        ];
+        let row: [u32; 4] = std::array::from_fn(|k| {
+            builder.push_painted(
+                corners[k],
+                Vec2::new(corners[k].y, z) / skin.tile,
+                skin.colour(region, ANGLES[k], ring, k),
+            )
+        });
+        if let Some(prev) = previous {
+            for k in 0..4 {
+                builder.quad(prev[k], prev[(k + 1) % 4], row[(k + 1) % 4], row[k]);
+            }
+        }
+        first.get_or_insert(row);
+        previous = Some(row);
+    }
+
+    if let (Some(start), Some(end)) = (first, previous) {
+        builder.quad(start[3], start[2], start[1], start[0]);
+        builder.quad(end[0], end[1], end[2], end[3]);
+    }
+}
+
+/// Parasaurolophus's crest: a tube swept back and up from the top of the
+/// skull, rooted inside the skull so no gap shows where it leaves it.
+fn crest(frame: &OrnamentFrame, length: f32, skin: &Skin) -> MeshBuilder {
+    let h = frame.head_radius;
+    let mut builder = MeshBuilder::new();
+    let base = Vec3::new(0.0, h * 0.6, frame.head_length * 0.55);
+    tube(
+        &mut builder,
+        Mat4::from_translation(base) * aim(Vec3::new(0.0, 0.45, -1.0)),
+        length,
+        h * 0.30,
+        h * 0.22,
+        0.05,
+        4,
+        skin,
+        Region::Head,
+    );
+    builder
+}
+
+/// One horn standing up and a little forward off the snout.
+///
+/// Its base is held under the snout's own width, so a long horn on a short
+/// face does not sprout from a stump wider than the head.
+fn nose_horn(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let t = 0.8;
+    let r = skull_radius(frame.head_radius, t);
+    let mut builder = MeshBuilder::new();
+    horn(
+        &mut builder,
+        Vec3::new(0.0, r * 0.75, frame.head_length * t),
+        Vec3::new(0.0, 1.0, 0.3),
+        length,
+        (length * 0.30).min(r * 0.8),
+    );
+    builder
+}
+
+/// Two horns over the eyes, pointing forward and up the way a Triceratops
+/// lowers them at whatever it is about to charge.
+fn brow_horns(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let t = 0.3;
+    let r = skull_radius(frame.head_radius, t);
+    let x = frame.head_radius * 0.45;
+    // Rooted inside the skull's round top at that offset from the midline,
+    // so the horn grows out of the brow rather than hovering beside it.
+    let y = (r * r - x * x).max(0.0).sqrt() * 0.85;
+    let mut builder = MeshBuilder::new();
+    for sign in [-1.0, 1.0] {
+        horn(
+            &mut builder,
+            Vec3::new(sign * x, y, frame.head_length * t),
+            Vec3::new(sign * 0.15, 0.45, 1.0),
+            length,
+            (length * 0.18).min(r * 0.4),
+        );
+    }
+    builder
+}
+
+/// How far a frill leans back from upright, in radians.
+const FRILL_LEAN: f32 = 0.6;
+
+/// A Triceratops frill: a thick disc behind the skull, leaning back over the
+/// neck.
+///
+/// The disc's axis points back and slightly *down*: a disc is square to its
+/// axis, so tilting the axis upward would tip the shield's top forward over
+/// the eyes. Raised a third of its radius above the skull's centre, so most of
+/// it stands above the head where it makes the silhouette, and the lower rim
+/// sits about at the cheeks. The neck enters its back face; from in front, the
+/// side a hunter mostly sees it from, that does not show.
+fn frill(frame: &OrnamentFrame, radius: f32, skin: &Skin) -> MeshBuilder {
+    let h = frame.head_radius;
+    let back = Vec3::new(0.0, -FRILL_LEAN.sin(), -FRILL_LEAN.cos());
+    let up = Vec3::new(0.0, FRILL_LEAN.cos(), -FRILL_LEAN.sin());
+    let thickness = radius * 0.15;
+    let centre = Vec3::new(0.0, h * 0.5, frame.head_length * 0.05) + up * radius * 0.35;
+    let mut builder = MeshBuilder::new();
+    tube(
+        &mut builder,
+        Mat4::from_translation(centre - back * thickness * 0.5) * aim(back),
+        thickness,
+        radius,
+        radius * 0.9,
+        0.0,
+        1,
+        skin,
+        Region::Head,
+    );
+    builder
+}
+
+/// Spinosaurus's sail: a blade along the back, its top arched to stand
+/// `height` above the back at mid-torso, its foot well inside the body.
+///
+/// The ends drop to just under the torso's surface so the sail grows out of
+/// the back rather than starting as a cliff. A little fuller than a plain
+/// arch, the way the real one is squarer at the shoulders.
+fn sail(frame: &OrnamentFrame, height: f32, skin: &Skin) -> MeshBuilder {
+    let (length, r) = (frame.body_length, frame.body_radius);
+    let span = [length * 0.05, length * 0.95];
+    let mut builder = MeshBuilder::new();
+    blade(
+        &mut builder,
+        span,
+        height * 0.07,
+        |z| {
+            let surface = torso_radius(r, z / length);
+            let u = (z - span[0]) / (span[1] - span[0]);
+            // sin(π) in f32 is a hair below zero, and a negative to a
+            // fractional power is NaN.
+            let arch = (u * PI).sin().max(0.0).powf(0.7);
+            (surface * 0.55, surface * 0.96 + height * arch)
+        },
+        skin,
+        Region::Torso,
+    );
+    builder
+}
+
+/// A row of upright plates along the back, alternating either side of the
+/// spine, tallest over the middle of the back.
+///
+/// Each is a tube stood upright and squashed flat in X, tapering to a point
+/// with a swollen middle — a rounded diamond, the Stegosaurus plate. One mesh
+/// for the whole row: they never move independently of the back.
+fn plates(frame: &OrnamentFrame, count: u32, height: f32, skin: &Skin) -> MeshBuilder {
+    let r = frame.body_radius;
+    let flat = Mat4::from_scale(Vec3::new(0.15, 1.0, 1.0));
+    let mut builder = MeshBuilder::new();
+    for i in 0..count {
+        let t = if count == 1 {
+            0.5
+        } else {
+            0.08 + 0.87 * i as f32 / (count - 1) as f32
+        };
+        let surface = torso_radius(r, t);
+        let tall = height * ((t * PI).sin() * 0.6 + 0.4);
+        let sign = if i % 2 == 0 { 1.0 } else { -1.0 };
+        // Rooted just inside the back, and that much longer, so the plate
+        // stands its full height clear of it with no gap at the root.
+        let root = Vec3::new(sign * r * 0.12, surface * 0.92, t * frame.body_length);
+        let length = tall + surface * 0.08;
+        tube(
+            &mut builder,
+            Mat4::from_translation(root) * flat * aim(Vec3::Y),
+            length,
+            length * 0.2,
+            0.0,
+            1.5,
+            3,
+            skin,
+            Region::Torso,
+        );
+    }
+    builder
+}
+
+/// Fraction of a swollen ornament's widest radius left at its two ends: small,
+/// so a club or a dome closes to a rounded end rather than a flat one.
+const ROUNDED_END: f32 = 0.3;
+
+/// Ankylosaurus's club: a swollen ellipsoid at the tail tip, wider than it is
+/// deep, the way the real one is a pair of bony lobes either side.
+fn tail_club(frame: &OrnamentFrame, radius: f32, skin: &Skin) -> MeshBuilder {
+    let length = radius * 2.2;
+    let centre = Vec3::new(0.0, 0.0, -frame.tail_piece * 0.9);
+    let mut builder = MeshBuilder::new();
+    tube(
+        &mut builder,
+        Mat4::from_translation(centre + Vec3::Z * length * 0.5)
+            * Mat4::from_scale(Vec3::new(1.3, 1.0, 1.0))
+            * aim(Vec3::NEG_Z),
+        length,
+        radius * ROUNDED_END,
+        radius * ROUNDED_END,
+        1.0 / ROUNDED_END - 1.0,
+        4,
+        skin,
+        Region::Tail(2),
+    );
+    builder
+}
+
+/// Stegosaurus's thagomizer: two pairs of spikes near the tail tip, splayed
+/// out, up and back.
+fn tail_spikes(frame: &OrnamentFrame, length: f32) -> MeshBuilder {
+    let tail_radius = |s: f32| {
+        let tip = frame.body_radius * 0.06;
+        frame.tail_tip_radius + (tip - frame.tail_tip_radius) * s
+    };
+    let mut builder = MeshBuilder::new();
+    for along in [0.75, 0.95] {
+        let r = tail_radius(along);
+        for sign in [-1.0, 1.0] {
+            horn(
+                &mut builder,
+                Vec3::new(sign * r * 0.5, r * 0.3, -frame.tail_piece * along),
+                Vec3::new(sign, 0.35, -0.6),
+                length,
+                length * 0.12,
+            );
+        }
+    }
+    builder
+}
+
+/// Pachycephalosaurus's dome: a thick round boss on the top of the skull,
+/// a little flattened so it reads as part of the head rather than a ball
+/// balanced on it.
+fn dome(frame: &OrnamentFrame, radius: f32, skin: &Skin) -> MeshBuilder {
+    let length = radius * 1.9;
+    let centre = Vec3::new(0.0, frame.head_radius * 0.55, frame.head_length * 0.3);
+    let mut builder = MeshBuilder::new();
+    tube(
+        &mut builder,
+        Mat4::from_translation(centre - Vec3::Z * length * 0.5)
+            * Mat4::from_scale(Vec3::new(1.0, 0.85, 1.0)),
+        length,
+        radius * ROUNDED_END,
+        radius * ROUNDED_END,
+        1.0 / ROUNDED_END - 1.0,
+        4,
+        skin,
+        Region::Head,
+    );
+    builder
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::creatures::skin::Pattern;
+    use bevy::render::mesh::VertexAttributeValues;
+
+    /// A mid-sized herbivore, in the proportions mod.rs builds one with.
+    fn frame() -> OrnamentFrame {
+        OrnamentFrame {
+            body_length: 4.0,
+            body_radius: 0.9,
+            head_length: 1.0,
+            head_radius: 0.36,
+            tail_piece: 1.1,
+            tail_tip_radius: 0.27,
+        }
+    }
+
+    /// One of every ornament, at sizes a species might use.
+    fn every() -> [Ornament; 9] {
+        [
+            Ornament::Crest { length: 1.2 },
+            Ornament::NoseHorn { length: 0.5 },
+            Ornament::BrowHorns { length: 0.6 },
+            Ornament::Frill { radius: 0.7 },
+            Ornament::Sail { height: 1.4 },
+            Ornament::Plates {
+                count: 12,
+                height: 0.6,
+            },
+            Ornament::TailClub { radius: 0.35 },
+            Ornament::TailSpikes { length: 0.5 },
+            Ornament::Dome { radius: 0.3 },
+        ]
+    }
+
+    fn points(mesh: &Mesh) -> Vec<Vec3> {
+        let Some(VertexAttributeValues::Float32x3(positions)) =
+            mesh.attribute(Mesh::ATTRIBUTE_POSITION)
+        else {
+            panic!("an ornament has positions");
+        };
+        positions.iter().map(|&p| Vec3::from_array(p)).collect()
+    }
+
+    /// The one mesh an ornament builds, as its vertex positions.
+    fn only(ornament: Ornament) -> Vec<Vec3> {
+        let meshes = ornament_meshes(ornament, &frame(), &Skin::new(Pattern::Herbivore));
+        assert_eq!(meshes.len(), 1, "{ornament:?} is one mesh");
+        points(&meshes[0].2)
+    }
+
+    fn highest(points: &[Vec3]) -> Vec3 {
+        *points
+            .iter()
+            .max_by(|a, b| a.y.total_cmp(&b.y))
+            .expect("points")
+    }
+
+    /// The highest the skull's top surface gets, anywhere along it.
+    fn skull_top(f: &OrnamentFrame) -> f32 {
+        (0..=20)
+            .map(|i| skull_radius(f.head_radius, i as f32 / 20.0))
+            .fold(0.0, f32::max)
+    }
+
+    #[test]
+    fn every_ornament_builds_a_mesh() {
+        for ornament in every() {
+            let meshes = ornament_meshes(ornament, &frame(), &Skin::new(Pattern::Carnivore));
+            assert!(!meshes.is_empty(), "{ornament:?} built nothing");
+            for (_, _, mesh) in &meshes {
+                assert!(mesh.count_vertices() > 0, "{ornament:?} has no vertices");
+                let triangles = mesh.indices().map_or(0, |i| i.len()) / 3;
+                assert!(triangles > 0, "{ornament:?} has no triangles");
+            }
+        }
+    }
+
+    #[test]
+    fn a_sail_stands_tall_and_thin() {
+        let height = 1.4;
+        let p = only(Ornament::Sail { height });
+        let back = torso_radius(frame().body_radius, 0.5);
+        let top = highest(&p).y;
+        assert!(
+            top - back >= 0.8 * height,
+            "sail top {top} over back {back}"
+        );
+        let (min_x, max_x) = p.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+            (lo.min(v.x), hi.max(v.x))
+        });
+        assert!(
+            max_x - min_x < 0.25 * height,
+            "sail is {} thick",
+            max_x - min_x
+        );
+    }
+
+    #[test]
+    fn plates_stand_above_the_back_along_its_length() {
+        let height = 0.6;
+        let f = frame();
+        let p = only(Ornament::Plates { count: 12, height });
+        let back = torso_radius(f.body_radius, 0.5);
+        let top = highest(&p).y;
+        assert!(
+            top - back >= 0.6 * height,
+            "tallest plate {top} over back {back}"
+        );
+        let (min_z, max_z) = p.iter().fold((f32::MAX, f32::MIN), |(lo, hi), v| {
+            (lo.min(v.z), hi.max(v.z))
+        });
+        assert!(
+            max_z - min_z > 0.75 * f.body_length,
+            "plates span {min_z}..{max_z}"
+        );
+    }
+
+    #[test]
+    fn no_plates_is_no_mesh() {
+        let none = Ornament::Plates {
+            count: 0,
+            height: 0.6,
+        };
+        assert!(ornament_meshes(none, &frame(), &Skin::new(Pattern::Herbivore)).is_empty());
+    }
+
+    #[test]
+    fn a_crest_sweeps_back_and_up() {
+        let f = frame();
+        let p = only(Ornament::Crest { length: 1.2 });
+        let far = *p.iter().min_by(|a, b| a.z.total_cmp(&b.z)).expect("points");
+        assert!(
+            far.z < f.head_length * 0.55,
+            "crest end {far} is not behind its base"
+        );
+        assert!(
+            far.y > skull_top(&f),
+            "crest end {far} is not above the skull"
+        );
+    }
+
+    #[test]
+    fn a_nose_horn_stands_above_the_snout() {
+        let f = frame();
+        let tip = highest(&only(Ornament::NoseHorn { length: 0.5 }));
+        let snout = skull_radius(f.head_radius, 0.8);
+        assert!(tip.y > snout, "horn tip {tip} under the snout top {snout}");
+        assert!(
+            tip.z > f.head_length * 0.6,
+            "horn tip {tip} is not on the snout"
+        );
+    }
+
+    #[test]
+    fn brow_horns_are_a_pair_pointing_forward() {
+        let p = only(Ornament::BrowHorns { length: 0.6 });
+        for side in [-1.0f32, 1.0] {
+            let horn: Vec<Vec3> = p.iter().copied().filter(|v| v.x * side > 0.0).collect();
+            assert!(!horn.is_empty(), "no horn on the {side} side");
+            let tip = highest(&horn);
+            let root = *horn
+                .iter()
+                .min_by(|a, b| a.z.total_cmp(&b.z))
+                .expect("points");
+            assert!(
+                tip.z > root.z + 0.3,
+                "horn on the {side} side points {root} to {tip}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_tail_club_swells_at_the_tip() {
+        let f = frame();
+        let p = only(Ornament::TailClub { radius: 0.35 });
+        let widest = *p
+            .iter()
+            .max_by(|a, b| a.x.abs().total_cmp(&b.x.abs()))
+            .expect("points");
+        assert!(widest.z < -0.6 * f.tail_piece, "club widest at {widest}");
+        assert!(
+            widest.x.abs() * 2.0 > f.tail_tip_radius * 2.0,
+            "club is only {} wide",
+            widest.x.abs() * 2.0
+        );
+    }
+
+    #[test]
+    fn a_dome_and_a_frill_rise_above_the_skull() {
+        let f = frame();
+        for ornament in [
+            Ornament::Dome { radius: 0.3 },
+            Ornament::Frill { radius: 0.7 },
+        ] {
+            let top = highest(&only(ornament));
+            assert!(top.y > skull_top(&f), "{ornament:?} tops out at {top}");
+        }
+    }
+
+    /// Each triangle of an ornament's one mesh, as its corners.
+    fn triangles(ornament: Ornament) -> Vec<[Vec3; 3]> {
+        let meshes = ornament_meshes(ornament, &frame(), &Skin::new(Pattern::Herbivore));
+        let mesh = &meshes[0].2;
+        let p = points(mesh);
+        let indices: Vec<usize> = mesh.indices().expect("indexed").iter().collect();
+        indices
+            .as_chunks::<3>()
+            .0
+            .iter()
+            .map(|&[a, b, c]| [p[a], p[b], p[c]])
+            .collect()
+    }
+
+    /// Faces wound the wrong way are culled from the outside, and an
+    /// inside-out horn simply is not there. The horn and the blade are wound
+    /// by hand, so check them: every face of a (convex) horn faces away from
+    /// its middle, and every flank of a sail faces away from the spine.
+    #[test]
+    fn horns_and_sails_face_outward() {
+        let horn = triangles(Ornament::NoseHorn { length: 0.5 });
+        let middle = horn.iter().flatten().copied().sum::<Vec3>() / (horn.len() * 3) as f32;
+        for [a, b, c] in &horn {
+            let normal = (*b - *a).cross(*c - *a);
+            let out = (*a + *b + *c) / 3.0 - middle;
+            assert!(normal.dot(out) > 0.0, "horn face {a} {b} {c} faces inward");
+        }
+
+        for [a, b, c] in triangles(Ornament::Sail { height: 1.4 }) {
+            let normal = (b - a).cross(c - a);
+            if normal.x.abs() > 0.9 * normal.length() {
+                let side = (a + b + c).x;
+                assert!(normal.x * side > 0.0, "sail flank {a} {b} {c} faces inward");
+            }
+        }
+    }
+
+    #[test]
+    fn ornaments_report_their_bone_and_material() {
+        use OrnamentMaterial::{Hide, Horn};
+        use OrnamentOn::{Head, TailTip, Torso};
+        let expected = [
+            (Head, Hide),
+            (Head, Horn),
+            (Head, Horn),
+            (Head, Hide),
+            (Torso, Hide),
+            (Torso, Hide),
+            (TailTip, Hide),
+            (TailTip, Horn),
+            (Head, Hide),
+        ];
+        let skin = Skin::new(Pattern::Herbivore);
+        for (ornament, (on, material)) in every().into_iter().zip(expected) {
+            for (got_on, got_material, mesh) in ornament_meshes(ornament, &frame(), &skin) {
+                assert_eq!((got_on, got_material), (on, material), "{ornament:?}");
+                // Hide is painted on every vertex; horn on none.
+                let painted = mesh.attribute(Mesh::ATTRIBUTE_COLOR).is_some();
+                assert_eq!(painted, material == Hide, "{ornament:?} painted: {painted}");
+            }
+        }
+    }
+}

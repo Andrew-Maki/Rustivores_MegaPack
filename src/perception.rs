@@ -215,6 +215,88 @@ impl SpeciesSenses {
             hearing_sensitivity: 1.3,
         }
     }
+
+    /// Good all round, and quick to hear: the raptor that "gives you a hard
+    /// time" is harder to creep up on than the Allosaurus.
+    pub fn velociraptor() -> Self {
+        Self {
+            sight_range: 130.0,
+            sight_cone: 150.0,
+            scent_sensitivity: 1.5,
+            hearing_sensitivity: 1.5,
+        }
+    }
+
+    /// "Impressive senses": a better nose and ears than the Allosaurus.
+    pub fn ceratosaurus() -> Self {
+        Self {
+            sight_range: 140.0,
+            sight_cone: 145.0,
+            scent_sensitivity: 1.5,
+            hearing_sensitivity: 1.3,
+        }
+    }
+
+    /// "Good speed and senses": between the Allosaurus and the Tyrannosaur.
+    pub fn spinosaurus() -> Self {
+        Self {
+            sight_range: 140.0,
+            sight_cone: 150.0,
+            scent_sensitivity: 1.6,
+            hearing_sensitivity: 1.1,
+        }
+    }
+
+    /// Big eyes on the sides of a small head held high: sees far and wide.
+    pub fn gallimimus() -> Self {
+        Self {
+            sight_range: 150.0,
+            sight_cone: 290.0,
+            scent_sensitivity: 1.1,
+            hearing_sensitivity: 1.3,
+        }
+    }
+
+    /// The nose that smells you before you see it.
+    pub fn parasaurolophus() -> Self {
+        Self {
+            sight_range: 110.0,
+            sight_cone: 280.0,
+            scent_sensitivity: 1.9,
+            hearing_sensitivity: 1.5,
+        }
+    }
+
+    /// Poor eyes; a good nose and ears.
+    pub fn ankylosaurus() -> Self {
+        Self {
+            sight_range: 60.0,
+            sight_cone: 260.0,
+            scent_sensitivity: 1.5,
+            hearing_sensitivity: 1.5,
+        }
+    }
+
+    /// "Better in the sensory department" than the other small herbivores.
+    pub fn pachycephalosaurus() -> Self {
+        Self {
+            sight_range: 120.0,
+            sight_cone: 280.0,
+            scent_sensitivity: 1.6,
+            hearing_sensitivity: 1.7,
+        }
+    }
+
+    /// From eleven metres up it sees a long way; it has little else to worry
+    /// about.
+    pub fn brachiosaurus() -> Self {
+        Self {
+            sight_range: 170.0,
+            sight_cone: 300.0,
+            scent_sensitivity: 1.0,
+            hearing_sensitivity: 0.9,
+        }
+    }
 }
 
 impl Default for SpeciesSenses {

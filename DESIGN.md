@@ -196,6 +196,45 @@ Each species is a data file, not code: body dimensions, mass, locomotion
 speeds, senses (visual acuity and arc, scent sensitivity, hearing range),
 temperament thresholds and herd behaviour.
 
+### The island roster, as built (2026-12-11)
+
+Andrew chose all eight island animals offered from the source games' roster
+on top of the first four: **Velociraptor, Ceratosaurus, Spinosaurus**
+(predators) and **Gallimimus, Parasaurolophus, Ankylosaurus,
+Pachycephalosaurus, Brachiosaurus** (prey), each a real animal modelled here
+from its own numbers. With his three other answers that day:
+
+- **Ornaments.** Most of the roster is told apart by a feature, not by
+  proportion, so the body plan gained them as data on the species: a crest,
+  a nose horn, brow horns, a frill, a sail, back plates, a tail club, tail
+  spikes, a skull dome. Horns are ivory like the teeth; the rest is hide.
+  The Triceratops got its horns and frill and the Stegosaurus its plates and
+  spikes. The roster test counts a different set of ornaments as a way two
+  species differ — a Spinosaurus is a Tyrannosaur's size and shape with a
+  sail on, and that is how it is recognised.
+- **Groups.** Herbivores spawn in herds (3-6 for most, 1-3 Brachiosaurus,
+  1-2 Ankylosaurus), Velociraptors in **packs of 2-4**, and the big
+  predators alone. A group stands together and its territories overlap, so
+  it grazes together.
+- **A mix per island.** No island carries all twelve. Each rolls two or
+  three predator species and three or four prey species, weighted (the
+  Brachiosaurus and the Spinosaurus are rare, the Tyrannosaur less common),
+  in whole groups, within the settled 2-5 dangerous and 10-20 benign. The
+  roll is hashed from the island seed, so an island always has the same
+  animals. A panel checkbox pins the roster instead, and the self-tests pin
+  their own.
+
+The numbers are mine, from the animals and the originals' descriptions: the
+Velociraptor is the fastest predator (12 m/s), the Gallimimus the fastest
+thing on the island (14 m/s), the Spinosaurus the largest at 14 m and the
+Brachiosaurus a 22 m quadruped whose head stands eleven metres up. The
+Ceratosaurus "gives no warning" in the originals; here it has the shortest
+telegraph on the roster rather than none, because a fatal bite without one is
+unfair rather than hard.
+
+The **Ice Age roster is next** (Andrew: "pick up ice age shortly"). The
+research for it is recorded under the glacier below.
+
 ### Reference rosters: where to find more animals
 
 Andrew, 2026-12-03, asked for "a couple of URLs listing sample creatures that
@@ -344,6 +383,42 @@ an extinct species, and the hardest hunt in the setting. The mobile ports add
 extending.
 
 Ambient: **Archaeopteryx**.
+
+**Research for the glacier roster, 2026-12-11 — not yet decided.** Several
+of the source game's animals are from the wrong age for a Pleistocene
+glacier: Gastornis, Megacerops and Andrewsarchus are Eocene, Hyaenodon
+Eocene–Miocene, Paraceratherium Oligocene, Titanis Pliocene,
+Archaeopteryx Jurassic, and the domestic pig is Holocene. **The
+roster-follows-the-source-games rule above and period-correctness disagree
+here, and that is Andrew's call.** Candidate period-correct substitutes:
+
+| Source animal | Swap for |
+|---|---|
+| Gastornis | East Asian ostrich *Struthio anderssoni* |
+| Titanis | *Homotherium* |
+| Megacerops | *Elasmotherium* |
+| Paraceratherium | Columbian mammoth |
+| Hyaenodon | cave hyena |
+| Andrewsarchus | cut; the short-faced bear fills its role |
+| Archaeopteryx | raven, golden eagle or *Teratornis* |
+| Pig | folded into the wild boar |
+
+The Yeti stays a declared cryptid; Gigantopithecus is no fix, being a
+subtropical ape that died out 300,000 years earlier.
+
+The mammoth steppe adds steppe bison, wild horse, reindeer, muskox, saiga
+and cave lion. La Brea's counts set predator weights against each other
+(dire wolf >4,000, Smilodon >2,000, American lion ~80, short-faced bear
+~30), but not predator to prey, because a tar pit traps predators.
+
+A starting mix, for discussion:
+- **Dangerous:** dire wolves (pack of three), Smilodon, short-faced bear,
+  and the Yeti as the bonus.
+- **Benign:** a mammoth family of four, steppe bison (six), horses (five),
+  Megaloceros (three), one or two woolly rhinos, a cave bear and wild boar.
+
+Every real predator in it outruns the player's sprint, as the design wants;
+the mammoth does not.
 
 ### Detroit (Carnivores: Cityscape 2002)
 

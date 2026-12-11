@@ -320,13 +320,18 @@ fn texel(surface: Surface, u: f32, v: f32) -> [f32; 3] {
                 k * (1.0 - hue * 0.2),
             ]
         }
-        // Weathered stone: broad mottling, fine grit and dark cracks.
+        // Weathered stone: broad mottling, fine grit and thin dark cracks.
+        // The cracks are drawn through a warped grid, and faintly: straight
+        // cell edges at full strength read as hexagonal paving across a whole
+        // rock face, which is what the first pass looked like.
         Surface::Rock => {
             let broad = fbm(u, v, 4, 5, 51) - 0.5;
             let grit = tile_noise(u, v, 128, 52) - 0.5;
-            let (near, next, _) = cells(u, v, 6, 53);
-            let crack = 1.0 - ((next - near) / 0.06).clamp(0.0, 1.0);
-            grey(1.0 + broad * 0.5 + grit * 0.15 - crack * 0.35)
+            let wu = u + (fbm(u, v, 4, 3, 54) - 0.5) * 0.12;
+            let wv = v + (fbm(u, v, 4, 3, 55) - 0.5) * 0.12;
+            let (near, next, _) = cells(wu.rem_euclid(1.0), wv.rem_euclid(1.0), 5, 53);
+            let crack = 1.0 - ((next - near) / 0.035).clamp(0.0, 1.0);
+            grey(1.0 + broad * 0.55 + grit * 0.18 - crack * 0.18)
         }
         // Snow: soft, almost flat, the odd stone showing through.
         Surface::Alpine => {

@@ -670,17 +670,16 @@ fn panel_ui(
                 }
 
                 // Adding a species is a roster edit, not a code change, which
-                // is the whole point of the list. Only the four that exist are
-                // offered — an empty `Species::default()` would spawn an
+                // is the whole point of the list. Only the species that exist
+                // are offered — an empty `Species::default()` would spawn an
                 // unnamed Allosaurus clone and look like a bug.
-                ui.horizontal(|ui| {
+                ui.checkbox(
+                    &mut creatures.params.roll,
+                    "roll a new mix for every island (off keeps this roster)",
+                );
+                ui.horizontal_wrapped(|ui| {
                     ui.label("add:");
-                    for species in [
-                        Species::allosaurus(),
-                        Species::tyrannosaurus(),
-                        Species::stegosaurus(),
-                        Species::triceratops(),
-                    ] {
+                    for species in Species::island_pool() {
                         let already = creatures
                             .params
                             .roster
