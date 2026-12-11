@@ -320,7 +320,7 @@ Local commits on `main`:
 | `e18b360` | Ballistics: rounds fall and take time from a zeroed sight |
 | `50f6b22` | Bleeding out past 75%, and hungry predators following blood |
 | `b1db94d` | A puff where a miss lands, the gun on screen, a 120 m/s dart; `--miss-test` |
-| *(next)* | A hit thumps back and throws blood mist; reloads are heard part by part |
+| `f64df8e` | A hit thumps back and throws blood mist; reloads are heard part by part |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
