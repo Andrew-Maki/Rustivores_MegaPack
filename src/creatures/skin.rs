@@ -45,14 +45,6 @@ pub enum Pattern {
     Herbivore,
     /// A mammal's coat. Near-neutral: the coat colour is the material's
     /// `base_color`, and this only shades it.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "worn by the Ice Age species, which mod.rs does not build yet; \
-                      remove this once it does"
-        )
-    )]
     Fur,
 }
 

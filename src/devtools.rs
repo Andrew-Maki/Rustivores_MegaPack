@@ -1781,6 +1781,7 @@ impl Plugin for DevToolsPlugin {
             if !wanted.is_empty()
                 && let Some(species) = crate::creatures::Species::island_pool()
                     .into_iter()
+                    .chain(crate::creatures::Species::glacier_pool())
                     .find(|it| it.name.to_lowercase().contains(&wanted))
             {
                 info!("--view-creature: an island of {}", species.name);

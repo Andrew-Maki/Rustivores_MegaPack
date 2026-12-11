@@ -141,6 +141,10 @@ pub struct Species {
     /// How likely this species is to be rolled onto an island, against the
     /// others of its temperament. A Brachiosaurus is a sight, not a fixture.
     pub island_weight: f32,
+    /// A mammal's coat colour, sRGB — and so whether it wears fur at all.
+    /// `None` is scales, painted in the carnivore or herbivore pattern; a
+    /// coat is the fur skin tinted this colour (Ice Age, 2026-12-11).
+    pub coat: Option<[f32; 3]>,
 }
 
 impl Species {
@@ -183,6 +187,7 @@ impl Species {
             // A territory each: the big predators hunt alone.
             group: [1, 1],
             island_weight: 1.0,
+            coat: None,
         }
     }
 
@@ -237,6 +242,7 @@ impl Species {
             ],
             group: [3, 6],
             island_weight: 1.0,
+            coat: None,
         }
     }
 
@@ -285,6 +291,7 @@ impl Species {
             group: [1, 1],
             // The apex predator is not on every island.
             island_weight: 0.6,
+            coat: None,
         }
     }
 
@@ -345,6 +352,7 @@ impl Species {
             ],
             group: [2, 4],
             island_weight: 1.0,
+            coat: None,
         }
     }
 }
@@ -407,6 +415,7 @@ impl Species {
             ornaments: Vec::new(),
             group: [2, 4],
             island_weight: 1.0,
+            coat: None,
         }
     }
 
@@ -440,6 +449,7 @@ impl Species {
             ornaments: vec![body::Ornament::NoseHorn { length: 0.34 }],
             group: [1, 1],
             island_weight: 0.9,
+            coat: None,
         }
     }
 
@@ -474,6 +484,7 @@ impl Species {
             ornaments: vec![body::Ornament::Sail { height: 1.9 }],
             group: [1, 1],
             island_weight: 0.5,
+            coat: None,
         }
     }
 
@@ -508,6 +519,7 @@ impl Species {
             ornaments: Vec::new(),
             group: [3, 6],
             island_weight: 1.0,
+            coat: None,
         }
     }
 
@@ -540,6 +552,7 @@ impl Species {
             ornaments: vec![body::Ornament::Crest { length: 1.6 }],
             group: [3, 6],
             island_weight: 1.0,
+            coat: None,
         }
     }
 
@@ -578,6 +591,7 @@ impl Species {
             ],
             group: [1, 2],
             island_weight: 0.8,
+            coat: None,
         }
     }
 
@@ -609,6 +623,7 @@ impl Species {
             ornaments: vec![body::Ornament::Dome { radius: 0.26 }],
             group: [2, 4],
             island_weight: 0.9,
+            coat: None,
         }
     }
 
@@ -642,6 +657,560 @@ impl Species {
             ornaments: Vec::new(),
             group: [1, 3],
             island_weight: 0.35,
+            coat: None,
+        }
+    }
+}
+
+impl Species {
+    /// Every species a glacier island can carry. Andrew, 2026-12-11, chose
+    /// **period-correct** animals over the source game's list, seven of which
+    /// lived tens of millions of years before any ice age: the Late
+    /// Pleistocene mammoth steppe, from the research recorded in DESIGN.md
+    /// under "Glacier". The Yeti, the one declared cryptid, waits for an
+    /// upright body plan.
+    pub fn glacier_pool() -> Vec<Species> {
+        vec![
+            Self::dire_wolf(),
+            Self::smilodon(),
+            Self::cave_lion(),
+            Self::short_faced_bear(),
+            Self::woolly_mammoth(),
+            Self::woolly_rhinoceros(),
+            Self::megaloceros(),
+            Self::steppe_bison(),
+            Self::wild_horse(),
+            Self::reindeer(),
+            Self::muskox(),
+            Self::cave_bear(),
+            Self::wild_boar(),
+            Self::elasmotherium(),
+        ]
+    }
+
+    /// The pool for a kind of island.
+    pub fn pool_for(biome: crate::world::heightfield::Biome) -> Vec<Species> {
+        match biome {
+            crate::world::heightfield::Biome::Tropical => Self::island_pool(),
+            crate::world::heightfield::Biome::Glacier => Self::glacier_pool(),
+        }
+    }
+
+    /// What every mammal shares before its own numbers: four legs, a short
+    /// neck carried low, a quick stride, and a coat. A predator gapes, as
+    /// every predator here does.
+    fn mammal(name: &str, temperament: behaviour::Temperament, coat: [f32; 3]) -> Self {
+        let dangerous = temperament == behaviour::Temperament::Dangerous;
+        Self {
+            name: name.into(),
+            body_length: 1.5,
+            body_radius: 0.4,
+            neck_length: 0.4,
+            head_length: 0.45,
+            tail_length: 0.4,
+            leg_length: 1.0,
+            walk_speed: 1.3,
+            stride_rate: 1.1,
+            stride_swing: 0.48,
+            tail_sway: 0.12,
+            head_bob: 0.05,
+            foreleg_length: 1.0,
+            gape: if dangerous { 0.45 } else { 0.04 },
+            senses: SpeciesSenses::default(),
+            charge_speed: 12.0,
+            strike_reach: 1.4,
+            threaten_seconds: 0.8,
+            strike_cooldown: 1.6,
+            temperament,
+            neck_rise: 0.30,
+            ornaments: Vec::new(),
+            group: [1, 1],
+            island_weight: 1.0,
+            coat: Some(coat),
+        }
+    }
+
+    /// **Dire wolf** — the commonest predator of its age by far (over four
+    /// thousand at La Brea alone), and a pack hunter: three to five, faster
+    /// than anything it hunts but the horse and the reindeer.
+    pub fn dire_wolf() -> Self {
+        Self {
+            body_length: 0.9,
+            body_radius: 0.22,
+            neck_length: 0.3,
+            head_length: 0.3,
+            tail_length: 0.5,
+            leg_length: 0.8,
+            foreleg_length: 0.8,
+            stride_rate: 1.6,
+            charge_speed: 15.0,
+            strike_reach: 1.0,
+            threaten_seconds: 0.6,
+            strike_cooldown: 1.0,
+            senses: SpeciesSenses {
+                sight_range: 130.0,
+                sight_cone: 200.0,
+                scent_sensitivity: 2.0,
+                hearing_sensitivity: 1.8,
+            },
+            ornaments: vec![body::Ornament::Ears { size: 0.12 }],
+            group: [3, 5],
+            ..Self::mammal(
+                "Dire wolf",
+                behaviour::Temperament::Dangerous,
+                [0.55, 0.50, 0.44],
+            )
+        }
+    }
+
+    /// **Smilodon** — the sabre-tooth: a heavy ambush cat, short-tailed,
+    /// with canines you can see before you can see much else.
+    pub fn smilodon() -> Self {
+        Self {
+            body_length: 1.2,
+            body_radius: 0.36,
+            neck_length: 0.3,
+            head_length: 0.35,
+            tail_length: 0.3,
+            leg_length: 0.85,
+            foreleg_length: 0.85,
+            gape: 0.75,
+            charge_speed: 13.0,
+            strike_reach: 1.2,
+            threaten_seconds: 0.7,
+            strike_cooldown: 1.4,
+            senses: SpeciesSenses {
+                sight_range: 140.0,
+                sight_cone: 160.0,
+                scent_sensitivity: 1.3,
+                hearing_sensitivity: 1.4,
+            },
+            ornaments: vec![
+                body::Ornament::SabreTeeth { length: 0.28 },
+                body::Ornament::Ears { size: 0.08 },
+            ],
+            group: [1, 2],
+            island_weight: 0.8,
+            ..Self::mammal(
+                "Smilodon",
+                behaviour::Temperament::Dangerous,
+                [0.72, 0.58, 0.38],
+            )
+        }
+    }
+
+    /// **Cave lion** — a maneless lion bigger than today's, alone or in a
+    /// pair, hunting the reindeer.
+    pub fn cave_lion() -> Self {
+        Self {
+            body_length: 1.4,
+            body_radius: 0.38,
+            neck_length: 0.35,
+            head_length: 0.4,
+            tail_length: 0.9,
+            leg_length: 0.95,
+            foreleg_length: 0.95,
+            charge_speed: 14.0,
+            strike_reach: 1.3,
+            threaten_seconds: 0.8,
+            senses: SpeciesSenses {
+                sight_range: 150.0,
+                sight_cone: 160.0,
+                scent_sensitivity: 1.2,
+                hearing_sensitivity: 1.3,
+            },
+            ornaments: vec![body::Ornament::Ears { size: 0.08 }],
+            group: [1, 2],
+            island_weight: 0.5,
+            ..Self::mammal(
+                "Cave lion",
+                behaviour::Temperament::Dangerous,
+                [0.78, 0.70, 0.55],
+            )
+        }
+    }
+
+    /// **Short-faced bear** — long-legged, short-faced and huge, the bear
+    /// that hunted: rare, alone, with a nose for a carcass across a valley.
+    pub fn short_faced_bear() -> Self {
+        Self {
+            body_length: 1.7,
+            body_radius: 0.6,
+            neck_length: 0.4,
+            head_length: 0.5,
+            tail_length: 0.15,
+            leg_length: 1.3,
+            foreleg_length: 1.35,
+            stride_rate: 0.9,
+            gape: 0.40,
+            charge_speed: 12.0,
+            strike_reach: 1.6,
+            threaten_seconds: 1.0,
+            strike_cooldown: 2.0,
+            senses: SpeciesSenses {
+                sight_range: 110.0,
+                sight_cone: 170.0,
+                scent_sensitivity: 2.2,
+                hearing_sensitivity: 1.3,
+            },
+            ornaments: vec![body::Ornament::Ears { size: 0.10 }],
+            island_weight: 0.4,
+            ..Self::mammal(
+                "Short-faced bear",
+                behaviour::Temperament::Dangerous,
+                [0.35, 0.26, 0.18],
+            )
+        }
+    }
+
+    /// **Woolly mammoth** — the animal the whole biome is named for: tusks,
+    /// trunk, the hump and the shag, in matriarchal families. The one large
+    /// animal here the player can outrun.
+    pub fn woolly_mammoth() -> Self {
+        Self {
+            body_length: 3.6,
+            body_radius: 1.3,
+            neck_length: 0.6,
+            head_length: 1.2,
+            tail_length: 0.9,
+            leg_length: 2.0,
+            foreleg_length: 2.0,
+            walk_speed: 1.1,
+            stride_rate: 0.5,
+            stride_swing: 0.30,
+            head_bob: 0.03,
+            charge_speed: 7.4,
+            strike_reach: 2.6,
+            threaten_seconds: 1.2,
+            strike_cooldown: 2.8,
+            senses: SpeciesSenses {
+                sight_range: 90.0,
+                sight_cone: 260.0,
+                scent_sensitivity: 1.8,
+                hearing_sensitivity: 1.6,
+            },
+            neck_rise: 0.15,
+            ornaments: vec![
+                body::Ornament::Tusks { length: 2.2 },
+                body::Ornament::Trunk { length: 1.6 },
+                body::Ornament::Hump { height: 0.5 },
+                body::Ornament::Shag { length: 0.9 },
+                body::Ornament::Ears { size: 0.2 },
+            ],
+            group: [3, 5],
+            ..Self::mammal(
+                "Woolly mammoth",
+                behaviour::Temperament::Benign,
+                [0.42, 0.30, 0.20],
+            )
+        }
+    }
+
+    /// **Woolly rhinoceros** — low and long, a great forward horn and a
+    /// small one behind it, alone or in twos.
+    pub fn woolly_rhinoceros() -> Self {
+        Self {
+            body_length: 2.0,
+            body_radius: 0.75,
+            neck_length: 0.4,
+            head_length: 0.75,
+            tail_length: 0.35,
+            leg_length: 1.0,
+            foreleg_length: 1.0,
+            stride_rate: 0.8,
+            charge_speed: 11.0,
+            strike_reach: 1.8,
+            threaten_seconds: 1.0,
+            strike_cooldown: 2.4,
+            senses: SpeciesSenses {
+                sight_range: 60.0,
+                sight_cone: 250.0,
+                scent_sensitivity: 1.7,
+                hearing_sensitivity: 1.6,
+            },
+            neck_rise: 0.05,
+            ornaments: vec![
+                body::Ornament::NoseHorn { length: 0.9 },
+                body::Ornament::ForeheadHorn { length: 0.35 },
+                body::Ornament::Hump { height: 0.25 },
+                body::Ornament::Shag { length: 0.4 },
+                body::Ornament::Ears { size: 0.12 },
+            ],
+            group: [1, 2],
+            island_weight: 0.7,
+            ..Self::mammal(
+                "Woolly rhinoceros",
+                behaviour::Temperament::Benign,
+                [0.48, 0.38, 0.27],
+            )
+        }
+    }
+
+    /// **Megaloceros** — the giant deer, antlers three metres across; built
+    /// to run.
+    pub fn megaloceros() -> Self {
+        Self {
+            body_length: 1.6,
+            body_radius: 0.45,
+            neck_length: 0.7,
+            head_length: 0.5,
+            tail_length: 0.2,
+            leg_length: 1.3,
+            foreleg_length: 1.3,
+            charge_speed: 15.0,
+            strike_reach: 1.6,
+            senses: SpeciesSenses {
+                sight_range: 140.0,
+                sight_cone: 290.0,
+                scent_sensitivity: 1.5,
+                hearing_sensitivity: 1.6,
+            },
+            neck_rise: 0.6,
+            ornaments: vec![
+                body::Ornament::Antlers { span: 3.0 },
+                body::Ornament::Hump { height: 0.2 },
+                body::Ornament::Ears { size: 0.1 },
+            ],
+            group: [3, 6],
+            island_weight: 0.8,
+            ..Self::mammal(
+                "Megaloceros",
+                behaviour::Temperament::Benign,
+                [0.55, 0.42, 0.30],
+            )
+        }
+    }
+
+    /// **Steppe bison** — the steppe's commonest grazer: the hump, the
+    /// horns, the shag, in herds.
+    pub fn steppe_bison() -> Self {
+        Self {
+            body_length: 1.9,
+            body_radius: 0.62,
+            neck_length: 0.4,
+            head_length: 0.6,
+            tail_length: 0.4,
+            leg_length: 1.05,
+            foreleg_length: 1.1,
+            charge_speed: 14.0,
+            strike_reach: 1.6,
+            senses: SpeciesSenses {
+                sight_range: 110.0,
+                sight_cone: 280.0,
+                scent_sensitivity: 1.6,
+                hearing_sensitivity: 1.5,
+            },
+            neck_rise: 0.10,
+            ornaments: vec![
+                body::Ornament::CurvedHorns { length: 0.6 },
+                body::Ornament::Hump { height: 0.5 },
+                body::Ornament::Shag { length: 0.5 },
+                body::Ornament::Ears { size: 0.08 },
+            ],
+            group: [3, 6],
+            ..Self::mammal(
+                "Steppe bison",
+                behaviour::Temperament::Benign,
+                [0.36, 0.25, 0.17],
+            )
+        }
+    }
+
+    /// **Wild horse** — dun, upright-maned, in family bands; nearly the
+    /// fastest thing on the island.
+    pub fn wild_horse() -> Self {
+        Self {
+            body_length: 1.3,
+            body_radius: 0.38,
+            neck_length: 0.75,
+            head_length: 0.55,
+            tail_length: 0.6,
+            leg_length: 1.2,
+            foreleg_length: 1.2,
+            charge_speed: 16.0,
+            strike_reach: 1.6,
+            senses: SpeciesSenses {
+                sight_range: 150.0,
+                sight_cone: 300.0,
+                scent_sensitivity: 1.4,
+                hearing_sensitivity: 1.7,
+            },
+            neck_rise: 0.75,
+            ornaments: vec![body::Ornament::Ears { size: 0.12 }],
+            group: [3, 6],
+            ..Self::mammal(
+                "Wild horse",
+                behaviour::Temperament::Benign,
+                [0.66, 0.52, 0.34],
+            )
+        }
+    }
+
+    /// **Reindeer** — small, pale, antlered and the fastest runner here.
+    pub fn reindeer() -> Self {
+        Self {
+            body_length: 1.1,
+            body_radius: 0.32,
+            neck_length: 0.45,
+            head_length: 0.4,
+            tail_length: 0.15,
+            leg_length: 0.95,
+            foreleg_length: 0.95,
+            charge_speed: 17.0,
+            strike_reach: 1.2,
+            senses: SpeciesSenses {
+                sight_range: 140.0,
+                sight_cone: 300.0,
+                scent_sensitivity: 1.6,
+                hearing_sensitivity: 1.5,
+            },
+            neck_rise: 0.55,
+            ornaments: vec![
+                body::Ornament::Antlers { span: 1.1 },
+                body::Ornament::Ears { size: 0.09 },
+            ],
+            group: [4, 6],
+            island_weight: 0.8,
+            ..Self::mammal(
+                "Reindeer",
+                behaviour::Temperament::Benign,
+                [0.62, 0.58, 0.52],
+            )
+        }
+    }
+
+    /// **Muskox** — low, dark and shaggy to the ground, horns curled down
+    /// over the cheeks.
+    pub fn muskox() -> Self {
+        Self {
+            body_length: 1.4,
+            body_radius: 0.55,
+            neck_length: 0.3,
+            head_length: 0.55,
+            tail_length: 0.15,
+            leg_length: 0.75,
+            foreleg_length: 0.75,
+            charge_speed: 13.0,
+            strike_reach: 1.4,
+            senses: SpeciesSenses {
+                sight_range: 100.0,
+                sight_cone: 270.0,
+                scent_sensitivity: 1.5,
+                hearing_sensitivity: 1.4,
+            },
+            neck_rise: 0.05,
+            ornaments: vec![
+                body::Ornament::CurvedHorns { length: 0.45 },
+                body::Ornament::Hump { height: 0.25 },
+                body::Ornament::Shag { length: 0.7 },
+            ],
+            group: [3, 6],
+            island_weight: 0.6,
+            ..Self::mammal("Muskox", behaviour::Temperament::Benign, [0.28, 0.22, 0.17])
+        }
+    }
+
+    /// **Cave bear** — mostly a plant-eater, and so benign; a wounded one
+    /// that can see you is another matter, as with anything this big.
+    pub fn cave_bear() -> Self {
+        Self {
+            body_length: 1.6,
+            body_radius: 0.6,
+            neck_length: 0.35,
+            head_length: 0.5,
+            tail_length: 0.15,
+            leg_length: 0.9,
+            foreleg_length: 0.95,
+            stride_rate: 0.9,
+            charge_speed: 11.0,
+            strike_reach: 1.4,
+            threaten_seconds: 1.0,
+            senses: SpeciesSenses {
+                sight_range: 80.0,
+                sight_cone: 220.0,
+                scent_sensitivity: 2.0,
+                hearing_sensitivity: 1.4,
+            },
+            ornaments: vec![body::Ornament::Ears { size: 0.1 }],
+            island_weight: 0.5,
+            ..Self::mammal(
+                "Cave bear",
+                behaviour::Temperament::Benign,
+                [0.40, 0.30, 0.22],
+            )
+        }
+    }
+
+    /// **Wild boar** — small, wedge-headed and tusked, in sounders.
+    pub fn wild_boar() -> Self {
+        Self {
+            body_length: 0.9,
+            body_radius: 0.3,
+            neck_length: 0.25,
+            head_length: 0.45,
+            tail_length: 0.2,
+            leg_length: 0.55,
+            foreleg_length: 0.55,
+            stride_rate: 1.5,
+            charge_speed: 11.0,
+            strike_reach: 0.9,
+            senses: SpeciesSenses {
+                sight_range: 60.0,
+                sight_cone: 260.0,
+                scent_sensitivity: 2.0,
+                hearing_sensitivity: 1.6,
+            },
+            neck_rise: 0.0,
+            ornaments: vec![
+                body::Ornament::Tusks { length: 0.2 },
+                body::Ornament::Hump { height: 0.12 },
+                body::Ornament::Ears { size: 0.08 },
+            ],
+            group: [2, 5],
+            island_weight: 0.8,
+            ..Self::mammal(
+                "Wild boar",
+                behaviour::Temperament::Benign,
+                [0.30, 0.25, 0.20],
+            )
+        }
+    }
+
+    /// **Elasmotherium** — the "Siberian unicorn": a rhinoceros the size of
+    /// a mammoth's calf with one great horn on its forehead. Rare.
+    pub fn elasmotherium() -> Self {
+        Self {
+            body_length: 2.6,
+            body_radius: 0.85,
+            neck_length: 0.5,
+            head_length: 0.9,
+            tail_length: 0.5,
+            leg_length: 1.3,
+            foreleg_length: 1.35,
+            stride_rate: 0.7,
+            charge_speed: 10.0,
+            strike_reach: 2.0,
+            threaten_seconds: 1.0,
+            strike_cooldown: 2.6,
+            senses: SpeciesSenses {
+                sight_range: 70.0,
+                sight_cone: 250.0,
+                scent_sensitivity: 1.9,
+                hearing_sensitivity: 1.5,
+            },
+            neck_rise: 0.05,
+            ornaments: vec![
+                body::Ornament::ForeheadHorn { length: 1.5 },
+                body::Ornament::Hump { height: 0.35 },
+                body::Ornament::Shag { length: 0.4 },
+            ],
+            group: [1, 2],
+            island_weight: 0.4,
+            ..Self::mammal(
+                "Elasmotherium",
+                behaviour::Temperament::Benign,
+                [0.40, 0.33, 0.26],
+            )
         }
     }
 }
@@ -860,6 +1429,8 @@ struct SpeciesShape {
     gape: f32,
     neck_rise: f32,
     ornaments: Vec<body::Ornament>,
+    /// The fur, or none: changes how the mesh is painted.
+    coat: Option<[f32; 3]>,
     /// Whether it wears teeth. Read off the temperament, so flipping a
     /// species' temperament in the panel respawns it with or without them —
     /// the one live setting that changes the mesh, because the look of a
@@ -996,6 +1567,7 @@ impl Species {
             gape: self.gape,
             neck_rise: self.neck_rise,
             ornaments: self.ornaments.clone(),
+            coat: self.coat,
             toothed: self.shows_teeth(),
         }
     }
@@ -1009,7 +1581,9 @@ impl Species {
     /// carnivores and another for the herbivores. Read off the same fact as
     /// the teeth, so the two can never disagree about what an animal is.
     pub fn pattern(&self) -> skin::Pattern {
-        if self.shows_teeth() {
+        if self.coat.is_some() {
+            skin::Pattern::Fur
+        } else if self.shows_teeth() {
             skin::Pattern::Carnivore
         } else {
             skin::Pattern::Herbivore
@@ -1062,7 +1636,11 @@ impl Species {
     /// two places and the first two both ended in a bug. Perception runs every
     /// frame, so it cannot afford to walk the pose to find out.
     pub fn eye_height(&self) -> f32 {
-        self.leg_length + self.neck_length
+        // The whole neck at the usual 0.42 rad rise and above — every
+        // dinosaur, unchanged — and less of it for a head carried low and
+        // level, as a rhinoceros or a boar carries one.
+        let rise = (0.5 + 0.5 * self.neck_rise.max(0.0).sin() / 0.42f32.sin()).min(1.0);
+        self.leg_length + self.neck_length * rise
     }
 }
 
@@ -1290,15 +1868,17 @@ impl Plugin for CreaturesPlugin {
 fn roll_the_island(
     mut params: ResMut<CreatureParams>,
     terrain: Res<TerrainParams>,
-    mut rolled_for: Local<Option<u32>>,
+    mut rolled_for: Local<Option<(u32, crate::world::heightfield::Biome)>>,
 ) {
-    if !params.roll || *rolled_for == Some(terrain.seed) {
+    let island = (terrain.seed, terrain.biome);
+    if !params.roll || *rolled_for == Some(island) {
         return;
     }
-    *rolled_for = Some(terrain.seed);
-    params.roster = roll_roster(&Species::island_pool(), terrain.seed);
+    *rolled_for = Some(island);
+    params.roster = roll_roster(&Species::pool_for(terrain.biome), terrain.seed);
     info!(
-        "Creatures: island {} rolled {}",
+        "Creatures: {} island {} rolled {}",
+        terrain.biome.name(),
         terrain.seed,
         params.summary()
     );
@@ -1468,6 +2048,10 @@ fn maintain_herd(
 /// still mixed in, so two species that happened to hash alike are pulled
 /// apart rather than left identical.
 fn hide_colour(species: &Species, slot: usize) -> Color {
+    // A mammal's coat is its colour; the fur skin only shades it.
+    if let Some([r, g, b]) = species.coat {
+        return Color::srgb(r, g, b);
+    }
     let seed = species
         .name
         .bytes()
@@ -2418,163 +3002,177 @@ mod tests {
     #[test]
     fn every_species_is_a_playable_animal() {
         let sprint = crate::player::PlayerParams::default().sprint_speed;
-        let species = Species::island_pool();
+        let island = Species::island_pool();
         assert_eq!(
-            species.len(),
+            island.len(),
             12,
             "the four first species and Andrew's eight"
         );
-
-        for animal in &species {
-            let name = &animal.name;
-
-            // **A carnivore's charge must beat a sprint.** Andrew chose
-            // "terrain is the answer" over winning a footrace, and this is the
-            // one number that makes that true rather than aspirational.
-            //
-            // A plant-eater is held to a weaker rule on purpose, because the
-            // two cases are not the same question: the carnivore rule is about
-            // whether the player can *escape*, the herbivore one about whether
-            // they can *catch*. A herbivore need not outrun a sprint — the
-            // Stegosaurus, at the easy end of DESIGN.md's ordering, does not,
-            // and being slightly runnable-down is a fair thing for the
-            // easiest animal to be. What it must not be is *trivially* caught,
-            // because then the stalk, the wind and the scatter radius all stop
-            // mattering and a trophy hunt is a footrace. Within a tenth of a
-            // sprint means closing 100 m of flight distance takes minutes.
-            let floor = if animal.temperament == behaviour::Temperament::Dangerous {
-                sprint
-            } else {
-                sprint * 0.9
-            };
+        // The glacier's mammals, held to the same rules among themselves:
+        // a glacier island never carries a dinosaur to be confused with.
+        let glacier = Species::glacier_pool();
+        assert_eq!(glacier.len(), 14);
+        for animal in &glacier {
+            assert!(animal.coat.is_some(), "{} has no fur", animal.name);
             assert!(
-                animal.charge_speed > floor,
-                "{name} runs at {:.1} against a {sprint:.1} sprint, needing {floor:.1}",
-                animal.charge_speed,
+                forelimb_is_planted(animal) > 0.8,
+                "{} is a mammal on two legs",
+                animal.name
             );
-            // And a wander must not, or the island reads as permanently
-            // alarmed.
-            assert!(
-                animal.walk_speed < sprint * 0.5,
-                "{name} wanders at {:.1}, which is a sprint",
-                animal.walk_speed,
-            );
-            // It has to bite from outside its own head, or the strike lands
-            // before the animal is in frame.
-            assert!(
-                animal.strike_reach > animal.head_length,
-                "{name} reaches {:.1} m with a {:.1} m head",
-                animal.strike_reach,
-                animal.head_length,
-            );
-            // A fatal bite needs a telegraph, because the trophy hunter
-            // carries no weapon and the warning is the whole of the answer.
-            assert!(
-                animal.threaten_seconds > 0.5,
-                "{name} warns for only {:.1} s",
-                animal.threaten_seconds,
-            );
-            // A carnivore shows its teeth, always, and a herbivore does not
-            // gape: the open mouth is the half of that rule that still reads
-            // at 150 m, after the teeth are below a pixel. Copying a carnivore
-            // to make a herbivore, or the reverse, would quietly break it.
-            if animal.shows_teeth() {
-                assert!(
-                    animal.gape > 0.3,
-                    "{name} is a carnivore with its mouth all but shut ({:.2} rad)",
-                    animal.gape,
-                );
-            } else {
-                assert!(
-                    animal.gape < 0.15,
-                    "{name} is a herbivore gaping like a predator ({:.2} rad)",
-                    animal.gape,
-                );
-            }
         }
 
-        // The roster's difficulty ordering has to be in the numbers, not just
-        // in DESIGN.md's prose. The Tyrannosaur is the apex: faster than the
-        // Allosaurus and the only one whose bite is outright fatal.
-        let health = crate::player::PlayerParams::default().max_health;
-        let (allo, rex) = (&Species::allosaurus(), &Species::tyrannosaurus());
-        assert!(
-            allo.bite_damage() < health,
-            "an Allosaurus bite is survivable"
-        );
-        assert!(rex.bite_damage() >= health, "a Tyrannosaur bite is not");
-        assert!(rex.charge_speed > allo.charge_speed, "and it is faster");
+        for species in [&island, &glacier] {
+            for animal in species.iter() {
+                let name = &animal.name;
 
-        // A Triceratops outruns the entry-level carnivore and not the apex
-        // one, which is what puts it at the hard end of the herbivores
-        // without needing a new rule.
-        let trike = &Species::triceratops();
-        assert!(
-            trike.charge_speed > allo.charge_speed,
-            "a Triceratops should outrun an Allosaurus",
-        );
-        assert!(
-            trike.charge_speed < rex.charge_speed,
-            "but not a Tyrannosaur",
-        );
-
-        // **Distinguishable on sight**, pair by pair. This is the readability
-        // requirement applied to the whole roster rather than to one pair, and
-        // it is the one that will break first as species are added, because
-        // the natural thing to do with a new animal is copy the nearest one
-        // and change its name.
-        //
-        // The four criteria are the four things legible at range, in the order
-        // they become legible as you get closer: stance, then gross size, then
-        // height, then **proportion**. Proportion is in the list because the
-        // first version of this test left it out and immediately failed on
-        // Stegosaurus versus Triceratops — both quadrupeds, 8.9 m against
-        // 8.5 m, eye 2.2 m against 2.4 m. That is a correct complaint about a
-        // real pair, and the answer is that what tells those two apart is
-        // exactly what tells them apart in life: a tiny head on a long deep
-        // tail against an enormous head on a short one, 6% of the animal
-        // against 22%.
-        let head_share = |it: &Species| it.head_length / it.total_length();
-        let tail_share = |it: &Species| it.tail_length / it.total_length();
-        // And since 2026-12-11, **what it wears**: a crest, a horn, a sail.
-        // These are how most of the roster is told apart in life — a
-        // Spinosaurus is a Tyrannosaur's size and shape with a sail on — and
-        // they are drawn large enough to carry at range. Compared by kind,
-        // not by size, because a bigger horn is not a different animal.
-        let kinds = |it: &Species| {
-            let mut kinds: Vec<_> = it.ornaments.iter().map(std::mem::discriminant).collect();
-            kinds.sort_by_key(|kind| format!("{kind:?}"));
-            kinds
-        };
-
-        for (i, a) in species.iter().enumerate() {
-            for b in &species[i + 1..] {
-                let stance = (forelimb_is_planted(a) - forelimb_is_planted(b)).abs() > 0.5;
-                let length = (a.total_length() - b.total_length()).abs()
-                    > a.total_length().min(b.total_length()) * 0.2;
-                let height = (a.eye_height() - b.eye_height()).abs()
-                    > a.eye_height().min(b.eye_height()) * 0.25;
-                let shape = (head_share(a) - head_share(b)).abs() > 0.08
-                    || (tail_share(a) - tail_share(b)).abs() > 0.08;
-                let worn = kinds(a) != kinds(b);
+                // **A carnivore's charge must beat a sprint.** Andrew chose
+                // "terrain is the answer" over winning a footrace, and this is the
+                // one number that makes that true rather than aspirational.
+                //
+                // A plant-eater is held to a weaker rule on purpose, because the
+                // two cases are not the same question: the carnivore rule is about
+                // whether the player can *escape*, the herbivore one about whether
+                // they can *catch*. A herbivore need not outrun a sprint — the
+                // Stegosaurus, at the easy end of DESIGN.md's ordering, does not,
+                // and being slightly runnable-down is a fair thing for the
+                // easiest animal to be. What it must not be is *trivially* caught,
+                // because then the stalk, the wind and the scatter radius all stop
+                // mattering and a trophy hunt is a footrace. Within a tenth of a
+                // sprint means closing 100 m of flight distance takes minutes.
+                let floor = if animal.temperament == behaviour::Temperament::Dangerous {
+                    sprint
+                } else {
+                    sprint * 0.9
+                };
                 assert!(
-                    stance || length || height || shape || worn,
-                    "{} and {} are the same animal to look at: stance {:.2} vs {:.2}, \
+                    animal.charge_speed > floor,
+                    "{name} runs at {:.1} against a {sprint:.1} sprint, needing {floor:.1}",
+                    animal.charge_speed,
+                );
+                // And a wander must not, or the island reads as permanently
+                // alarmed.
+                assert!(
+                    animal.walk_speed < sprint * 0.5,
+                    "{name} wanders at {:.1}, which is a sprint",
+                    animal.walk_speed,
+                );
+                // It has to bite from outside its own head, or the strike lands
+                // before the animal is in frame.
+                assert!(
+                    animal.strike_reach > animal.head_length,
+                    "{name} reaches {:.1} m with a {:.1} m head",
+                    animal.strike_reach,
+                    animal.head_length,
+                );
+                // A fatal bite needs a telegraph, because the trophy hunter
+                // carries no weapon and the warning is the whole of the answer.
+                assert!(
+                    animal.threaten_seconds > 0.5,
+                    "{name} warns for only {:.1} s",
+                    animal.threaten_seconds,
+                );
+                // A carnivore shows its teeth, always, and a herbivore does not
+                // gape: the open mouth is the half of that rule that still reads
+                // at 150 m, after the teeth are below a pixel. Copying a carnivore
+                // to make a herbivore, or the reverse, would quietly break it.
+                if animal.shows_teeth() {
+                    assert!(
+                        animal.gape > 0.3,
+                        "{name} is a carnivore with its mouth all but shut ({:.2} rad)",
+                        animal.gape,
+                    );
+                } else {
+                    assert!(
+                        animal.gape < 0.15,
+                        "{name} is a herbivore gaping like a predator ({:.2} rad)",
+                        animal.gape,
+                    );
+                }
+            }
+
+            // The roster's difficulty ordering has to be in the numbers, not just
+            // in DESIGN.md's prose. The Tyrannosaur is the apex: faster than the
+            // Allosaurus and the only one whose bite is outright fatal.
+            let health = crate::player::PlayerParams::default().max_health;
+            let (allo, rex) = (&Species::allosaurus(), &Species::tyrannosaurus());
+            assert!(
+                allo.bite_damage() < health,
+                "an Allosaurus bite is survivable"
+            );
+            assert!(rex.bite_damage() >= health, "a Tyrannosaur bite is not");
+            assert!(rex.charge_speed > allo.charge_speed, "and it is faster");
+
+            // A Triceratops outruns the entry-level carnivore and not the apex
+            // one, which is what puts it at the hard end of the herbivores
+            // without needing a new rule.
+            let trike = &Species::triceratops();
+            assert!(
+                trike.charge_speed > allo.charge_speed,
+                "a Triceratops should outrun an Allosaurus",
+            );
+            assert!(
+                trike.charge_speed < rex.charge_speed,
+                "but not a Tyrannosaur",
+            );
+
+            // **Distinguishable on sight**, pair by pair. This is the readability
+            // requirement applied to the whole roster rather than to one pair, and
+            // it is the one that will break first as species are added, because
+            // the natural thing to do with a new animal is copy the nearest one
+            // and change its name.
+            //
+            // The four criteria are the four things legible at range, in the order
+            // they become legible as you get closer: stance, then gross size, then
+            // height, then **proportion**. Proportion is in the list because the
+            // first version of this test left it out and immediately failed on
+            // Stegosaurus versus Triceratops — both quadrupeds, 8.9 m against
+            // 8.5 m, eye 2.2 m against 2.4 m. That is a correct complaint about a
+            // real pair, and the answer is that what tells those two apart is
+            // exactly what tells them apart in life: a tiny head on a long deep
+            // tail against an enormous head on a short one, 6% of the animal
+            // against 22%.
+            let head_share = |it: &Species| it.head_length / it.total_length();
+            let tail_share = |it: &Species| it.tail_length / it.total_length();
+            // And since 2026-12-11, **what it wears**: a crest, a horn, a sail.
+            // These are how most of the roster is told apart in life — a
+            // Spinosaurus is a Tyrannosaur's size and shape with a sail on — and
+            // they are drawn large enough to carry at range. Compared by kind,
+            // not by size, because a bigger horn is not a different animal.
+            let kinds = |it: &Species| {
+                let mut kinds: Vec<_> = it.ornaments.iter().map(std::mem::discriminant).collect();
+                kinds.sort_by_key(|kind| format!("{kind:?}"));
+                kinds
+            };
+
+            for (i, a) in species.iter().enumerate() {
+                for b in &species[i + 1..] {
+                    let stance = (forelimb_is_planted(a) - forelimb_is_planted(b)).abs() > 0.5;
+                    let length = (a.total_length() - b.total_length()).abs()
+                        > a.total_length().min(b.total_length()) * 0.2;
+                    let height = (a.eye_height() - b.eye_height()).abs()
+                        > a.eye_height().min(b.eye_height()) * 0.25;
+                    let shape = (head_share(a) - head_share(b)).abs() > 0.08
+                        || (tail_share(a) - tail_share(b)).abs() > 0.08;
+                    let worn = kinds(a) != kinds(b);
+                    assert!(
+                        stance || length || height || shape || worn,
+                        "{} and {} are the same animal to look at: stance {:.2} vs {:.2}, \
                      {:.1} m vs {:.1} m long, eye {:.1} m vs {:.1} m, head {:.0}% vs \
                      {:.0}%, tail {:.0}% vs {:.0}%",
-                    a.name,
-                    b.name,
-                    forelimb_is_planted(a),
-                    forelimb_is_planted(b),
-                    a.total_length(),
-                    b.total_length(),
-                    a.eye_height(),
-                    b.eye_height(),
-                    head_share(a) * 100.0,
-                    head_share(b) * 100.0,
-                    tail_share(a) * 100.0,
-                    tail_share(b) * 100.0,
-                );
+                        a.name,
+                        b.name,
+                        forelimb_is_planted(a),
+                        forelimb_is_planted(b),
+                        a.total_length(),
+                        b.total_length(),
+                        a.eye_height(),
+                        b.eye_height(),
+                        head_share(a) * 100.0,
+                        head_share(b) * 100.0,
+                        tail_share(a) * 100.0,
+                        tail_share(b) * 100.0,
+                    );
+                }
             }
         }
     }
@@ -2623,10 +3221,15 @@ mod tests {
     /// island; and across the seeds every species turns up somewhere.
     #[test]
     fn every_island_rolls_a_mix_design_allows() {
-        let pool = Species::island_pool();
+        for pool in [Species::island_pool(), Species::glacier_pool()] {
+            rolls_a_mix_design_allows(&pool);
+        }
+    }
+
+    fn rolls_a_mix_design_allows(pool: &[Species]) {
         let mut seen = std::collections::HashSet::new();
         for seed in 0..200u32 {
-            let roster = roll_roster(&pool, seed);
+            let roster = roll_roster(pool, seed);
             let params = CreatureParams {
                 roster: roster.clone(),
                 enabled: true,
@@ -2659,11 +3262,11 @@ mod tests {
             }
             assert_eq!(
                 roster,
-                roll_roster(&pool, seed),
+                roll_roster(pool, seed),
                 "seed {seed} rolls the same"
             );
         }
-        for species in &pool {
+        for species in pool {
             assert!(
                 (0..200u32).any(|seed| seen.contains(&(seed, species.name.clone()))),
                 "{} never turns up on an island",
@@ -2679,7 +3282,10 @@ mod tests {
     /// them floats or kneels through the ground and nothing says so.
     #[test]
     fn every_species_stands_on_the_ground() {
-        for species in Species::island_pool() {
+        for species in Species::island_pool()
+            .into_iter()
+            .chain(Species::glacier_pool())
+        {
             let name = &species.name;
             let pose = rest_pose(&species);
             let (_, nose) = find(&pose, Part::Head);

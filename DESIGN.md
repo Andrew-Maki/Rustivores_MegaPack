@@ -420,6 +420,37 @@ A starting mix, for discussion:
 Every real predator in it outruns the player's sprint, as the design wants;
 the mammoth does not.
 
+**Decided and built, 2026-12-11.** Andrew chose **period-correct** animals
+over the source game's list, a first **glacier island now**, and **mammal
+parts**:
+
+- **Fourteen glacier species**, all furred quadrupeds:
+  - *Predators:* dire wolf (packs of 3-5), Smilodon, cave lion and the
+    short-faced bear.
+  - *Prey:* woolly mammoth (families of 3-5), woolly rhinoceros,
+    Megaloceros, steppe bison, wild horse, reindeer, muskox, cave bear, wild
+    boar and Elasmotherium.
+- **The Yeti waits** for an upright body plan.
+- A glacier island rolls its mix from these the same way a tropical one
+  rolls from the dinosaurs, so the two never share an animal.
+- **Mammal ornaments:** tusks, a trunk, antlers, a shoulder hump, sabre
+  teeth, curved horns, a forehead horn, ears and a shaggy skirt.
+- **A fur skin:** neutral streaks that shade each species' own coat colour,
+  where the dinosaurs wear painted scales.
+- **The glacier island, as built.** The same generator and the same heights
+  as a tropical island of that seed; only the ground, the scatter and the
+  look change:
+  - **Ground:** snow over the top 45% of the land (a share, not a height,
+    like the gale band), lower on north faces. A shingle shore. Tundra
+    everywhere else — a new surface, frosted straw-grey, which is where
+    animals stand.
+  - **Scatter:** no volcano, and always a lake. Sparse snow-capped conifers,
+    more and larger boulders, short straw tufts.
+  - **Look:** a grey sky, closer whiteish fog and a steel sea.
+  - **Wind:** unchanged, because its numbers are Andrew's specification.
+    Whether the glacier should be windier is his call.
+  - **How to choose it:** `--island glacier` or the panel's biome selector.
+
 ### Detroit (Carnivores: Cityscape 2002)
 
 Cityscape's five dinosaurs are the ones loose in the city:

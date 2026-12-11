@@ -693,7 +693,10 @@ fn panel_ui(
                 );
                 ui.horizontal_wrapped(|ui| {
                     ui.label("add:");
-                    for species in Species::island_pool() {
+                    for species in Species::island_pool()
+                        .into_iter()
+                        .chain(Species::glacier_pool())
+                    {
                         let already = creatures
                             .params
                             .roster

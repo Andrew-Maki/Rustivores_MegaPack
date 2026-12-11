@@ -164,6 +164,42 @@ roll; DESIGN.md "The island roster, as built"):
 animals are from the wrong period, so "follow the source games" and
 "period-correct" disagree. Ask before building.
 
+**Decided and built the same day** (Andrew: period-correct swaps, start the
+glacier island too, mammal parts and ornaments). Two subagents wrote the
+glacier biome (all of `src/world/**`, plus small edits elsewhere) and the
+mammal ornaments + fur skin (`body.rs`, `skin.rs`); I wrote the species
+and the wiring. Commits `7e012da` (biome, ornaments, fur) and the next one
+(species):
+
+- **`heightfield::Biome { Tropical, Glacier }`** on `TerrainParams.biome`,
+  `Surface::Tundra`, `GlacierParams`, `sky::BiomeLooks` (sky/sea switch
+  only when the built island's biome changes), `plants::snowy_conifer`,
+  `--island glacier|tropical` (`devtools::forced_biome`) and a panel
+  selector. The tropical island classifies exactly as before (tested
+  against a copy of the old rules).
+- **The subagent fixed an old `tube` bug**: both end caps were wound inward,
+  so they were culled — the Triceratops frill's faces never drew. Worth a
+  look at a Triceratops.
+- **Species:** `Species::coat: Option<[f32; 3]>` (some → `Pattern::Fur`, the
+  material's base colour); `Species::glacier_pool()` (14) and
+  `pool_for(biome)`; `roll_the_island` keys on (seed, biome). A shared
+  `Species::mammal(..)` base. `eye_height` now takes less of the neck for a
+  head carried low (`neck_rise` < 0.42) — unchanged for every dinosaur.
+  `--view-creature` and the panel's add row cover both pools.
+- Tests: both pools held to the playable-animal rules; every glacier island
+  over 200 seeds is a legal mix; every species stands on the ground. 162.
+- **Looked at**: the glacier island (tundra, snowy conifers, snowfields,
+  grey haze) and portraits of all 14 mammals (`--shot --island glacier
+  --view-creature NAME --bare`): the antlers, the sabres, the horns, the
+  muskox and the wolves read. The mammoth's tusks and trunk were on the
+  side facing away in its portrait — not yet seen.
+- Known: antlers use the ivory horn material and may look too pale; a
+  round-robin roll can give a "solitary" species two separate individuals
+  and can give a rare species a big share; `--perception-test` failed once
+  in four runs (rolled wind) — it passes on rerun, but find which placement.
+- Every other self-test passes (behaviour, shoot, track, session, miss,
+  climb).
+
 Before that, **2026-12-07**, a long one. The three minimap loose ends and
 every small item queued behind them landed, plus what Andrew asked for on the
 day:
