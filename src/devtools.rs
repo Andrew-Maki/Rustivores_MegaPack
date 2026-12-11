@@ -45,8 +45,11 @@ use crate::world::wind::{Wind, heading_vector};
 
 const SHOT_DIR: &str = "userdata/screenshots";
 /// Delay before the automatic capture. Long enough for terrain to mesh, assets
-/// to upload and the camera to settle.
-const AUTO_SHOT_DELAY: f32 = 2.5;
+/// to upload, the camera to settle — and every pipeline to compile, which is
+/// asynchronous: anything whose shader is not ready is simply not drawn. At
+/// 2.5 s, once the sky dome added two pipelines to the queue, the shot came
+/// out with no trees in it and nothing in the log to say so.
+const AUTO_SHOT_DELAY: f32 = 4.0;
 /// Grace period between asking for a screenshot and quitting. The capture is
 /// asynchronous — exiting immediately truncates the file.
 const SHOT_WRITE_GRACE: f32 = 1.5;

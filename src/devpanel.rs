@@ -1856,14 +1856,34 @@ fn panel_ui(
                 slide(ui, &mut look.sky.fog_end, 100.0..=6000.0, "fog end", " m");
 
                 ui.add_space(4.0);
+                ui.label("the sky is the fog's colour at the horizon, deepening overhead");
                 ui.horizontal(|ui| {
-                    ui.color_edit_button_rgb(&mut look.sky.sky_color);
-                    ui.label("sky");
+                    ui.color_edit_button_rgb(&mut look.sky.zenith_color);
+                    ui.label("overhead");
                     ui.color_edit_button_rgb(&mut look.sky.fog_color);
-                    ui.label("fog");
+                    ui.label("horizon and fog");
                     ui.color_edit_button_rgb(&mut look.sky.ambient_color);
                     ui.label("ambient");
                 });
+                slide(
+                    ui,
+                    &mut look.sky.sky_gradient,
+                    0.1..=3.0,
+                    "haze band (lower is thinner)",
+                    "",
+                );
+                ui.horizontal(|ui| {
+                    ui.color_edit_button_rgb(&mut look.sky.sun_glow_color);
+                    ui.label("sun glow, in the sky and the fog");
+                });
+                slide(ui, &mut look.sky.sun_glow, 0.0..=2.0, "glow strength", "");
+                slide(
+                    ui,
+                    &mut look.sky.sun_glow_exponent,
+                    1.0..=200.0,
+                    "glow tightness",
+                    "",
+                );
 
                 if ui.button("reset section").clicked() {
                     *look.sky = SkyParams::default();

@@ -80,6 +80,48 @@ were sub-pixel there — so the test is the evidence. **`lod_distances` can
 now be pulled in for performance without seams**; not done, as that is a
 quality-preset decision. 122 tests. Next: splat-mapped terrain textures.
 
+**M1 visual debt, the other two — done the same day** (Andrew: procedural
+textures; a gradient sky with matched fog rather than Bevy's atmosphere):
+
+- **`world/ground.rs` + `world/ground.wesl`.** An `ExtendedMaterial` on the
+  standard material. **Bevy 0.20 shaders are WESL, not WGSL**: a `.wgsl`
+  file is handed to the GPU unprocessed, with no imports, so anything that
+  imports `bevy_pbr` must be `.wesl` — `import bevy_pbr::render::...`,
+  `@if(PREPASS_PIPELINE)` in place of `#ifdef`, and
+  `@group(constants::MATERIAL_BIND_GROUP)`. The shader is
+  `embedded_asset!`'d and referenced as
+  `embedded://rustivores/world/ground.wesl`. The default fragment it copies
+  is `bevy_pbr-0.20.1/src/render/pbr.wesl`.
+- Eight 256² layers in one mip-mapped array texture (~100 ms to generate),
+  a 769² `R8Unorm` splat map per island from `surface_at_grid`, four
+  layer samples blended bilinearly per pixel. `GroundParams` (strength,
+  tile size, fade distances) in the panel's Terrain rendering section; 0
+  strength is the old look exactly. Tests: every layer averages to 1, tiles
+  without a seam, the splat map is the heightfield's word, the array has
+  every mip. The forest layer's first pass read as **crazy paving** on
+  screen (30 cm cells with dark gaps) and was redone as soft overlapping
+  leaves — found only by looking.
+- **`world/sky.rs`: the dome.** A 64×32 vertex-coloured sphere, unlit,
+  unfogged, following the camera; colour from `sky_colour`, which adds the
+  sun glow with the same formula Bevy's fog uses, and `fog_glow` sets the
+  fog's `directional_light_color` so the two match (tested). `sky_color` is
+  gone, replaced by `zenith_color`, `sky_gradient` and three sun-glow
+  fields; no saved `settings.ron` existed to break.
+- **Two traps from this.** The dome's first winding was clockwise from
+  inside, so all of it was culled and the screenshot showed the clear
+  colour — which is the fog colour, so it looked plausible. And **`--shot`
+  came out with no trees** because new pipelines compile asynchronously and
+  anything not yet compiled is silently not drawn; `AUTO_SHOT_DELAY` is now
+  4 s. If a shot is missing something with nothing in the log, suspect this.
+- 128 tests, clippy and fmt clean, `--miss-test` and `--regen-test` fine.
+  **The iGPU benchmark has not been re-run** for the textured ground (four
+  array samples per terrain pixel); Andrew said the benchmark is not a
+  priority, but it is the first thing to check if the Intel UHD feels slow.
+
+**Next, Andrew's ask: more creatures** from the two roster pages DESIGN.md
+names under "Species" (TV Tropes' Carnivores characters page and Wikipedia's
+Carnivores: Cityscape).
+
 Before that, **2026-12-07**, a long one. The three minimap loose ends and
 every small item queued behind them landed, plus what Andrew asked for on the
 day:

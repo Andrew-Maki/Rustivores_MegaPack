@@ -2241,6 +2241,22 @@ floor spec with budget to spare.
   (centimetres on a beach, metres on a cliff), lit and coloured as the
   ground above it. A test reads the built meshes along a row and a column
   of the real island at every pair of LODs.
+
+  **All three are done, 2026-12-11**, with Andrew's two choices:
+  - **Ground textures are procedural**, generated at startup like the skins
+    and the audio — nothing downloaded or credited. A detail layer per
+    surface (sand ripples, grass blades, leaf litter, cracked rock, snow,
+    pitted basalt, mud and pebbles, lava crust), splat-mapped by the
+    heightfield's own classification baked into one texel per grid point,
+    so a texture can never disagree with the footsteps or the foliage. Each
+    layer averages to 1 and multiplies the vertex colour, so the island's
+    colour from a distance is unchanged; detail fades out by 260 m.
+  - **The sky is a gradient dome with fog matched to it**, not Bevy's
+    physical atmosphere: the fog colour at the horizon deepening to a zenith
+    blue overhead, and the same glow towards the sun in both the sky and the
+    fog, computed by the fog shader's own formula. The fogged sea at the
+    edge of the world now meets the sky with no line. Nearly free on an
+    integrated GPU.
 - **M2 — Life.** ✅ One species end to end, all of it landed 2026-12-02 and
   2026-12-03: a procedural Allosaurus ✅, wind ✅, perception ✅, utility-scored
   behaviour ✅, local steering over the heightfield ✅ and audio ✅. Each has a
