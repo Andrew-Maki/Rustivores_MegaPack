@@ -1210,13 +1210,31 @@ numbers above in doing so:
   HUD has a crosshair.
 - **Ballistics, as built 2026-12-07.** A round leaves at **760 m/s** from a
   sight **zeroed at 100 m**: true at 100, two centimetres off at 40, a metre
-  low and half a second out at 400. A dart leaves at **90 m/s, zeroed at
-  30 m**: a metre low at 60 m and two-thirds of a second late, which is time
-  for a running Triceratops to be five metres on — so a dart is a close
-  weapon by physics, not only by its range number. Holdover and lead are the
+  low and half a second out at 400. A dart leaves at **120 m/s, zeroed at
+  30 m** (Andrew, 2026-12-11, raised from a first pass of 90 m/s that was
+  "only usable inside ~50 m"): half a metre low at 60 m and half a second
+  late, a metre low at 70, nearly four metres at its 120 m limit — so a dart
+  is still a close weapon by physics, not only by its range number, but a
+  60–70 m shot is a fair one. Holdover and lead are the
   player's; the dev panel prints both for four distances. Nothing is drawn in
   flight. My numbers, from real big-game rifles and gas dart guns, all
   sliders.
+- **A miss shows where it landed, as built 2026-12-11** (Andrew's pick from
+  the open list). With drop and flight time a miss used to leave no mark, so
+  holdover could not be learned by shooting. Now a round that goes into the
+  ground kicks up a **puff of dust tinted from that ground**, lighter than it
+  so it reads, and one that goes into the water throws a **white splash** —
+  a round stops at the water's surface, never the lake bed. A puff lasts
+  1.8 s and is drawn true size within 100 m and larger beyond, so a far miss
+  is still visible. A puff, not a decal: the ground keeps no marks. Sliders
+  for size and seconds.
+- **The gun is on screen, as built 2026-12-11.** Each weapon is a simple
+  model held at the lower right — semi-auto, double rifle, tranquiliser with
+  a dart showing in the breech while loaded. It kicks on a shot, drops and
+  cants for a reload, and bobs with the stride. It is put away while
+  swimming, climbing, stunned or after the hunt ends. Primitive shapes for
+  now; a modelled gun is the visual pass, not a release gate. Offset, recoil
+  and sway are sliders, plus a show/hide box.
 - **Hit regions and the blood trail, as built 2026-12-07.** Five capsules now:
   skull, torso, neck, legs, tail. **The head kills outright** (Andrew's rule,
   unchanged); **the body takes a round**; **a leg or the tail takes half a
@@ -1243,6 +1261,9 @@ numbers above in doing so:
   that does not kill on the spot stocks the island with a predator's meal
   and leads the predator to it, along the same trail the hunter is
   following.
+  **A bleed-out is not announced**, Andrew 2026-12-11: no HUD line and no
+  map mark when a mortally wounded animal dies out of sight — only the kills
+  counter moves. The trail is how the body is found.
 - **Survival is the default hunt until the lodge exists**, so the gunfire rule
   is on show from the first click. `Tab` swaps hunt type during development.
 

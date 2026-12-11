@@ -3,7 +3,41 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-07**, a long one. The three minimap loose ends and
+Last session: **2026-12-11**. Andrew answered three of the open candidates
+and picked two to build:
+
+- **The dart goes 120 m/s** (was 90), still zeroed at 30 m. Half a metre
+  low at 60 m and there in half a second; still a stalking weapon, no longer
+  a punishing one. `WeaponParams::dart_speed`.
+- **A bleed-out is not announced** — no HUD line, no map mark. Only the
+  kills counter moves; the blood trail is how you find the body. Recorded in
+  DESIGN.md.
+- **A puff where a miss lands** (`src/impact.rs`). `fly_rounds` writes
+  `Missed` when a round goes into the ground or the water; `kick_up` spawns
+  a dust puff tinted from the surface it hit (lighter than the ground, so it
+  reads) or a white splash at sea level. It fades over `puff_seconds` (1.8 s)
+  and is drawn at true size within 100 m, larger beyond so a far miss is
+  still visible. `terrain_stops` now stops at the water's surface, not the
+  lake bed. Sliders: puff size and seconds.
+- **The gun on screen** (`src/viewmodel.rs`). A camera child built from
+  primitives for each gun — semi-auto, double rifle, tranquiliser with a
+  dart in the breech while loaded. `hold()` is the pure pose: kick, lowered
+  and canted for a reload, stride bob. Hidden while swimming, climbing,
+  stunned, in noclip, and after the hunt ends; hidden by default under the
+  camera dev views. `ViewmodelParams` in the panel's Player section.
+- **`--miss-test`**: three misses (60 m dirt, a far shot landing ~131 m,
+  the sea), each photographed, plus the reload pose; checks every puff is
+  where the round went and that they clear. Screenshots
+  `miss.png`, `miss_far.png`, `splash.png`, `reload.png`.
+- New `weapons::Shooting` system set, so the impact and viewmodel systems
+  run after a shot is resolved.
+
+**Pick up here.** 118 tests, clippy and fmt clean, `--miss-test`,
+`--shoot-test`, `--track-test`, `--session-test`, `--climb-test` pass;
+the iGPU benchmark still holds a 30 fps average. Committed locally, **not
+pushed** — ask Andrew. Left open: the trophy count feeding an armoury (M5).
+
+Before that, **2026-12-07**, a long one. The three minimap loose ends and
 every small item queued behind them landed, plus what Andrew asked for on the
 day:
 
@@ -82,8 +116,9 @@ day:
     `userdata/screenshots/track.png`), body shot, a mortal wound bleeding out,
     and an unfed Allosaurus following the blood 67 m to the body.
 
-**Pick up here.** Nothing Andrew asked for is outstanding; 111 tests, every
-self-test passes, all pushed. Candidates, none chosen by Andrew yet:
+**Picked up from there (2026-12-07).** Items 1–4 below were settled or built on
+2026-12-11, item 5 re-run. Nothing Andrew asked for was outstanding; 111 tests, every
+self-test passed, all pushed. Candidates, none chosen by Andrew yet:
 
 1. **A puff of dirt where a miss lands.** With drop and travel time, a miss
    leaves no mark, so holdover cannot be learned by shooting. Readability.
@@ -254,7 +289,8 @@ Local commits on `main`:
 | `87bee27` | Boulders are cover as drawn; ferns hide a crouched hunter |
 | `dd3e66a` | Hit regions and a blood trail; `--track-test` |
 | `e18b360` | Ballistics: rounds fall and take time from a zeroed sight |
-| *(next)* | Bleeding out past 75%, and hungry predators following blood |
+| `50f6b22` | Bleeding out past 75%, and hungry predators following blood |
+| *(next)* | A puff where a miss lands, the gun on screen, a 120 m/s dart; `--miss-test` |
 
 `git remote` is set to
 `https://github.com/Andrew-Maki/Rustivores_MegaPack.git` and the repo is
@@ -297,7 +333,9 @@ of which the distance transform is a measured 11.8 ms. The recorded figure was
 than the difference, so do not read a regression into it without measuring
 repeatedly; see the DisplayLink note above for the state this machine is in.
 Rebuilds of our own code take ~15 s; Bevy itself is cached. `cargo test` runs
-**111** tests as of the end of 2026-12-07 — the newest on teeth and gape, a
+**118** tests as of 2026-12-11 (111 at the end of 2026-12-07) — the newest on
+the puff and splash, a round stopping at the water's surface, and the gun's
+pose; before them, on teeth and gape, a
 wading predator taking the lake and never the sea, the skin texture and the
 carnivore's stripe, a climb being heard, trees, boulders and ferns hiding the
 hunter, what each hunt's HUD shows, `Tab`'s cycle, where a round goes in,
@@ -361,6 +399,7 @@ cargo run -- --lake-test       # seed 2: an Allosaurus swims the lake after you,
 cargo run -- --shoot-test      # every weapon rule in turn; add --bare to see the bodies
 cargo run -- --track-test      # tail shot, trail, body shot, a bleed-out, a predator on the blood
 cargo run -- --session-test    # every ending: cleared, quarry rules, the sea, extraction
+cargo run -- --miss-test       # misses into dirt, far dirt and the sea leave a puff; the reload pose
 cargo run -- --lava-test       # stand in the crater: lava kills and ends the hunt
 cargo run -- --hunt trophy     # start with the tranquiliser rather than a rifle
 cargo run -- --hunt any        # a trophy hunt for "any animal": whole roster on the HUD
@@ -519,6 +558,8 @@ src/
   map.rs               corner minimap, the whole-island view, the radar assist
   session.rs           the hunt: obelisk and ship, endings, quarry, the sea
   weapons.rs           rifles, the tranquiliser, hit-testing, gunfire
+  impact.rs            the puff of dirt or splash where a miss lands
+  viewmodel.rs         the gun held on screen: kick, reload, sway
   audio/
     mod.rs             the mix; wind muffles everything and makes no sound,
                        the player's footfalls, the animals' feet and voices
@@ -899,9 +940,10 @@ as built". What matters for picking it up:
   `fly_rounds` steps it under gravity each frame and resolves the hit. Aim
   with `weapons::launch` / `holdover`. `--shoot-test` now holds over and
   leads like a hunter, and counts darts *landed*.
-- **Not built:** the trophy count feeding an armoury (M5); a dart or gun
-  model on screen; any impact effect for a miss (a puff of dirt would teach
-  holdover).
+- **Misses and the gun, 2026-12-11:** `Missed` → `impact::kick_up` (dust
+  or splash, `Kick::at`); `viewmodel.rs` holds the gun on the camera, pose
+  from the pure `hold()`. Both order after `weapons::Shooting`. `--miss-test`.
+- **Not built:** the trophy count feeding an armoury (M5).
 
 ### The session loop
 

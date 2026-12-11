@@ -39,7 +39,7 @@ use crate::player::{Player, PlayerParams, PlayerVitals};
 use crate::world::WorldRebuild;
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::GrassParams;
-use crate::world::heightfield::{Heightfield, TerrainParams, WORLD_SIZE};
+use crate::world::heightfield::{Heightfield, SEA_LEVEL, TerrainParams, WORLD_SIZE};
 use crate::world::sky::SkyParams;
 use crate::world::wind::{Wind, heading_vector};
 
@@ -1022,6 +1022,223 @@ fn track_test(
     }
 }
 
+/// `--miss-test`: a miss leaves a mark. A rifle round into open ground near
+/// and far kicks up a puff of dirt where it struck, one into the sea throws
+/// up a splash, and all of them are gone a couple of seconds later. Each is
+/// photographed — `miss.png`, `miss_far.png`, `splash.png` — because whether
+/// a puff can be *seen* is the only thing it is for, and no log can say that.
+/// The gun in hand is in every one of them, and a last photograph,
+/// `reload.png`, catches it lowered for a reload.
+#[derive(Resource, Default)]
+struct MissTest {
+    /// Which of [`MISS_SHOTS`] is in the air, or `MISS_SHOTS.len()` once
+    /// every one has been judged.
+    shot: usize,
+    step: u8,
+    started: f32,
+    aimed: Vec3,
+    failures: Vec<String>,
+}
+
+/// The shots: a name for the photograph, and how far off to aim at the
+/// ground (none: into the sea).
+const MISS_SHOTS: [(&str, Option<f32>); 3] = [
+    ("miss", Some(60.0)),
+    ("miss_far", Some(250.0)),
+    ("splash", None),
+];
+
+/// The puffs on screen.
+type MissPuffs<'w, 's> =
+    Query<'w, 's, (&'static GlobalTransform, &'static crate::impact::Puff), Without<Player>>;
+
+/// Where the hunter's line of sight from `eye`, looking a little down along
+/// some bearing, meets open ground nearest `distance` off — visible by
+/// construction. The island is ridged enough that a point simply 60 m away
+/// is as often a cliff face or behind a crest as it is ground in view.
+fn ground_in_view(field: &Heightfield, eye: Vec3, distance: f32) -> Option<Vec3> {
+    (0..48)
+        .flat_map(|i| [0.5f32, 1.0, 2.0, 3.0, 6.0, 10.0].map(|down| (i as f32 * 7.5, down)))
+        .filter_map(|(bearing, down)| {
+            let flat = crate::world::wind::compass_heading(bearing);
+            let (sin, cos) = (-down).to_radians().sin_cos();
+            let dir = Vec3::new(flat.x * cos, sin, flat.y * cos);
+            let reach = distance * 2.0;
+            let stop = crate::weapons::terrain_stops(field, eye, dir, reach);
+            let point = eye + dir * stop;
+            (stop < reach && point.y > SEA_LEVEL + 1.0).then_some((point, stop))
+        })
+        .min_by(|a, b| (a.1 - distance).abs().total_cmp(&(b.1 - distance).abs()))
+        .map(|(point, _)| point)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test places the hunter, fires, reads the puffs and photographs them"
+)]
+fn miss_test(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    drop_zone: Res<crate::world::terrain::DropZone>,
+    weapon_params: Res<crate::weapons::WeaponParams>,
+    mut state: ResMut<MissTest>,
+    mut fire: MessageWriter<crate::weapons::Fire>,
+    mut exit: MessageWriter<AppExit>,
+    puffs: MissPuffs,
+    player: Single<(&mut Transform, &mut Player)>,
+    mut armoury: ResMut<crate::weapons::Armoury>,
+) {
+    let now = time.elapsed_secs();
+    if now < 3.0 {
+        return;
+    }
+    let (mut hunter, mut hunter_state) = player.into_inner();
+    let elapsed = now - state.started;
+
+    if state.shot >= MISS_SHOTS.len() {
+        // While they clear: back on foot, reloading, so the gun lowered
+        // for a reload is photographed too — `reload.png`.
+        if state.step == 0 {
+            let here = drop_zone.0.xz();
+            hunter_state.noclip = false;
+            hunter.translation = Vec3::new(here.x, field.height_at(here.x, here.y) + 1.75, here.y);
+            armoury.reloading_for = 3.0;
+            state.step = 1;
+            state.started = now;
+            return;
+        }
+        if state.step == 1 {
+            if elapsed >= 0.8 {
+                commands
+                    .spawn(Screenshot::primary_window())
+                    .observe(save_to_disk(format!("{SHOT_DIR}/reload.png")));
+                info!("--miss-test: the reload photographed to {SHOT_DIR}/reload.png");
+                state.step = 2;
+            }
+            return;
+        }
+        // And gone again, every one.
+        if state.step == 2 {
+            if elapsed < weapon_params.puff_seconds + 1.0 {
+                return;
+            }
+            let left = puffs.iter().count();
+            info!(
+                "--miss-test: {} — {left} puffs left after {elapsed:.1} s",
+                if left == 0 { "PASS" } else { "FAIL" },
+            );
+            if left > 0 {
+                state.failures.push("puffs that never cleared".into());
+            }
+            if state.failures.is_empty() {
+                info!("--miss-test: PASS — a miss shows where it landed.");
+            } else {
+                warn!("--miss-test: FAIL — {}", state.failures.join(", "));
+            }
+            state.step = 3;
+            exit.write(AppExit::Success);
+        }
+        return;
+    }
+    let (name, distance) = MISS_SHOTS[state.shot];
+    let next = |state: &mut MissTest| {
+        state.shot += 1;
+        state.step = 0;
+        state.started = now;
+    };
+
+    match state.step {
+        // Stand and fire.
+        0 => {
+            let (eye, point) = match distance {
+                // On foot at the drop zone.
+                Some(distance) => {
+                    let here = drop_zone.0.xz();
+                    let eye = Vec3::new(here.x, field.height_at(here.x, here.y) + 1.75, here.y);
+                    let Some(point) = ground_in_view(&field, eye, distance) else {
+                        state
+                            .failures
+                            .push(format!("no open ground in sight {distance:.0} m off"));
+                        next(&mut state);
+                        return;
+                    };
+                    hunter_state.noclip = false;
+                    (eye, point)
+                }
+                // Hovering above the sea, well off the island.
+                None => {
+                    let corner = crate::world::heightfield::WORLD_MIN + 60.0;
+                    hunter_state.noclip = true;
+                    (
+                        Vec3::new(corner, SEA_LEVEL + 6.0, corner),
+                        Vec3::new(corner + 35.0, SEA_LEVEL, corner + 35.0),
+                    )
+                }
+            };
+            hunter.translation = eye;
+            hunter.look_at(point, Vec3::Y);
+            fire.write(crate::weapons::Fire {
+                from: eye,
+                dir: (point - eye).normalize_or_zero(),
+            });
+            state.aimed = point;
+            state.step = 1;
+            state.started = now;
+            info!(
+                "--miss-test: {name} — a rifle round into the {} {:.0} m off",
+                if distance.is_some() { "ground" } else { "sea" },
+                point.distance(eye),
+            );
+        }
+        // Wait for the puff, judge it, and photograph it near its fullest.
+        1 => {
+            let splash = distance.is_none();
+            let Some((off, puff)) = puffs
+                .iter()
+                .map(|(at, puff)| (at.translation().distance(state.aimed), puff))
+                .min_by(|a, b| a.0.total_cmp(&b.0))
+            else {
+                if elapsed > 3.0 {
+                    state.failures.push(format!("no puff for {name}"));
+                    next(&mut state);
+                }
+                return;
+            };
+            if puff.age < 0.4 {
+                return;
+            }
+            // The flight steps half a metre at a time; at a grazing angle
+            // that is a couple of metres along the ground.
+            let pass = off < 4.0 && puff.splash == splash;
+            info!(
+                "--miss-test: {name} — {} — a {} {off:.1} m from where it was aimed",
+                if pass { "PASS" } else { "FAIL" },
+                if puff.splash {
+                    "splash"
+                } else {
+                    "puff of dirt"
+                },
+            );
+            if !pass {
+                state.failures.push(name.into());
+            }
+            std::fs::create_dir_all(SHOT_DIR).ok();
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(format!("{SHOT_DIR}/{name}.png")));
+            info!("--miss-test: photographed to {SHOT_DIR}/{name}.png");
+            state.step = 2;
+            state.started = now;
+        }
+        _ => {
+            if elapsed >= SHOT_WRITE_GRACE {
+                next(&mut state);
+            }
+        }
+    }
+}
+
 /// `--session-test`: every way a hunt ends, and the quarry rules.
 ///
 /// 1. **Hunt and survive** ends when the last predator is down.
@@ -1072,6 +1289,7 @@ pub fn is_automated() -> bool {
         "--lake-test",
         "--shoot-test",
         "--track-test",
+        "--miss-test",
         "--session-test",
     ]
     .iter()
@@ -1132,7 +1350,7 @@ pub fn forced_wind_bearing() -> Option<f32> {
     }
 }
 
-fn has_flag(name: &str) -> bool {
+pub fn has_flag(name: &str) -> bool {
     std::env::args().any(|arg| arg == name)
 }
 
@@ -1613,6 +1831,15 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<TrackTest>()
             .add_systems(Update, track_test.after(crate::creatures::Deciding));
+        }
+        if has("--miss-test") {
+            // Nothing alive to hit by accident.
+            app.insert_resource(CreatureParams {
+                roster: Vec::new(),
+                enabled: false,
+            })
+            .init_resource::<MissTest>()
+            .add_systems(Update, miss_test.after(crate::weapons::Shooting));
         }
         if has("--shoot-test") {
             app.insert_resource(CreatureParams {
@@ -3284,8 +3511,8 @@ fn shoot_test(
         };
         // Held over for the drop and led for the flight, as a hunter would:
         // since 2026-12-07 a round falls and takes time, and a dart at sixty
-        // metres lands a metre low and two-thirds of a second late — time
-        // enough for a running Triceratops to be five metres on.
+        // metres lands half a metre low and half a second late — time enough
+        // for a running Triceratops to be four metres on.
         let gun = weapon_params.gun(hunt.weapon());
         let flight = point.distance(from) / gun.speed.max(1.0);
         let point = point + moving * flight;
@@ -3297,7 +3524,7 @@ fn shoot_test(
     // Fire at the target, on a cadence, while it lives — and only until the
     // two darts a large animal needs have *landed*, so the test sees the
     // capture rule and not the effect of emptying the gun into it. Landed,
-    // not fired: since darts fly at 90 m/s, one aimed at a running animal can
+    // not fired: since darts fly at 120 m/s, one aimed at a running animal can
     // fall behind it.
     let head = state.phase == 3;
     let cadence = match state.phase {
@@ -3421,7 +3648,7 @@ fn shoot_test(
                 place(&mut animals, trike, anchor, Vec2::new(25.0, -30.0));
                 // Facing away, unaware: a Triceratops that sees the hunter is
                 // already running at eight metres a second, and since darts
-                // fly at 90 m/s that is a marksmanship test, not a capture
+                // fly at 120 m/s that is a marksmanship test, not a capture
                 // test. The pair goes before the first lands.
                 if let Ok((.., Some(mut creature), _)) = animals.get_mut(trike) {
                     let away = Vec2::new(25.0, -30.0).normalize();

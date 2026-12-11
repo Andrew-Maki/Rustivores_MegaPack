@@ -38,7 +38,7 @@ use crate::creatures::{Body, Creature, Health, LETHAL_ROUND, Species, larger_tha
 use crate::perception::Senses;
 use crate::player::{Player, UiFocus};
 use crate::util::{hash3, unit};
-use crate::world::heightfield::Heightfield;
+use crate::world::heightfield::{Heightfield, SEA_LEVEL};
 use crate::world::wind::heading_vector;
 
 /// Which hunt this is, which decides the weapon.
@@ -215,12 +215,24 @@ pub struct WeaponParams {
     /// and a moving animal needs lead.
     pub rifle_speed: f32,
     pub rifle_zero: f32,
-    /// A dart is slow: a gas-powered tranquiliser throws one at under
-    /// 100 m/s. Zeroed close, it is two metres low at its full range, which
-    /// is the ballistic half of why a trophy hunt is a stalk.
+    /// A dart is slow next to a rifle round. Andrew, 2026-12-11, chose
+    /// **120 m/s** over the first pass's 90: half a metre low and half a
+    /// second out at 60 m, usable to about 70 m, and still nearly four metres
+    /// low at its full range — which is the ballistic half of why a trophy
+    /// hunt is a stalk.
     pub dart_speed: f32,
     pub dart_zero: f32,
     pub gravity: f32,
+
+    // --- Where a miss lands ---
+    /// How big the puff of dirt (or the splash) a miss throws up is, as a
+    /// multiple of the default — about three metres of cloud at 1.4, and
+    /// drawn larger beyond 100 m ([`crate::impact::puff_scale`]). Big enough
+    /// to see at rifle range, which is the whole point: a miss you cannot see
+    /// teaches nothing about holdover.
+    pub puff_size: f32,
+    /// How long it hangs before it is gone.
+    pub puff_seconds: f32,
 }
 
 impl Default for WeaponParams {
@@ -250,9 +262,11 @@ impl Default for WeaponParams {
             bleed_out_seconds: 120.0,
             rifle_speed: 760.0,
             rifle_zero: 100.0,
-            dart_speed: 90.0,
+            dart_speed: 120.0,
             dart_zero: 30.0,
             gravity: 9.81,
+            puff_size: 1.4,
+            puff_seconds: 1.8,
         }
     }
 }
@@ -427,13 +441,15 @@ pub fn ray_hits_capsule(
     (miss <= radius).then(|| (s * range - (radius * radius - miss * miss).sqrt()).max(0.0))
 }
 
-/// How far a ray goes before the ground stops it.
+/// How far a ray goes before the ground or the water stops it. Every lake is
+/// at sea level, so one surface covers them all: a round aimed at a wading
+/// animal's legs goes into the lake, as it would.
 pub fn terrain_stops(field: &Heightfield, origin: Vec3, dir: Vec3, range: f32) -> f32 {
     let step = 0.5;
     let mut travelled = step;
     while travelled <= range {
         let at = origin + dir * travelled;
-        if at.y < field.height_at(at.x, at.z) {
+        if at.y < field.height_at(at.x, at.z).max(SEA_LEVEL) {
             return travelled;
         }
         travelled += step;
@@ -563,11 +579,17 @@ impl Plugin for WeaponsPlugin {
             Update,
             (pull_trigger, fire_rounds, fly_rounds, take_effect)
                 .chain()
+                .in_set(Shooting)
                 .after(crate::perception::Sensing)
                 .before(crate::creatures::Deciding),
         );
     }
 }
+
+/// The trigger, the flight and the darts taking effect: what reads a shot's
+/// results — the puff a miss kicks up, the gun's recoil — runs after it.
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Shooting;
 
 /// The mouse. Left button fires, one round per click; `R` reloads early;
 /// `Tab` swaps hunt type, for development only, until the lodge chooses it.
@@ -742,6 +764,7 @@ fn fly_rounds(
     mut armoury: ResMut<Armoury>,
     mut in_flight: ResMut<InFlight>,
     mut animals: Targets,
+    mut missed: MessageWriter<crate::impact::Missed>,
 ) {
     let dt = time.delta_secs();
     let gravity = Vec3::NEG_Y * params.gravity;
@@ -781,16 +804,33 @@ fn fly_rounds(
             round.travelled += length;
             round.at = end;
             if ground < length || round.travelled >= round.range {
+                let into_ground = ground < length;
+                let stopped = if into_ground {
+                    start + dir * ground
+                } else {
+                    end
+                };
                 info!(
                     "Missed: the {} {} {:.0} m out",
                     round.weapon.name(),
-                    if ground < length {
-                        "went into the ground"
-                    } else {
+                    if !into_ground {
                         "ran out of range"
+                    } else if field.height_at(stopped.x, stopped.z) <= SEA_LEVEL {
+                        "went into the water"
+                    } else {
+                        "went into the ground"
                     },
-                    round.travelled,
+                    stopped.distance(round.from),
                 );
+                // Where it struck is what the hunter needs to see, to hold
+                // differently next time. A round that ran out of range in
+                // the air has nowhere to show.
+                if into_ground {
+                    missed.write(crate::impact::Missed {
+                        at: stopped,
+                        from: round.from,
+                    });
+                }
                 armoury.last_result = Some(("missed".into(), 0.0));
             } else {
                 in_flight.0.push(round);
@@ -1153,15 +1193,24 @@ mod tests {
         );
         let (dart_far, dart_flight) = height_at(dart, g, dart.range);
         assert!(
-            dart_far < -4.0,
+            dart_far < -3.0,
             "a dart at {} m is only {dart_far:.1} m low",
             dart.range
         );
         assert!(
-            dart_flight > 1.2,
+            dart_flight > 0.9,
             "a dart takes {dart_flight:.2} s to {} m",
             dart.range
         );
+        // Andrew, 2026-12-11: a faster dart, usable out to about 70 m. At
+        // 60 m it is under a metre low and well under a second out — a shot a
+        // hunter can make by holding on the back.
+        let (dart_60, dart_60_flight) = height_at(dart, g, 60.0);
+        assert!(
+            (-0.8..-0.3).contains(&dart_60),
+            "a 60 m dart is {dart_60:.2} m off"
+        );
+        assert!(dart_60_flight < 0.6, "{dart_60_flight:.2} s to 60 m");
 
         // And the holdover a hunter — or a self-test — would use agrees with
         // the flight, within a few centimetres.
@@ -1173,6 +1222,25 @@ mod tests {
                 "at {distance} m it flies {flown:.2} m off and the holdover says {held:.2}"
             );
         }
+    }
+
+    /// A round stops at the water, not the seabed under it — so a miss over
+    /// the sea or a lake splashes where it was seen to land, rather than
+    /// vanishing and kicking up dust from the bottom.
+    #[test]
+    fn a_round_stops_at_the_water_surface() {
+        let field = Heightfield::generate(&crate::world::heightfield::TerrainParams::default());
+        let corner = crate::world::heightfield::WORLD_MIN + 30.0;
+        assert!(
+            field.height_at(corner, corner) < SEA_LEVEL - 2.0,
+            "the corner should be open sea"
+        );
+        let from = Vec3::new(corner, SEA_LEVEL + 10.0, corner);
+        let stopped = terrain_stops(&field, from, Vec3::NEG_Y, 100.0);
+        assert!(
+            (stopped - 10.0).abs() <= 0.5,
+            "straight down from 10 m, stopped after {stopped} m"
+        );
     }
 
     /// `Tab` visits all three hunts and comes back: survival, a named trophy

@@ -8,6 +8,7 @@ mod creatures;
 mod devpanel;
 mod devtools;
 mod hud;
+mod impact;
 mod map;
 mod perception;
 mod player;
@@ -15,6 +16,7 @@ mod session;
 mod settings;
 mod tracking;
 mod util;
+mod viewmodel;
 mod weapons;
 mod world;
 
@@ -88,6 +90,8 @@ fn main() {
             creatures::CreaturesPlugin,
             perception::PerceptionPlugin,
             weapons::WeaponsPlugin,
+            impact::ImpactPlugin,
+            viewmodel::ViewmodelPlugin,
             tracking::TrackingPlugin,
             session::SessionPlugin,
             audio::GameAudioPlugin,

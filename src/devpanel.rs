@@ -64,6 +64,8 @@ struct PlayerPanel<'w> {
     /// The minimap and the radar assist. Here rather than its own parameter
     /// because `panel_ui` is at the ceiling, and the radar is the player's.
     map: ResMut<'w, crate::map::MapParams>,
+    /// The gun on screen: presentation, and the player's.
+    viewmodel: ResMut<'w, crate::viewmodel::ViewmodelParams>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -2129,6 +2131,20 @@ fn panel_ui(
                 slide(ui, &mut arms.dart_speed, 20.0..=400.0, "dart speed", " m/s");
                 slide(ui, &mut arms.dart_zero, 0.0..=120.0, "dart zeroed at", " m");
                 slide(ui, &mut arms.gravity, 0.0..=20.0, "gravity", " m/s²");
+                slide(
+                    ui,
+                    &mut arms.puff_size,
+                    0.1..=4.0,
+                    "a miss kicks up a puff of",
+                    "× size",
+                );
+                slide(
+                    ui,
+                    &mut arms.puff_seconds,
+                    0.2..=6.0,
+                    "which hangs for",
+                    " s",
+                );
                 for (weapon, distance) in [
                     (crate::weapons::Weapon::SemiAuto, 200.0),
                     (crate::weapons::Weapon::SemiAuto, 400.0),
@@ -2143,6 +2159,14 @@ fn panel_ui(
                         distance / gun.speed.max(1.0),
                     ));
                 }
+                ui.label("the gun in hand: drawn only, the shot still leaves from the eye.");
+                let held = &mut *movement.viewmodel;
+                ui.checkbox(&mut held.shown, "show the gun");
+                slide(ui, &mut held.offset.x, -0.5..=0.5, "held right", " m");
+                slide(ui, &mut held.offset.y, -0.5..=0.2, "held up", " m");
+                slide(ui, &mut held.offset.z, -0.8..=0.0, "held forward", " m");
+                slide(ui, &mut held.recoil, 0.0..=3.0, "recoil", "×");
+                slide(ui, &mut held.sway, 0.0..=3.0, "stride sway", "×");
 
                 ui.add_space(4.0);
                 ui.label(
