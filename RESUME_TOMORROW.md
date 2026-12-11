@@ -66,6 +66,20 @@ visual debt** (LOD cracks, splat-mapped terrain textures, sky and fog), then
 M4's compound, whose answers are in DESIGN.md under the islands. Not pushed
 — ask Andrew.
 
+**M1 visual debt, first item: the LOD cracks are closed.** Skirts, not
+stitching: `terrain::skirt_depth` measures, per chunk, the widest gap any
+two of its four LODs can open along its edges, and `build_chunk_mesh`
+hangs a strip that deep from every edge, both windings, coloured and lit
+as the ground. Stitching would have meant meshes per neighbour-LOD
+combination; a skirt is 4 × 33 vertices and indifferent to its neighbour.
+`a_skirt_closes_every_crack_between_lods` reads the real meshes (a row and
+a column through the island, every pair of LODs) and fails at a 0.41 m
+crack with the skirt cut to its margin. Before/after at `--quality low
+--view-volcano` showed no visible difference at that vantage — the cracks
+were sub-pixel there — so the test is the evidence. **`lod_distances` can
+now be pulled in for performance without seams**; not done, as that is a
+quality-preset decision. 122 tests. Next: splat-mapped terrain textures.
+
 Before that, **2026-12-07**, a long one. The three minimap loose ends and
 every small item queued behind them landed, plus what Andrew asked for on the
 day:

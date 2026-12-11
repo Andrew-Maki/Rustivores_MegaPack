@@ -2234,9 +2234,13 @@ the result is indistinguishable from having scattered the island.
   araucaria / fern undergrowth / boulders, and a volcano or a lake. Clears the
 floor spec with budget to spare.
   Still outstanding before M1 is visually finished: splat-mapped PBR terrain
-  textures in place of vertex colour, atmospheric scattering in place of the
-  flat sky and linear fog, and skirts or stitching to close the hairline
-  cracks between terrain LOD levels.
+  textures in place of vertex colour, and atmospheric scattering in place of
+  the flat sky and linear fog. **The hairline cracks between terrain LOD
+  levels are closed** (2026-12-11): every chunk hangs a skirt round its edge,
+  sized per chunk to the widest crack any two of its LODs can open there
+  (centimetres on a beach, metres on a cliff), lit and coloured as the
+  ground above it. A test reads the built meshes along a row and a column
+  of the real island at every pair of LODs.
 - **M2 — Life.** ✅ One species end to end, all of it landed 2026-12-02 and
   2026-12-03: a procedural Allosaurus ✅, wind ✅, perception ✅, utility-scored
   behaviour ✅, local steering over the heightfield ✅ and audio ✅. Each has a
