@@ -256,6 +256,17 @@ impl Plugin for ProfilePlugin {
                 Err(err) => error!("--trophy-shot: could not write a sample profile: {err}"),
             }
         }
+        // `--perks-shot` the same, for a hunter with five trophies: three
+        // perks held, the fourth two away.
+        if store == Store::Nowhere && crate::devtools::has_flag("--perks-shot") {
+            let mut sample = sample_profile();
+            sample.trophies.truncate(5);
+            let at = std::env::temp_dir().join("rustivores-perks-shot.ron");
+            match sample.write(&at) {
+                Ok(()) => store = Store::File(at),
+                Err(err) => error!("--perks-shot: could not write a sample profile: {err}"),
+            }
+        }
         // `--profiles-shot` photographs three sample hunters, in a store of
         // its own under the system's temp — or in `--profiles-dir`, seeded
         // only if it holds no hunters yet (never written over).

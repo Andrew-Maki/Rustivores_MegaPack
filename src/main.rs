@@ -3,6 +3,7 @@
 //! Milestone M1: a procedurally generated island you can walk around, with a
 //! live tuning panel on `F1`.
 
+mod aim;
 mod arrows;
 mod audio;
 mod creatures;
@@ -15,6 +16,7 @@ mod hunters;
 mod impact;
 mod map;
 mod perception;
+mod perks;
 mod player;
 mod profile;
 mod progression;
@@ -109,6 +111,9 @@ fn main() -> AppExit {
         // M5: the trophies kept between sessions, and the screen before
         // landing that shows them.
         .add_plugins((profile::ProfilePlugin, hub::HubPlugin))
+        // Perks by trophy count, and the aim sway one of them steadies.
+        // After the profile, whose path `--perks-shot` may set.
+        .add_plugins((perks::PerksPlugin, aim::AimPlugin))
         // Returned, so a self-test that writes a failing AppExit fails the
         // process too, and a script can tell.
         .run()

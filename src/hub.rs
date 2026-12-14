@@ -94,17 +94,22 @@ pub fn enabled() -> bool {
 }
 
 /// The rule: `--no-hub` never; `--hub`, `--hub-shot`, `--trophy-shot` and
-/// `--profiles-shot` always; otherwise only a **bare launch**, with nothing on
-/// the command line but a `--profile` or a `--profiles-dir`. Every existing
-/// flag is a dev view, a self-test or a choice the hub would make (`--hunt`,
-/// `--rifle`, `--seed`, `--island`), and each of them keeps the behaviour it
-/// had before the hub.
+/// `--profiles-shot` and `--perks-shot` always; otherwise only a **bare launch**,
+/// with nothing on the command line but a `--profile` or a `--profiles-dir`.
+/// Every existing flag is a dev view, a self-test or a choice the hub would
+/// make (`--hunt`, `--rifle`, `--seed`, `--island`), and each of them keeps the
+/// behaviour it had before the hub.
 pub fn wanted(args: &[String]) -> bool {
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     if has("--no-hub") {
         return false;
     }
-    if has("--hub") || has("--hub-shot") || has("--trophy-shot") || has("--profiles-shot") {
+    if has("--hub")
+        || has("--hub-shot")
+        || has("--trophy-shot")
+        || has("--profiles-shot")
+        || has("--perks-shot")
+    {
         return true;
     }
     let mut rest = args.iter();
@@ -654,6 +659,8 @@ impl Plugin for HubPlugin {
             Some(Shot::hub())
         } else if crate::devtools::has_flag("--trophy-shot") {
             Some(Shot::trophies())
+        } else if crate::devtools::has_flag("--perks-shot") {
+            Some(Shot::perks())
         } else {
             None
         };
@@ -1476,6 +1483,7 @@ struct MenuInputs<'w> {
     params: Res<'w, HubParams>,
     hunters: Res<'w, Hunters>,
     hunters_page: Res<'w, hunters_page::HuntersPage>,
+    perks: Res<'w, crate::perks::PerkParams>,
 }
 
 impl MenuInputs<'_> {
@@ -1487,6 +1495,7 @@ impl MenuInputs<'_> {
             || self.params.is_changed()
             || self.hunters.is_changed()
             || self.hunters_page.is_changed()
+            || self.perks.is_changed()
     }
 
     /// What the menu shows of the settings. Compared rather than
@@ -1552,7 +1561,10 @@ fn draw_the_menu(
                 font,
             );
             match hub.page {
-                Page::Hunt => hunt_page(root, hub, inputs.profile.trophies.len(), font),
+                Page::Hunt => {
+                    hunt_page(root, hub, inputs.profile.trophies.len(), font);
+                    perks_card(root, inputs.profile.trophies.len(), &inputs.perks, font);
+                }
                 Page::Trophies => trophy_page(
                     root,
                     hub,
@@ -1910,6 +1922,75 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: 
     });
 }
 
+/// The hunter's perks, under the hunt page: the four, the held ones lit,
+/// what they do, and how far off the next is. Its own card so it stays out of
+/// the rows above (`crate::perks`).
+fn perks_card(
+    root: &mut ChildSpawnerCommands,
+    trophies: usize,
+    params: &crate::perks::PerkParams,
+    font: f32,
+) {
+    use crate::perks::{Perk, active, hub_lines, unlocks_at};
+    let held = active(trophies, params);
+    let (effects, next) = hub_lines(trophies, params);
+    root.spawn((
+        Node {
+            flex_direction: FlexDirection::Column,
+            row_gap: Val::Px(10.0),
+            padding: UiRect::axes(Val::Px(22.0), Val::Px(14.0)),
+            border_radius: BorderRadius::all(Val::Px(8.0)),
+            align_self: AlignSelf::FlexStart,
+            ..default()
+        },
+        BackgroundColor(Color::srgba(1.0, 1.0, 1.0, 0.05)),
+    ))
+    .with_children(|card| {
+        card.spawn(Node {
+            flex_direction: FlexDirection::Row,
+            flex_wrap: FlexWrap::Wrap,
+            align_items: AlignItems::Center,
+            column_gap: Val::Px(8.0),
+            row_gap: Val::Px(8.0),
+            ..default()
+        })
+        .with_children(|row| {
+            row.spawn(Node {
+                width: Val::Px(font * 5.0),
+                ..default()
+            })
+            .with_children(|it| text(it, "Perks", font, LIGHT));
+            for perk in Perk::ALL {
+                if held.has(perk) {
+                    badge(row, perk.name(), font * 0.85);
+                } else {
+                    let at = unlocks_at(params.terms(perk));
+                    row.spawn((
+                        Node {
+                            padding: UiRect::axes(Val::Px(font * 0.6), Val::Px(font * 0.3)),
+                            border_radius: BorderRadius::all(Val::Px(5.0)),
+                            ..default()
+                        },
+                        BackgroundColor(CHIP),
+                    ))
+                    .with_children(|it| {
+                        text(it, &format!("{}  at {at}", perk.name()), font * 0.85, DIM)
+                    });
+                }
+            }
+        });
+        let said = if effects.is_empty() {
+            "Permanent, and earned by trophies taken: a new hunter has none.".to_string()
+        } else {
+            effects.join("\n")
+        };
+        text(card, &said, font * 0.8, DIM);
+        if let Some(next) = next {
+            text(card, &next, font * 0.85, AMBER);
+        }
+    });
+}
+
 fn trophy_page(
     root: &mut ChildSpawnerCommands,
     hub: &Hub,
@@ -2248,6 +2329,24 @@ impl Shot {
         }
     }
 
+    /// `--perks-shot`: the hunt page for a hunter with five trophies (the
+    /// sample profile `crate::perks` writes), then a named hunt chosen.
+    fn perks() -> Self {
+        Self {
+            steps: vec![
+                Step::Wait(4.0),
+                Step::Photograph("perks"),
+                Step::Choose(HuntChoice::Named, Some("Triceratops")),
+                Step::Wait(1.0),
+                Step::Photograph("perks-named"),
+                Step::Wait(1.5),
+                Step::Exit,
+            ],
+            at: 0,
+            next_at: 0.0,
+        }
+    }
+
     fn trophies() -> Self {
         Self {
             steps: vec![
@@ -2362,6 +2461,7 @@ mod tests {
         assert!(wanted(&args(&["--profiles-shot"])));
         assert!(wanted(&args(&["--profiles-dir", "somewhere"])));
         assert!(!wanted(&args(&["--profiles-dir", "somewhere", "--shot"])));
+        assert!(wanted(&args(&["--perks-shot"])));
         assert!(!wanted(&args(&["--no-hub"])));
         assert!(!wanted(&args(&["--hub", "--no-hub"])));
     }

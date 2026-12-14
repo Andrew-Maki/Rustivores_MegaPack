@@ -708,6 +708,7 @@ fn play_footsteps(
     terrain: Res<TerrainParams>,
     wind_params: Res<WindParams>,
     signals: Res<HunterSignals>,
+    perks: Res<crate::perks::ActivePerks>,
     player: Option<Single<(&Transform, &Player)>>,
 ) {
     let Some(player) = player else {
@@ -753,8 +754,14 @@ fn play_footsteps(
     // in a gale the player hears their own feet about as well as the animals
     // do — which is to say barely. That agreement is deliberate: the one thing
     // worse than no feedback is feedback that contradicts the rule.
+    // The "quieter footsteps" perk, too: the hunter hears their feet as much
+    // quieter as the animals do.
     let masking = wind_params.noise_masking(signals.wind_speed);
-    let level = audio.sfx() * audio.footstep_volume * gait * audio.heard_through_wind(masking, 0.0);
+    let level = audio.sfx()
+        * audio.footstep_volume
+        * gait
+        * perks.footsteps
+        * audio.heard_through_wind(masking, 0.0);
 
     commands.spawn((
         AudioPlayer(sounds.step(kind, strides.paces)),

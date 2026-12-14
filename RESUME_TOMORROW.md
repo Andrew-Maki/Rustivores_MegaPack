@@ -134,6 +134,36 @@ added to the plugin's chains.
 - Still unexamined: the "bullseye" ring on the rump end-cap, and a right
   mammoth tusk that may bend inward.
 
+**Perks by trophy count (branch `perks`, worktree `rustivores-perks`, not
+pushed), 2026-12-14.** 212 tests; clippy and fmt clean. `--perception-test`,
+`--shoot-test`, `--track-test`, `--bow-test`, `--miss-test`, `--session-test`,
+`--hub-shot` and the new `--perks-shot` all exit 0. The perks are quieter
+footsteps at 1 trophy (×0.75), a slower scent spread at 3 (×0.8), a steadier
+aim at 5 (×0.7) and faster reloads at 7 (×0.8). They live in `src/perks.rs`;
+DESIGN.md's progression entry has the table and the reasons. **New: aim sway**
+(`src/aim.rs`), because there was nothing for "steadier aim" to steady. It is
+small at rest, grows on the move and after a run, and the crosshair and the
+gun follow it. It is flagged in DESIGN.md as a decision for Andrew.
+Hooks in shared files, for merging:
+- `perception::noise_radius` takes a footstep scale, and `hunter_scent_range`
+  is new.
+- `Armoury` has `reload_haste`, which `tick` reads, and `reload_left()`,
+  which the HUD reads.
+- `pull_trigger` aims with `AimSway`.
+- `hold_the_gun` turns the hold by the sway.
+- The HUD's crosshair carries `aim::Crosshair`, and its scent readout now
+  reads `HunterSignals`.
+- The footfall volume takes the perk.
+- `Settings` gains `perks` and `aim`.
+- The hub's `MenuInputs` gains `perks`, and `perks_card` is new.
+- `--perks-shot` is added to `is_automated` and `hub::wanted`.
+
+**Open questions for Andrew:**
+- Is the aim sway wanted at all, and is its size right?
+- Should a perk's announcement wait for the summary rather than show during
+  the hunt?
+- Should "slower scent spread" also narrow the plume?
+
 ## 2026-12-14 — M4's compound (branch `compound`, merged)
 
 Built in the worktree `C:\tools\rustivores-compound` on `compound`, off

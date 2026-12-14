@@ -2683,6 +2683,50 @@ floor spec with budget to spare.
     trophies, room, choices, index and set-aside file at every step, and
     exits non-zero if any check fails.
 
+  **Perks, as built 2026-12-14 (branch `perks`): `src/perks.rs`, and
+  `src/aim.rs` for the sway one of them steadies.** The active profile's
+  lifetime trophy count opens each one; every number is a slider in
+  `PerkParams` (F1, "Perks and aim sway"), saved with the settings:
+
+  | Perk | Unlocks at | Strength | Applied in exactly one place |
+  | --- | --- | --- | --- |
+  | Quieter footsteps | 1 trophy | footstep radius ×0.75 | `perception::measure_hunter` (the noise the animals hear; the hunter's own footfall volume follows it) |
+  | Slower scent spread | 3 | scent reach downwind ×0.8 | `perception::measure_hunter` (`hunter_scent_range`) |
+  | Steadier aim | 5 | aim sway ×0.7 | `aim::update_sway` |
+  | Faster reloads | 7 | reload time ×0.8 | `weapons::Armoury::tick` (the countdown runs faster) |
+
+  - **Why these numbers.** Each trims a mechanic and none removes a rule. A
+    sprint through forest still carries 37 m (not 50); scent still reaches
+    140 m on a ridge (not 175) and 20 m inland (not 25); a dart still takes
+    3.2 s to reload (not 4). The perks sit on the **odd counts** because the
+    new weapons sit on the even ones (2, 4, 6), so each of the first seven
+    trophies brings something. "Scent spread" is read as the **distance**
+    downwind the hunter can be smelt, the one scent figure perception has;
+    the plume's width is unchanged.
+  - **No perk ever applies on 0 trophies.** A threshold slider of 0 is read
+    as 1, and a multiplier is held to 0–1, so a perk only ever helps.
+  - **Recomputed from `Profile` every frame**, so a profile switch in the hub
+    changes the perks with no event to miss. A capture that crosses a
+    threshold puts "NEW PERK: ..." on the HUD for 8 s and over the hunt
+    summary; a count that rises while the hub is open (another hunter chosen)
+    is not announced.
+  - **The hub** shows a perks card under the hunt page: the four, the held
+    ones lit, what each does, and "next: ... in N more trophies".
+    `--perks-shot` photographs it for a sample hunter with five trophies.
+  - **Aim sway — a decision for Andrew to review.** There was no aim sway or
+    spread before this, so "steadier aim" had nothing to steady. Added: the
+    shot's direction wanders in a slow figure of eight with the breath.
+    **0.05° rested and standing** (10 cm at 100 m), up to **0.3° more** at a
+    sprint's pace, and up to **0.8° more when winded**. Running winds the
+    hunter over 4 s, and the breath comes back over 6 s. **A crouch braces it
+    to 0.6.** There is no random component. **The crosshair and the gun in
+    hand move with it**, so the crosshair always marks where the shot goes;
+    the skill is timing the shot as the drift crosses the animal, not
+    guessing at an invisible spread. The effect: sprint up and fire at once
+    and you pay for it, while stalk in and settle and you lose almost nothing.
+    Self-tests and `--demo` write `Fire` directly and are untouched by it.
+    Every number is a slider in `AimParams`; all zero turns it off.
+
   **Built 2026-12-14 (branch `hub`): `src/hub.rs`, `src/profile.rs`,
   `src/creatures/mount.rs`.** How it was built:
   - **A resource, not a Bevy State.** `Hub { open, .. }`. While it is open,

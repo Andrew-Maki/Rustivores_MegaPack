@@ -66,6 +66,12 @@ struct PlayerPanel<'w> {
     map: ResMut<'w, crate::map::MapParams>,
     /// The gun on screen: presentation, and the player's.
     viewmodel: ResMut<'w, crate::viewmodel::ViewmodelParams>,
+    /// The perks and the aim sway: the player's, and the panel is at the
+    /// ceiling.
+    perks: ResMut<'w, crate::perks::PerkParams>,
+    aim: ResMut<'w, crate::aim::AimParams>,
+    held_perks: Res<'w, crate::perks::ActivePerks>,
+    sway: Res<'w, crate::aim::AimSway>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -2455,6 +2461,14 @@ fn panel_ui(
                     *movement.params = PlayerParams::default();
                 }
             });
+
+            crate::perks::panel_section(
+                ui,
+                &mut movement.perks,
+                &mut movement.aim,
+                &movement.held_perks,
+                &movement.sway,
+            );
 
             ui.separator();
             ui.horizontal(|ui| {
