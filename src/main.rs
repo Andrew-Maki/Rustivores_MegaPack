@@ -10,6 +10,7 @@ mod devpanel;
 mod devtools;
 mod hub;
 mod hud;
+mod hunters;
 mod impact;
 mod map;
 mod perception;

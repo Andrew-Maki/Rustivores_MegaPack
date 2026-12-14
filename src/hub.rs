@@ -46,6 +46,13 @@
 //! The hub shows only on a bare launch (or with `--hub`). Any other flag —
 //! every self-test, `--shot`, `--seed`, `--hunt`, `--rifle`, the dev views —
 //! skips it, as does `--no-hub`, so nothing that existed before changes.
+//!
+//! **The hunters page** — several named hunters, each with their own
+//! trophies, unlocks and remembered choices — is its own module,
+//! [`hunters_page`], over [`crate::hunters`]; the active hunter is the
+//! [`Profile`], so every other page follows a switch without knowing.
+
+mod hunters_page;
 
 use bevy::camera::visibility::RenderLayers;
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
@@ -65,6 +72,7 @@ use crate::audio::AudioParams;
 use crate::creatures::Species;
 use crate::creatures::mount::{self, MountMaterials, Prepared};
 use crate::hud::glyph_safe;
+use crate::hunters::Hunters;
 use crate::player::Player;
 use crate::profile::{Profile, ProfilePath};
 use crate::session::{NewHunt, NextHunt, Session};
@@ -84,22 +92,23 @@ pub fn enabled() -> bool {
     wanted(&args)
 }
 
-/// The rule: `--no-hub` never; `--hub`, `--hub-shot` and `--trophy-shot`
-/// always; otherwise only a **bare launch**, with nothing on the command line
-/// but a `--profile`. Every existing flag is a dev view, a self-test or a
-/// choice the hub would make (`--hunt`, `--rifle`, `--seed`, `--island`), and
-/// each of them keeps the behaviour it had before the hub.
+/// The rule: `--no-hub` never; `--hub`, `--hub-shot`, `--trophy-shot` and
+/// `--profiles-shot` always; otherwise only a **bare launch**, with nothing on
+/// the command line but a `--profile` or a `--profiles-dir`. Every existing
+/// flag is a dev view, a self-test or a choice the hub would make (`--hunt`,
+/// `--rifle`, `--seed`, `--island`), and each of them keeps the behaviour it
+/// had before the hub.
 pub fn wanted(args: &[String]) -> bool {
     let has = |flag: &str| args.iter().any(|arg| arg == flag);
     if has("--no-hub") {
         return false;
     }
-    if has("--hub") || has("--hub-shot") || has("--trophy-shot") {
+    if has("--hub") || has("--hub-shot") || has("--trophy-shot") || has("--profiles-shot") {
         return true;
     }
     let mut rest = args.iter();
     while let Some(arg) = rest.next() {
-        if arg == "--profile" {
+        if arg == "--profile" || arg == "--profiles-dir" {
             rest.next();
             continue;
         }
@@ -115,10 +124,12 @@ pub enum Page {
     Hunt,
     Trophies,
     Settings,
+    /// Choosing, naming and deleting hunters: [`hunters_page`].
+    Hunters,
 }
 
 impl Page {
-    pub const ALL: [Page; 3] = [Page::Hunt, Page::Trophies, Page::Settings];
+    pub const ALL: [Page; 4] = [Page::Hunt, Page::Trophies, Page::Settings, Page::Hunters];
 
     fn next(self) -> Self {
         let at = Page::ALL.iter().position(|it| *it == self).unwrap_or(0);
@@ -320,7 +331,8 @@ pub fn rows(page: Page, choices: &Choices) -> Vec<Row> {
             rows
         }
         Page::Settings => vec![Row::Quality, Row::Master, Row::Effects, Row::Music],
-        Page::Trophies => Vec::new(),
+        // The hunters page keeps its own place: `hunters_page::HuntersPage`.
+        Page::Trophies | Page::Hunters => Vec::new(),
     }
 }
 
@@ -402,6 +414,8 @@ pub enum HubAction {
     Mute(Bus),
     Trophy(usize),
     TrophyStep(i64),
+    /// Anything on the hunters page, done by [`hunters_page::act`].
+    Hunter(hunters_page::HunterAction),
 }
 
 /// The room's numbers, for a dev panel. Andrew does not edit code to tune.
@@ -538,8 +552,9 @@ pub fn frame(slot: &Slot, params: &HubParams, aspect: f32) -> (Vec3, Vec3) {
 struct HubScene {
     camera: Option<Entity>,
     slots: Vec<Slot>,
-    /// How many trophies the room was built for.
-    built_for: usize,
+    /// How many trophies the room was built for, and for which hunter
+    /// ([`Hunters::generation`]).
+    built_for: (usize, u32),
     /// The scale each mount is shown at, 1 for life size.
     scales: Vec<f32>,
 }
@@ -607,13 +622,19 @@ impl Plugin for HubPlugin {
             .init_resource::<MountMaterials>()
             .add_message::<HubAction>()
             .add_systems(PostStartup, take_the_island_as_found)
-            .add_systems(PreUpdate, read_the_keys.after(InputSystems))
+            .add_systems(
+                PreUpdate,
+                (hunters_page::read_the_keys, read_the_keys)
+                    .chain()
+                    .after(InputSystems),
+            )
             .add_systems(
                 Update,
                 (
                     mark_the_island_camera,
                     read_the_clicks,
                     act,
+                    hunters_page::act,
                     hold_the_island,
                     build_the_room,
                     draw_the_menu,
@@ -623,6 +644,7 @@ impl Plugin for HubPlugin {
                 )
                     .chain(),
             );
+        hunters_page::build(app);
         let shot = if crate::devtools::has_flag("--hub-shot") {
             Some(Shot::hub())
         } else if crate::devtools::has_flag("--trophy-shot") {
@@ -983,6 +1005,8 @@ fn act(
             }
             // Resolved into one of the above, or nothing on this row.
             HubAction::Left | HubAction::Right | HubAction::Toggle => {}
+            // The hunters page's own: `hunters_page::act`.
+            HubAction::Hunter(_) => {}
         }
     }
 }
@@ -1156,10 +1180,12 @@ struct RoomBuild<'w> {
     cache: ResMut<'w, MountMaterials>,
     profile: Res<'w, Profile>,
     params: Res<'w, HubParams>,
+    /// Whose room it is: a switch of hunter rebuilds it.
+    hunters: Res<'w, Hunters>,
 }
 
 /// Build the room when the hub opens, take it down when it closes, and
-/// rebuild it if the trophies change while it is up.
+/// rebuild it if the trophies change while it is up — or the hunter does.
 fn build_the_room(
     mut commands: Commands,
     hub: Res<Hub>,
@@ -1169,7 +1195,8 @@ fn build_the_room(
     spawned: Query<Entity, (With<HubEntity>, Without<ChildOf>)>,
 ) {
     let (profile, params) = (&*build.profile, &*build.params);
-    let stale = scene.camera.is_some() && scene.built_for != profile.trophies.len();
+    let built_for = (profile.trophies.len(), build.hunters.generation);
+    let stale = scene.camera.is_some() && scene.built_for != built_for;
     if (!hub.open || stale) && scene.camera.is_some() {
         for entity in &spawned {
             commands.entity(entity).despawn();
@@ -1362,7 +1389,7 @@ fn build_the_room(
     scene.camera = Some(camera);
     scene.slots = slots;
     scene.scales = scales;
-    scene.built_for = profile.trophies.len();
+    scene.built_for = built_for;
     view.eye = eye;
     view.target = target;
     view.snap = false;
@@ -1437,6 +1464,8 @@ struct MenuInputs<'w> {
     audio: Res<'w, AudioParams>,
     io: Res<'w, SettingsIo>,
     params: Res<'w, HubParams>,
+    hunters: Res<'w, Hunters>,
+    hunters_page: Res<'w, hunters_page::HuntersPage>,
 }
 
 impl MenuInputs<'_> {
@@ -1446,6 +1475,8 @@ impl MenuInputs<'_> {
             || self.profile.is_changed()
             || self.audio.is_changed()
             || self.params.is_changed()
+            || self.hunters.is_changed()
+            || self.hunters_page.is_changed()
     }
 
     /// What the menu shows of the settings. Compared rather than
@@ -1503,7 +1534,13 @@ fn draw_the_menu(
             HubEntity,
         ))
         .with_children(|root| {
-            top_bar(root, hub, inputs.profile.trophies.len(), font);
+            top_bar(
+                root,
+                hub,
+                inputs.profile.trophies.len(),
+                &inputs.profile.name,
+                font,
+            );
             match hub.page {
                 Page::Hunt => hunt_page(root, hub, inputs.profile.trophies.len(), font),
                 Page::Trophies => trophy_page(
@@ -1520,6 +1557,13 @@ fn draw_the_menu(
                     &inputs.audio,
                     &inputs.io,
                     inputs.profile_path.0.is_some(),
+                    font,
+                ),
+                Page::Hunters => hunters_page::page(
+                    root,
+                    &inputs.hunters_page,
+                    &inputs.hunters,
+                    &inputs.profile,
                     font,
                 ),
             }
@@ -1546,6 +1590,7 @@ fn draw_the_menu(
                         "Up/Down choose   Left/Right change   Space mute   Tab next page   \
                          Esc back   Enter LAND"
                     }
+                    Page::Hunters => hunters_page::footer(&inputs.hunters_page),
                 },
                 font * 0.8,
                 DIM,
@@ -1604,7 +1649,7 @@ fn badge(parent: &mut ChildSpawnerCommands, label: &str, size: f32) {
         .with_children(|chip| text(chip, label, size, DARK));
 }
 
-fn top_bar(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: f32) {
+fn top_bar(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, hunter: &str, font: f32) {
     root.spawn(Node {
         flex_direction: FlexDirection::Row,
         align_items: AlignItems::Center,
@@ -1628,6 +1673,8 @@ fn top_bar(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: f3
             flex_grow: 1.0,
             ..default()
         });
+        // Who is hunting; a click (or Tab round to it) chooses another.
+        hunters_page::top_bar_chip(bar, hub, hunter, font);
         chip(bar, "QUIT", HubAction::Quit, false, font * 0.8);
     });
 }
@@ -2031,7 +2078,7 @@ fn settings_page(
                 format!(
                     "Saved as you change them, to userdata/settings.ron.{}",
                     if saving {
-                        "  Trophies are kept in userdata/profile.ron."
+                        "  Hunters and their trophies are kept in userdata/profiles."
                     } else {
                         ""
                     }
@@ -2267,6 +2314,9 @@ mod tests {
         assert!(wanted(&args(&["--hub", "--quality", "low"])));
         assert!(wanted(&args(&["--hub-shot"])));
         assert!(wanted(&args(&["--trophy-shot"])));
+        assert!(wanted(&args(&["--profiles-shot"])));
+        assert!(wanted(&args(&["--profiles-dir", "somewhere"])));
+        assert!(!wanted(&args(&["--profiles-dir", "somewhere", "--shot"])));
         assert!(!wanted(&args(&["--no-hub"])));
         assert!(!wanted(&args(&["--hub", "--no-hub"])));
     }

@@ -2542,6 +2542,56 @@ floor spec with budget to spare.
   - **Gear waits for its own milestone:** binoculars, scent masking, a motion
     tracker, and minimap contacts that depend on gear.
 
+  **Named profiles, built 2026-12-14 (branch `profiles`): `src/hunters.rs`
+  (storage), `src/hub/hunters_page.rs` (the hub page).**
+  - **File layout.** `userdata/profiles.ron` is the index: the hunters' order
+    (slugs) and the last active one. `userdata/profiles/<slug>.ron` is one
+    hunter, the existing `Profile` plus a `name`. The slug is made from the
+    name when the hunter is created (lower-case ASCII letters and digits,
+    anything else one `-`, at most 32, never a Windows-reserved name, `-2`,
+    `-3`… if taken). It never changes after, so renaming moves no file. Each
+    hunter's file is the authority. A `.ron` the index does not know is still
+    listed, and an index slug with no file is dropped, so losing the index
+    loses only the order.
+  - **The active hunter is the `Profile` resource.** The trophy count (and so
+    the unlocks), the trophy room and the remembered choices all follow a
+    switch without knowing hunters exist. `ProfilePath` always names the
+    active hunter's file, so trophy recording and the hub's landing save are
+    unchanged. A switch saves the outgoing hunter (with the choices on screen
+    as their `last_hunt`), reads the other **before** replacing anything,
+    swaps the resource, bumps `Hunters::generation` (the trophy room rebuilds
+    on it, even between two hunters with the same count) and restores their
+    choices. A hunter with none gets the defaults.
+  - **Migration.** On the first run that finds no index, an old
+    `userdata/profile.ron` becomes the hunter "Hunter", trophies and choices
+    intact. The old file is renamed `profile.ron.migrated`, never deleted,
+    and is never migrated twice. A first launch with nothing creates "Hunter"
+    silently.
+  - **Nothing is lost.** Writes go through `.partial` and a rename. A hunter
+    file that will not read is renamed `.ron.unreadable` and never written
+    over (a set-aside name that is taken gets `-2`, `-3`…). **Delete renames
+    the file `.ron.deleted`**: the game forgets the hunter, the disk keeps
+    them. Deleting the active hunter switches to the next one, and deleting
+    the last leaves a fresh "Hunter".
+  - **Stores** (`hunters::store_for`). `--profile <file>` is one hunter in one
+    file, as before (rename works, new and delete do not). `--profiles-dir
+    <dir>` is a whole set elsewhere. An automated run keeps its hunters in
+    memory only. Anything else uses `userdata`.
+  - **The page.** A HUNTERS page, reached from a `HUNTER: <NAME>` chip in the
+    top bar or by Tab. It lists each hunter with their trophy count and marks
+    the active one ("hunting now"). Enter or a click switches. N makes a new
+    hunter (type a name, which then becomes active). E renames. Del deletes,
+    after a confirmation line. While the page is up it reads the keyboard
+    before the hub does and clears it, so a typed name can contain W, S or T.
+    Names are ASCII letters, digits, spaces and `-'._` (what the font draws),
+    at most 24 (`HunterParams`).
+  - **`--profiles-shot`** seeds three sample hunters (9, 2 and 0 trophies,
+    with different remembered choices) in a temp store. It photographs the
+    page, switches to each hunter and photographs their room, types a new
+    hunter on simulated key events, and deletes it. It checks the hunter,
+    trophies, room, choices, index and set-aside file at every step, and
+    exits non-zero if any check fails.
+
   **Built 2026-12-14 (branch `hub`): `src/hub.rs`, `src/profile.rs`,
   `src/creatures/mount.rs`.** How it was built:
   - **A resource, not a Bevy State.** `Hub { open, .. }`. While it is open,
@@ -2569,7 +2619,8 @@ floor spec with budget to spare.
     species of the same temperament, so the dangerous (2–5) and benign
     (10–20) counts hold. It puts the quarry first in the roster. A species
     the island cannot hold leaves the roll alone.
-  - **The profile.** `userdata/profile.ron`, or `--profile <path>`. It is
+  - **The profile.** `userdata/profile.ron`, or `--profile <path>` (since
+    split into named hunters: see "Named profiles" above). It is
     saved through a `.ron.partial` file and a rename. A file that will not
     read is renamed `.ron.unreadable` rather than overwritten. Automated runs
     get no profile unless given `--profile`. A trophy is recorded when
