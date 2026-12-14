@@ -54,6 +54,8 @@ fn spawn_hud(mut commands: Commands) {
             },
             ..default()
         },
+        // Moved off centre by the aim's sway, so it marks the shot.
+        crate::aim::Crosshair,
     ));
     commands.spawn((
         Text::new("initialising..."),
@@ -138,7 +140,7 @@ fn update_hud(
             compass_name(wind.from_bearing),
             wind.from_bearing,
             wind_params.zone(speed).name(),
-            wind_params.scent_range(speed),
+            signals.scent_range,
         ));
 
         // The other half of the player's exposure, and the half that answers
@@ -224,7 +226,7 @@ fn update_hud(
             }
         )
     } else if armoury.reloading_for > 0.0 {
-        format!("RELOADING {:.1} s", armoury.reloading_for)
+        format!("RELOADING {:.1} s", armoury.reload_left())
     } else {
         format!(
             "{} / {} {}",

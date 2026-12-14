@@ -449,6 +449,7 @@ fn measure_hunter(
     terrain: Res<TerrainParams>,
     climb: Res<crate::player::Climb>,
     session: Res<crate::session::Session>,
+    perks: Res<crate::perks::ActivePerks>,
     player: Option<Single<(&Transform, &Player)>>,
 ) {
     // A hunt that is over has no hunter in it: dead, or beamed up. Every
@@ -487,7 +488,10 @@ fn measure_hunter(
         feet: eye - Vec3::Y * hunter.eye_height,
         speed,
         wind_speed,
-        scent_range: wind.scent_range(wind_speed),
+        // The two perks that touch what the hunter gives away are applied
+        // here and nowhere else, so every reader — the animals, the HUD, the
+        // map — sees the same figures (`crate::perks`).
+        scent_range: hunter_scent_range(&wind, wind_speed, &perks),
         noise_radius: noise_radius(
             &perception,
             &wind,
@@ -495,6 +499,7 @@ fn measure_hunter(
             surface.noisiness(),
             wind_speed,
             climb.on_the_trunk(),
+            perks.footsteps,
         ),
         treed: climb.perched(),
         tree_base: climb.tree().map_or(Vec2::ZERO, |tree| tree.base.xz()),
@@ -557,18 +562,35 @@ fn footstep_radius(
     ground * effort * effort * (1.0 - wind.noise_masking(wind_speed))
 }
 
+/// How far downwind the hunter's scent carries, before per-species
+/// sensitivity: the wind's figure, shortened by the "slower scent spread"
+/// perk once it is held.
+pub fn hunter_scent_range(
+    wind: &WindParams,
+    wind_speed: f32,
+    perks: &crate::perks::ActivePerks,
+) -> f32 {
+    wind.scent_range(wind_speed) * perks.scent
+}
+
 /// Everything the hunter is giving away by sound: footsteps, or the climb
 /// when on a trunk, whichever carries further. The wind covers both alike —
 /// a gale in the crown is louder than anyone climbing it.
-fn noise_radius(
+///
+/// `footstep_scale` is the "quieter footsteps" perk (1 without it). It
+/// quietens the feet and not the climb: scrabbling up a trunk is not a
+/// footstep.
+pub fn noise_radius(
     perception: &PerceptionParams,
     wind: &WindParams,
     speed: f32,
     noisiness: f32,
     wind_speed: f32,
     climbing: bool,
+    footstep_scale: f32,
 ) -> f32 {
-    let footsteps = footstep_radius(perception, wind, speed, noisiness, wind_speed);
+    let footsteps =
+        footstep_radius(perception, wind, speed, noisiness, wind_speed) * footstep_scale;
     if !climbing {
         return footsteps;
     }
@@ -918,8 +940,8 @@ mod tests {
         let still = wind.inland_speed;
         let forest = Surface::Forest.noisiness();
 
-        let climbing = noise_radius(&perception, &wind, 0.0, forest, still, true);
-        let perched = noise_radius(&perception, &wind, 0.0, forest, still, false);
+        let climbing = noise_radius(&perception, &wind, 0.0, forest, still, true, 1.0);
+        let perched = noise_radius(&perception, &wind, 0.0, forest, still, false, 1.0);
         assert!(
             climbing > 10.0,
             "a climb should carry like a fast walk, got {climbing:.1} m"
@@ -935,7 +957,15 @@ mod tests {
              ({sprint:.1} m), got {climbing:.1} m",
         );
 
-        let in_a_gale = noise_radius(&perception, &wind, 0.0, forest, wind.mountain_speed, true);
+        let in_a_gale = noise_radius(
+            &perception,
+            &wind,
+            0.0,
+            forest,
+            wind.mountain_speed,
+            true,
+            1.0,
+        );
         assert_eq!(
             in_a_gale, 0.0,
             "a gale should cover a climb, left {in_a_gale} m"

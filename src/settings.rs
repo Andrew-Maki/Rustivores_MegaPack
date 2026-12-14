@@ -25,7 +25,9 @@ use bevy::render::renderer::RenderAdapterInfo;
 use serde::{Deserialize, Serialize};
 use wgpu_types::DeviceType;
 
+use crate::aim::AimParams;
 use crate::audio::AudioParams;
+use crate::perks::PerkParams;
 use crate::player::PlayerParams;
 use crate::world::WorldBuild;
 use crate::world::compound::CompoundParams;
@@ -179,6 +181,9 @@ pub struct Settings {
     /// The compounds: their shape, the gate's cycle, the ladder and the
     /// body rules. Where they go is in `terrain`.
     pub compound: CompoundParams,
+    /// The perks' thresholds and strengths, and the aim sway they steady.
+    pub perks: PerkParams,
+    pub aim: AimParams,
 }
 
 impl Settings {
@@ -260,6 +265,8 @@ fn load_at_startup(
     mut wind: ResMut<WindParams>,
     mut audio: ResMut<AudioParams>,
     mut compound: ResMut<CompoundParams>,
+    mut perks: ResMut<PerkParams>,
+    mut aim: ResMut<AimParams>,
 ) {
     // An explicit `--quality` on the command line wins, so a benchmark can
     // measure a preset without touching the saved file.
@@ -282,6 +289,8 @@ fn load_at_startup(
         *wind = settings.wind;
         *audio = settings.audio;
         *compound = settings.compound;
+        *perks = settings.perks;
+        *aim = settings.aim;
         io.quality = Some(settings.quality);
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
@@ -312,6 +321,8 @@ fn service_requests(
     mut wind: ResMut<WindParams>,
     mut audio: ResMut<AudioParams>,
     mut compound: ResMut<CompoundParams>,
+    mut perks: ResMut<PerkParams>,
+    mut aim: ResMut<AimParams>,
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
@@ -336,6 +347,8 @@ fn service_requests(
             wind: wind.clone(),
             audio: audio.clone(),
             compound: compound.clone(),
+            perks: perks.clone(),
+            aim: aim.clone(),
         };
 
         io.status = match settings.write(&settings_path()) {
@@ -358,6 +371,8 @@ fn service_requests(
                 *wind = settings.wind;
                 *audio = settings.audio;
                 *compound = settings.compound;
+                *perks = settings.perks;
+                *aim = settings.aim;
                 io.quality = Some(settings.quality);
                 format!("loaded {SETTINGS_FILE}")
             }

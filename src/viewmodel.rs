@@ -605,6 +605,7 @@ fn hold_the_gun(
     armoury: Res<Armoury>,
     climb: Res<Climb>,
     session: Res<crate::session::Session>,
+    sway: Res<crate::aim::AimSway>,
     mut state: ResMut<Hold>,
     player: Single<(&Transform, &Player)>,
     root: HeldGun,
@@ -681,7 +682,15 @@ fn hold_the_gun(
     state.stride += moved * 2.2;
     let pace = (state.speed / 4.0).min(1.5);
 
-    *transform = hold(&params, state.kick, state.lowered, state.stride, pace);
+    // The aim's sway turns the whole hold about the eye, as it turns the
+    // shot, so the barrel points where the round will go.
+    *transform = Transform::from_rotation(sway.rotation()).mul_transform(hold(
+        &params,
+        state.kick,
+        state.lowered,
+        state.stride,
+        pace,
+    ));
 }
 
 /// How far the string is drawn this frame, from `draw` last frame: back to

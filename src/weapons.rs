@@ -425,9 +425,20 @@ pub struct Armoury {
     pub last_result: Option<(String, f32)>,
     pub kills: u32,
     pub captures: u32,
+    /// The share of every reload's time the "faster reloads" perk saves: 0
+    /// without it. Written each frame by [`crate::perks`]; read only by
+    /// [`Armoury::tick`], which runs the countdown that much faster. So
+    /// `reloading_for` stays in the gun's own seconds and everything that
+    /// reads a reload's progress from it agrees.
+    pub reload_haste: f32,
 }
 
 impl Armoury {
+    /// A reload's real seconds left, with the perk taken into account.
+    pub fn reload_left(&self) -> f32 {
+        self.reloading_for * (1.0 - self.reload_haste.clamp(0.0, 0.9))
+    }
+
     /// One frame of reloading, and refilling for a different gun.
     pub fn tick(&mut self, weapon: Weapon, gun: Gun, dt: f32) {
         if self.loaded_for != Some(weapon) {
@@ -438,7 +449,7 @@ impl Armoury {
         }
         self.ready_in = (self.ready_in - dt).max(0.0);
         if self.reloading_for > 0.0 {
-            self.reloading_for -= dt;
+            self.reloading_for -= dt / (1.0 - self.reload_haste.clamp(0.0, 0.9));
             if self.reloading_for <= 0.0 {
                 self.reloading_for = 0.0;
                 self.rounds = gun.magazine;
@@ -764,6 +775,7 @@ fn pull_trigger(
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     player: Single<(&Transform, &Player)>,
     session: Res<crate::session::Session>,
+    sway: Res<crate::aim::AimSway>,
     mut fire: MessageWriter<Fire>,
 ) {
     let (player, hunter) = *player;
@@ -792,7 +804,8 @@ fn pull_trigger(
     if buttons.just_pressed(MouseButton::Left) {
         fire.write(Fire {
             from: player.translation,
-            dir: *player.forward(),
+            // Along the crosshair, which follows the breath (`crate::aim`).
+            dir: sway.aim(player.rotation),
         });
     }
 }
