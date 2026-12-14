@@ -145,6 +145,17 @@ pub struct Species {
     /// `None` is scales, painted in the carnivore or herbivore pattern; a
     /// coat is the fur skin tinted this colour (Ice Age, 2026-12-11).
     pub coat: Option<[f32; 3]>,
+    /// How far the torso is pitched up from level at rest, in radians: 0 for
+    /// every animal on four legs or two with a tail behind, ~1.45 for one that
+    /// stands upright (the Yeti). The legs, the neck and the arms are levelled
+    /// back against it, so the body stands on its legs and looks ahead
+    /// whatever the pitch — the upright plan Andrew asked for, 2026-12-14.
+    pub upright: f32,
+    /// How much further it rears up while it warns, in radians, on top of
+    /// `upright`. A bear stands up on its hind legs before it charges
+    /// (Andrew: the upright plan "could also be used as a bear"). Zero for
+    /// anything that warns some other way.
+    pub rear: f32,
 }
 
 impl Species {
@@ -188,6 +199,8 @@ impl Species {
             group: [1, 1],
             island_weight: 1.0,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -243,6 +256,8 @@ impl Species {
             group: [3, 6],
             island_weight: 1.0,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -292,6 +307,8 @@ impl Species {
             // The apex predator is not on every island.
             island_weight: 0.6,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -353,6 +370,8 @@ impl Species {
             group: [2, 4],
             island_weight: 1.0,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 }
@@ -416,6 +435,8 @@ impl Species {
             group: [2, 4],
             island_weight: 1.0,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -450,6 +471,8 @@ impl Species {
             group: [1, 1],
             island_weight: 0.9,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -485,6 +508,8 @@ impl Species {
             group: [1, 1],
             island_weight: 0.5,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -520,6 +545,8 @@ impl Species {
             group: [3, 6],
             island_weight: 1.0,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -553,6 +580,8 @@ impl Species {
             group: [3, 6],
             island_weight: 1.0,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -592,6 +621,8 @@ impl Species {
             group: [1, 2],
             island_weight: 0.8,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -624,6 +655,8 @@ impl Species {
             group: [2, 4],
             island_weight: 0.9,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -658,6 +691,8 @@ impl Species {
             group: [1, 3],
             island_weight: 0.35,
             coat: None,
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 }
@@ -667,14 +702,15 @@ impl Species {
     /// **period-correct** animals over the source game's list, seven of which
     /// lived tens of millions of years before any ice age: the Late
     /// Pleistocene mammoth steppe, from the research recorded in DESIGN.md
-    /// under "Glacier". The Yeti, the one declared cryptid, waits for an
-    /// upright body plan.
+    /// under "Glacier". The Yeti is the one declared cryptid, and the one
+    /// animal that stands upright (2026-12-14).
     pub fn glacier_pool() -> Vec<Species> {
         vec![
             Self::dire_wolf(),
             Self::smilodon(),
             Self::cave_lion(),
             Self::short_faced_bear(),
+            Self::yeti(),
             Self::woolly_mammoth(),
             Self::woolly_rhinoceros(),
             Self::megaloceros(),
@@ -727,6 +763,8 @@ impl Species {
             group: [1, 1],
             island_weight: 1.0,
             coat: Some(coat),
+            upright: 0.0,
+            rear: 0.0,
         }
     }
 
@@ -834,13 +872,13 @@ impl Species {
     /// that hunted: rare, alone, with a nose for a carcass across a valley.
     pub fn short_faced_bear() -> Self {
         Self {
-            body_length: 1.7,
+            body_length: 1.75,
             body_radius: 0.6,
             neck_length: 0.4,
             head_length: 0.5,
             tail_length: 0.15,
-            leg_length: 1.3,
-            foreleg_length: 1.35,
+            leg_length: 1.5,
+            foreleg_length: 1.55,
             stride_rate: 0.9,
             gape: 0.40,
             charge_speed: 12.0,
@@ -855,6 +893,9 @@ impl Species {
             },
             ornaments: vec![body::Ornament::Ears { size: 0.10 }],
             island_weight: 0.4,
+            // Stands up on its hind legs to warn: the upright plan, used
+            // for a moment.
+            rear: 1.35,
             ..Self::mammal(
                 "Short-faced bear",
                 behaviour::Temperament::Dangerous,
@@ -1110,21 +1151,72 @@ impl Species {
         }
     }
 
+    /// **Yeti** — DESIGN.md's bonus animal on the glacier and the hardest
+    /// hunt in the setting: a declared cryptid rather than an extinct
+    /// species, so its numbers are ours. About 2.7 m standing, upright on
+    /// two legs with long arms hanging, white, rare, alone — and sharper of
+    /// eye, nose and ear than anything else on the ice.
+    pub fn yeti() -> Self {
+        Self {
+            // Hip to shoulder, standing up: most of its height.
+            body_length: 1.6,
+            body_radius: 0.6,
+            neck_length: 0.3,
+            head_length: 0.42,
+            // A stub, pointing down from the hips.
+            tail_length: 0.12,
+            leg_length: 1.7,
+            // Long arms, hanging: the ape's silhouette.
+            foreleg_length: 1.7,
+            walk_speed: 1.2,
+            stride_rate: 0.9,
+            stride_swing: 0.42,
+            tail_sway: 0.02,
+            head_bob: 0.04,
+            gape: 0.40,
+            charge_speed: 10.5,
+            strike_reach: 1.5,
+            threaten_seconds: 1.1,
+            strike_cooldown: 1.6,
+            senses: SpeciesSenses {
+                sight_range: 160.0,
+                sight_cone: 190.0,
+                scent_sensitivity: 2.2,
+                hearing_sensitivity: 2.0,
+            },
+            // The head carried level on a short neck, looking ahead.
+            neck_rise: 0.15,
+            group: [1, 1],
+            // A sight, not a fixture.
+            island_weight: 0.25,
+            // Nearly vertical, leaning a little into the walk.
+            upright: 1.42,
+            // And straightens to its full height to warn.
+            rear: 0.12,
+            ..Self::mammal(
+                "Yeti",
+                behaviour::Temperament::Dangerous,
+                [0.88, 0.88, 0.86],
+            )
+        }
+    }
+
     /// **Cave bear** — mostly a plant-eater, and so benign; a wounded one
     /// that can see you is another matter, as with anything this big.
     pub fn cave_bear() -> Self {
         Self {
-            body_length: 1.6,
+            body_length: 2.2,
             body_radius: 0.6,
             neck_length: 0.35,
             head_length: 0.5,
             tail_length: 0.15,
-            leg_length: 0.9,
-            foreleg_length: 0.95,
+            leg_length: 1.1,
+            foreleg_length: 1.15,
             stride_rate: 0.9,
             charge_speed: 11.0,
             strike_reach: 1.4,
             threaten_seconds: 1.0,
+            rear: 1.35,
             senses: SpeciesSenses {
                 sight_range: 80.0,
                 sight_cone: 220.0,
@@ -1441,6 +1533,8 @@ struct SpeciesShape {
     foreleg_length: f32,
     gape: f32,
     neck_rise: f32,
+    /// The rest pitch is baked into every joint's rest pose.
+    upright: f32,
     ornaments: Vec<body::Ornament>,
     /// The fur, or none: changes how the mesh is painted.
     coat: Option<[f32; 3]>,
@@ -1528,7 +1622,11 @@ pub fn fell(commands: &mut Commands, entity: Entity, body: Body) {
 /// Roll a newly fallen animal onto its side, on the ground.
 fn lay_down(field: Res<Heightfield>, mut bodies: Query<(&mut Transform, &Species), Added<Body>>) {
     for (mut transform, species) in &mut bodies {
-        transform.rotation *= Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
+        // Heading only: an upright or rearing animal falls level, not at the
+        // angle it was standing at.
+        let heading = transform.rotation.to_euler(EulerRot::YXZ).0;
+        transform.rotation =
+            Quat::from_rotation_y(heading) * Quat::from_rotation_z(std::f32::consts::FRAC_PI_2);
         let at = transform.translation;
         transform.translation.y = field.height_at(at.x, at.z) + species.body_radius * 0.9;
     }
@@ -1547,9 +1645,20 @@ pub fn larger_than_a_polar_bear(length: f32) -> bool {
 
 impl Species {
     /// Total nose-to-tail length, which is what the damage and hit scales both
-    /// read.
+    /// read. For an animal that stands up, its legs count too: a Yeti's size
+    /// is its height, and three metres of it is not a one-round animal.
     pub fn total_length(&self) -> f32 {
-        self.body_length + self.neck_length + self.head_length + self.tail_length
+        self.body_length
+            + self.neck_length
+            + self.head_length
+            + self.tail_length
+            + self.leg_length * self.upright.max(0.0).sin()
+    }
+
+    /// Whether it stands on its hind legs at rest — the upright plan, where
+    /// the forelimbs are arms.
+    pub fn stands_upright(&self) -> bool {
+        self.upright > 0.8
     }
 
     /// What one bite from this animal takes off the player.
@@ -1579,6 +1688,7 @@ impl Species {
             foreleg_length: self.foreleg_length,
             gape: self.gape,
             neck_rise: self.neck_rise,
+            upright: self.upright,
             ornaments: self.ornaments.clone(),
             coat: self.coat,
             toothed: self.shows_teeth(),
@@ -1653,7 +1763,9 @@ impl Species {
         // dinosaur, unchanged — and less of it for a head carried low and
         // level, as a rhinoceros or a boar carries one.
         let rise = (0.5 + 0.5 * self.neck_rise.max(0.0).sin() / 0.42f32.sin()).min(1.0);
-        self.leg_length + self.neck_length * rise
+        // And an upright torso puts the shoulders, and so the neck, a body's
+        // length up. Zero for every animal that stands level.
+        self.leg_length + self.body_length * self.upright.max(0.0).sin() + self.neck_length * rise
     }
 }
 
@@ -1765,7 +1877,37 @@ pub struct Creature {
     pub gait: f32,
     /// Where it is heading, as a compass direction in radians.
     pub heading: f32,
+    /// How far the torso is pitched up right now, in radians:
+    /// [`Species::upright`] at rest, plus [`Species::rear`] while it warns.
+    /// Eased towards its target, so a bear rises rather than snapping up.
+    pub pitch: f32,
 }
+
+/// The root's rotation for a heading and a torso pitch. A positive X rotation
+/// pitches +Z *down* (the sign that cost the first creature its head), so the
+/// pitch goes in negated.
+pub fn body_rotation(heading: f32, pitch: f32) -> Quat {
+    Quat::from_rotation_y(heading) * Quat::from_rotation_x(-pitch)
+}
+
+/// Where a hip joint sits in the torso's own space, for a torso pitched up
+/// `pitch`. Under the body for an upright animal, at the back of the belly
+/// for a level one, and in the same place relative to the ground either way:
+/// the root rides at hip height, so the legs reach the ground whatever the
+/// torso is doing. At zero pitch, exactly where the hips always were.
+fn hip_mount(species: &Species, side: Side, pitch: f32) -> Vec3 {
+    let r = species.body_radius;
+    let level = Vec3::new(
+        side.sign() * body::torso_radius(r, 0.18) * 0.82,
+        -r * 0.20,
+        species.body_length * 0.18 * pitch.cos(),
+    );
+    Quat::from_rotation_x(pitch) * level
+}
+
+/// How much of a torso's *rear* the forelimbs follow: a bear stood up holds
+/// its forepaws out in front rather than dangling them.
+const ARMS_FOLLOW_THE_REAR: f32 = 0.4;
 
 /// What an animal has left, in the same points the player's rifle and another
 /// animal's teeth both take off.
@@ -2211,6 +2353,10 @@ const SHIN_OF_LEG: f32 = 0.48;
 /// the ground hangs straight down; a short one is tucked up and forward.
 /// Nothing else has to know which kind of animal it is.
 fn forelimb_is_planted(species: &Species) -> f32 {
+    // Standing up, the forelimbs are arms: nothing of them reaches the ground.
+    if species.stands_upright() {
+        return 0.0;
+    }
     crate::util::smoothstep(
         0.5,
         0.8,
@@ -2266,13 +2412,18 @@ fn skeleton(species: &Species) -> Vec<Bone> {
     let piece = species.tail_length / 3.0;
     let thigh = species.leg_length * THIGH_OF_LEG;
     let shin = species.leg_length * SHIN_OF_LEG;
+    // An upright torso, levelled back for what hangs off it: the neck, the
+    // legs and the arms are posed as for a level animal and then turned back
+    // by the pitch, so they keep their bearing on the world.
+    let pitch = species.upright;
+    let level = Quat::from_rotation_x(pitch);
 
     let mut bones = vec![
         Bone {
             limb: Limb::Neck,
             parent: None,
             translation: Vec3::ZERO,
-            rest: Quat::IDENTITY,
+            rest: Quat::from_rotation_x(-pitch),
             tip: Vec3::new(0.0, 0.0, species.body_length),
             part: Part::Torso,
         },
@@ -2287,7 +2438,7 @@ fn skeleton(species: &Species) -> Vec<Bone> {
             limb: Limb::Neck,
             parent: Some(0),
             translation: Vec3::new(0.0, r * 0.22, species.body_length),
-            rest: Quat::from_rotation_x(-species.neck_rise),
+            rest: level * Quat::from_rotation_x(-species.neck_rise),
             tip: Vec3::new(0.0, 0.0, species.neck_length),
             part: Part::Neck,
         },
@@ -2335,7 +2486,6 @@ fn skeleton(species: &Species) -> Vec<Bone> {
         // swallowed whole. Asking the torso where its surface is removes the
         // guesswork, and a test holds the invariant.
         let shoulder_t = 0.86;
-        let hip_x = side.sign() * body::torso_radius(r, 0.18) * 0.82;
         let arm_x = side.sign() * body::torso_radius(r, shoulder_t) * 0.95;
 
         // Hip, then knee, then ankle. Thigh angled slightly forward and shin
@@ -2343,8 +2493,8 @@ fn skeleton(species: &Species) -> Vec<Bone> {
         bones.push(Bone {
             limb: Limb::Thigh(side),
             parent: Some(0),
-            translation: Vec3::new(hip_x, -r * 0.20, species.body_length * 0.18),
-            rest: Quat::from_rotation_x(0.22),
+            translation: hip_mount(species, side, pitch),
+            rest: level * Quat::from_rotation_x(0.22),
             tip: Vec3::new(0.0, -thigh, 0.0),
             part: Part::Thigh,
         });
@@ -2373,8 +2523,15 @@ fn skeleton(species: &Species) -> Vec<Bone> {
             limb: Limb::Arm(side),
             parent: Some(0),
             translation: Vec3::new(arm_x, -r * 0.08, species.body_length * shoulder_t),
-            // Tucked forward on a biped, straight down on a quadruped.
-            rest: Quat::from_rotation_x(-0.55 * (1.0 - forelimb_is_planted(species))),
+            // Tucked forward on a biped, straight down on a quadruped, and
+            // hanging a little forward of straight on an upright animal —
+            // the ape's long arms.
+            rest: level
+                * if species.stands_upright() {
+                    Quat::from_rotation_x(-0.15)
+                } else {
+                    Quat::from_rotation_x(-0.55 * (1.0 - forelimb_is_planted(species)))
+                },
             tip: Vec3::new(0.0, -species.foreleg_length, 0.0),
             part: Part::Arm,
         });
@@ -2427,6 +2584,7 @@ fn spawn_one(
                         phase: 0.0,
                         gait: 0.0,
                         heading,
+                        pitch: species.upright,
                     },
                     // Starts knowing nothing. Only the root carries it, so
                     // `Query<&Senses>` is a query over animals, not parts.
@@ -2435,7 +2593,7 @@ fn spawn_one(
                     MeshMaterial3d(hide.clone()),
                     Transform {
                         translation: position,
-                        rotation: Quat::from_rotation_y(heading),
+                        rotation: body_rotation(heading, species.upright),
                         ..default()
                     },
                     Visibility::default(),
@@ -2596,13 +2754,24 @@ fn animate(
 
         let stride = creature.phase * TAU;
         let gait = creature.gait;
+        // How far the torso is pitched beyond its rest — a bear rearing to
+        // warn. The joints hanging off it turn back by as much, so the legs
+        // stay under it and the head looks ahead; the arms only partly, so
+        // the forepaws come up.
+        let extra = creature.pitch - species.upright;
+        let level = Quat::from_rotation_x(extra);
 
         let offset = match joint.limb {
             Limb::Neck => {
                 // Breathing while still, a slow nod in time with the stride
                 // while walking.
                 let breath = (idle * 0.7).sin() * 0.02;
-                Quat::from_rotation_x(breath + (stride * 2.0).sin() * species.head_bob * gait)
+                transform.rotation = level
+                    * joint.rest
+                    * Quat::from_rotation_x(
+                        breath + (stride * 2.0).sin() * species.head_bob * gait,
+                    );
+                continue;
             }
             Limb::Head => {
                 // Counter-rotates the neck's nod, so the head stays level
@@ -2622,7 +2791,10 @@ fn animate(
             }
             Limb::Thigh(side) => {
                 let swing = (stride + side.phase_offset() * TAU).sin();
-                Quat::from_rotation_x(swing * species.stride_swing * gait)
+                transform.translation = hip_mount(species, side, creature.pitch);
+                transform.rotation =
+                    level * joint.rest * Quat::from_rotation_x(swing * species.stride_swing * gait);
+                continue;
             }
             Limb::Shin(side) => {
                 // Quarter-stride behind the thigh: the knee bends as the leg
@@ -2636,7 +2808,10 @@ fn animate(
             }
             Limb::Arm(side) => {
                 let swing = (stride + side.phase_offset() * TAU).cos();
-                Quat::from_rotation_x(swing * 0.12 * gait + (idle * 0.9).sin() * 0.02)
+                transform.rotation = Quat::from_rotation_x(extra * (1.0 - ARMS_FOLLOW_THE_REAR))
+                    * joint.rest
+                    * Quat::from_rotation_x(swing * 0.12 * gait + (idle * 0.9).sin() * 0.02);
+                continue;
             }
         };
 
@@ -2679,6 +2854,42 @@ mod tests {
             .find(|(_, p, _, _)| *p == part)
             .map(|(_, _, base, tip)| (*base, *tip))
             .expect("every skeleton has one of each part")
+    }
+
+    /// Andrew, 2026-12-14: "the rearing bear/yeti need to be around 3.5m -
+    /// 4m high". Measured off the posed skeleton at full height — the Yeti at
+    /// its rest pitch plus its rear, a bear the same — to the crown of the
+    /// head, standing on level ground.
+    #[test]
+    fn an_animal_stood_up_is_three_and_a_half_to_four_metres() {
+        for species in [
+            Species::yeti(),
+            Species::short_faced_bear(),
+            Species::cave_bear(),
+        ] {
+            assert!(species.rear > 0.0, "{} does not rear", species.name);
+            let stood = Species {
+                upright: species.upright + species.rear,
+                ..species.clone()
+            };
+            let pose = rest_pose(&stood);
+            let (base, nose) = find(&pose, Part::Head);
+            let crown = species.leg_length + base.y.max(nose.y) + species.body_radius * 0.40;
+            assert!(
+                (3.5..=4.0).contains(&crown),
+                "{} stands {crown:.2} m tall",
+                species.name
+            );
+            // And still on its feet: the soles where the root says the
+            // ground is.
+            let (_, sole) = find(&pose, Part::Shin);
+            assert!(
+                (species.leg_length + sole.y).abs() < species.leg_length * 0.2,
+                "{}'s feet are {:.2} m off the ground stood up",
+                species.name,
+                species.leg_length + sole.y,
+            );
+        }
     }
 
     /// A body whose head ends up behind its hips, or whose feet dangle above
@@ -3045,11 +3256,13 @@ mod tests {
         // The glacier's mammals, held to the same rules among themselves:
         // a glacier island never carries a dinosaur to be confused with.
         let glacier = Species::glacier_pool();
-        assert_eq!(glacier.len(), 14);
+        assert_eq!(glacier.len(), 15, "fourteen mammals and the Yeti");
         for animal in &glacier {
             assert!(animal.coat.is_some(), "{} has no fur", animal.name);
+            // On four legs, or standing up on two with arms: never the
+            // theropod's two legs and tucked forelimbs.
             assert!(
-                forelimb_is_planted(animal) > 0.8,
+                forelimb_is_planted(animal) > 0.8 || animal.stands_upright(),
                 "{} is a mammal on two legs",
                 animal.name
             );
@@ -3374,8 +3587,10 @@ mod tests {
             let (_, nose) = find(&pose, Part::Head);
             let (_, foot) = find(&pose, Part::Foot);
             let (_, hand) = find(&pose, Part::Arm);
+            // Forward of the shoulder, which on an upright animal is nearly
+            // straight above the hips.
             assert!(
-                nose.z > species.body_length * 0.9,
+                nose.z > species.body_length * species.upright.cos() * 0.9,
                 "{name}: head behind the shoulder"
             );
             assert!(nose.y > 0.0, "{name}: head below the hips");

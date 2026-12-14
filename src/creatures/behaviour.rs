@@ -1417,7 +1417,17 @@ pub fn decide_and_move(
         transform.translation.z = next.y;
         transform.translation.y =
             (field.height_at(next.x, next.y) + species.leg_length).max(SEA_LEVEL);
-        transform.rotation = Quat::from_rotation_y(creature.heading);
+        // Stand up to warn, if this is an animal that does (a bear), and back
+        // down after: rising over about half a second, so the warning reads
+        // as a movement rather than a pop.
+        let stood = species.upright
+            + if act == Act::Threaten {
+                species.rear
+            } else {
+                0.0
+            };
+        creature.pitch += (stood - creature.pitch).clamp(-dt * 2.0, dt * 2.5);
+        transform.rotation = super::body_rotation(creature.heading, creature.pitch);
 
         // Phase advances with distance so the feet do not slide, whatever the
         // state is doing to the speed. The stride length is a property of the

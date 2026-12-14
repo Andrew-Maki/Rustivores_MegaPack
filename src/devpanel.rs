@@ -757,8 +757,21 @@ fn panel_ui(
                 // Baked into the head, so it respawns. Carnivores wear teeth
                 // whatever this says: they show them always.
                 slide(ui, &mut species.gape, 0.0..=0.9, "mouth open", " rad");
-                slide(ui, &mut species.tail_length, 0.5..=12.0, "tail", " m");
+                // Down to a stub: the sliders clamp existing values, so a
+                // floor above a bear's 0.15 m tail would quietly lengthen it
+                // (and respawn the herd) the moment this section was drawn.
+                slide(ui, &mut species.tail_length, 0.05..=12.0, "tail", " m");
                 slide(ui, &mut species.leg_length, 0.3..=6.0, "hip height", " m");
+                // The upright plan: baked into the rest pose, so it respawns.
+                // The rear is live — how far it stands up to warn.
+                slide(
+                    ui,
+                    &mut species.upright,
+                    0.0..=1.6,
+                    "stands upright",
+                    " rad",
+                );
+                slide(ui, &mut species.rear, 0.0..=1.4, "rears to warn", " rad");
 
                 ui.label("gait");
                 slide(
@@ -787,7 +800,9 @@ fn panel_ui(
                     "{}: {:.1} m nose to tail, {} — {} alive of {} on the island",
                     species.name,
                     species.total_length(),
-                    if species.foreleg_length >= species.leg_length * 0.7 {
+                    if species.stands_upright() {
+                        "stands upright"
+                    } else if species.foreleg_length >= species.leg_length * 0.7 {
                         "walks on four legs"
                     } else {
                         "walks on two"

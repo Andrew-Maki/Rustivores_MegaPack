@@ -1752,6 +1752,10 @@ impl Plugin for DevToolsPlugin {
                 tree_density: 0.0,
                 fern_density: 0.0,
                 rock_density: 0.0,
+                // The glacier has its own, or `--bare` there leaves the
+                // erratics standing in front of the subject.
+                glacier_tree_density: 0.0,
+                glacier_rock_density: 0.0,
                 ..default()
             })
             .insert_resource(GrassParams {
@@ -4828,10 +4832,12 @@ fn frame_creature(
     field: Res<Heightfield>,
     params: Res<PlayerParams>,
     sky: Res<SkyParams>,
-    creatures: Query<(Entity, &Transform, &Species), With<Creature>>,
+    mut creatures: Query<(Entity, &mut Transform, &Species, &mut Creature)>,
     player: Single<(&mut Player, &mut Transform), Without<Creature>>,
 ) {
-    const STAND_OFF: f32 = 15.0;
+    // Fifteen metres for a dinosaur, closer for anything small: a wolf or a
+    // Yeti at fifteen is a few dozen pixels and says nothing.
+    let stand_off = |species: &Species| (species.total_length() * 1.6).clamp(7.0, 15.0);
 
     let matches = |species: &Species| {
         state.wanted.is_empty() || species.name.to_lowercase().contains(&state.wanted)
@@ -4843,15 +4849,16 @@ fn frame_creature(
     // it had checked.
     if !state.subject.is_some_and(|it| creatures.contains(it)) {
         let mut best: Option<(f32, Entity)> = None;
-        for (entity, at, species) in &creatures {
+        for (entity, at, species, _) in &creatures {
             if !matches(species) {
                 continue;
             }
             let here = at.translation.xz();
             let (mut low, mut high) = (f32::MAX, f32::MIN);
             for s in 0..12 {
-                let probe =
-                    here + Vec2::from_angle(s as f32 / 12.0 * std::f32::consts::TAU) * STAND_OFF;
+                let probe = here
+                    + Vec2::from_angle(s as f32 / 12.0 * std::f32::consts::TAU)
+                        * stand_off(species);
                 let h = field.height_at(probe.x, probe.y);
                 low = low.min(h);
                 high = high.max(h);
@@ -4866,16 +4873,26 @@ fn frame_creature(
             return;
         };
         state.subject = Some(entity);
-        let name = creatures.get(entity).map(|(_, _, s)| s.name.as_str());
+        let chosen = creatures.get(entity).ok().map(|(_, _, s, _)| s);
         info!(
-            "--view-creature: watching a {}, ground spread {spread:.1} m over {STAND_OFF:.0} m",
-            name.unwrap_or("creature"),
+            "--view-creature: watching a {}, ground spread {spread:.1} m over {:.0} m",
+            chosen.map_or("creature", |s| s.name.as_str()),
+            chosen.map_or(15.0, stand_off),
         );
     }
 
-    let Ok((_, at, species)) = creatures.get(state.subject.expect("just chosen")) else {
+    let Ok((_, mut at, species, mut creature)) =
+        creatures.get_mut(state.subject.expect("just chosen"))
+    else {
         return;
     };
+    // `--rear`: held stood up, as it stands to warn, for a picture of the
+    // upright plan at full height. Behaviour eases it back down a little
+    // each frame and this puts it straight back.
+    if has_flag("--rear") {
+        creature.pitch = species.upright + species.rear;
+        at.rotation = crate::creatures::body_rotation(creature.heading, creature.pitch);
+    }
     let subject = at.translation;
 
     // Stand side-on, because a creature seen end-on is a vertical stack of
@@ -4908,7 +4925,7 @@ fn frame_creature(
     let feet = subject - Vec3::Y * species.leg_length * 0.9;
     let mut vantage = None;
     'search: for side in sides {
-        let stand = subject.xz() + side * STAND_OFF;
+        let stand = subject.xz() + side * stand_off(species);
         let ground = field.height_at(stand.x, stand.y);
         // Eye level first, then from above the animal's own back. The second
         // is what rescues a subject standing on higher ground, which on these
@@ -4925,7 +4942,7 @@ fn frame_creature(
     // Nothing clear on either side: look down from above rather than produce
     // no picture at all.
     let eye = vantage.unwrap_or_else(|| {
-        let stand = subject.xz() + sides[0] * STAND_OFF;
+        let stand = subject.xz() + sides[0] * stand_off(species);
         Vec3::new(stand.x, subject.y + 10.0, stand.y)
     });
 

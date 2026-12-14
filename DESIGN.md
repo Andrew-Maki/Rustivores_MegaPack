@@ -2391,6 +2391,26 @@ floor spec with budget to spare.
   finish" — trophy, and hunt-and-survive.
 - **M5 — Hub.** Lodge, mission and loadout selection, trophy progression,
   save profiles, settings including the audio toggles.
+
+  **Andrew's calls for the hub, 2026-12-14.** The hub comes before landing.
+  It is not the island compound, which stays as M4 specified it:
+  - **The armoury.** Choose the double rifle, the semi-auto or the bow. The
+    choice is made **only before the hunt**, and the rule "pick one and keep
+    it" stands: there is no switching in the field and no bench in the compound.
+  - **The bow is silent and lethal, for survival hunts only.** Its range is
+    50 m, arrows are unlimited, and it reloads in 0.3 s. Trophy hunts keep the
+    tranquiliser, so "trophy hunters carry no lethal weapon" is unchanged.
+    Arrows fly visibly and drop, so aiming at 50 m means holding over. Each
+    arrow hits weakly (several hits to drop an animal), which keeps the bow
+    from beating the semi-auto outright. Its silence is the trade against the
+    rifles' 300 m report.
+  - **The trophy room.** Trophies are saved to `userdata` and kept between
+    sessions. Each capture gets one mount: a model of the animal, labelled with
+    its species, date and island. As before, only a named quarry's capture
+    counts.
+  - **Choose the quarry.** Picking a species starts a named trophy hunt for it
+    and replaces the random pick. Only species that can live on the chosen
+    island are offered, and at least one is guaranteed to spawn.
 - **M6 — Objectives.** The variants beyond the two core hunt types: cull,
   photograph, recovery.
 - **M7 — Second island & glacier.** Ice Age rules, weather, cold.

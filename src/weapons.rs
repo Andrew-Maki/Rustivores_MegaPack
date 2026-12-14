@@ -481,10 +481,18 @@ pub fn body_capsules(
 ) -> [(Vec3, Vec3, f32); 5] {
     let forward = heading_vector(heading);
     let forward = Vec3::new(forward.x, 0.0, forward.y);
-    let lift = Vec3::Y * (species.eye_height() - species.leg_length);
-    let shoulders = at + forward * species.body_length * 0.5;
-    let hips = at - forward * species.body_length * 0.5;
-    let tail = hips - forward * species.tail_length;
+    // The torso's axis: level for nearly everything, close to vertical for an
+    // animal that stands up (the Yeti), whose hips are where it stands and
+    // whose shoulders are a body's length above them. At zero pitch these are
+    // exactly the old capsules.
+    let pitch = species.upright.max(0.0);
+    let axis = forward * pitch.cos() + Vec3::Y * pitch.sin();
+    let middle = at + Vec3::Y * (species.body_length * 0.5 * pitch.sin());
+    let lift =
+        Vec3::Y * (species.eye_height() - species.leg_length - species.body_length * pitch.sin());
+    let shoulders = middle + axis * species.body_length * 0.5;
+    let hips = middle - axis * species.body_length * 0.5;
+    let tail = hips - axis * species.tail_length;
     // The neck's forward reach shortens as it rises: a Brachiosaurus's head
     // is far above its shoulders, not far in front of them. Exactly the
     // neck's length at the usual 0.42 rad, which every other species has.
