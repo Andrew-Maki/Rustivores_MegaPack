@@ -99,7 +99,8 @@ impl Default for CompoundSiting {
     fn default() -> Self {
         Self {
             count: 2,
-            on_glacier: false,
+            // Andrew, 2026-12-14: on the glacier as well.
+            on_glacier: true,
             side: 36.0,
             apron: 6.0,
             blend: 20.0,

@@ -2578,6 +2578,11 @@ impl Plugin for DevToolsPlugin {
             // After the herd, so a respawn is seen the frame it happens rather
             // than the frame after.
             .add_systems(Update, frame_creature.after(crate::creatures::Deciding));
+            // `--demo`: a hands-off look at a weapon in use, for reviewing the
+            // visuals — the gun on screen, firing at the framed animal.
+            if has("--demo") {
+                app.add_systems(Update, demo_fire.after(frame_creature));
+            }
         }
         if has("--aerial") {
             app.insert_resource(FrameIsland { done: false })
@@ -5745,6 +5750,56 @@ fn frame_creature(
     });
 
     place_camera(player, params.stand_eye_height, eye, subject);
+}
+
+/// `--demo`, with `--view-creature`: fire the hunt's weapon at the framed
+/// animal every couple of seconds — quicker with the bow — aimed at its
+/// middle with the holdover its range needs, so a reviewer sees the gun
+/// kick, the round land and the animal react without touching the mouse.
+/// A review aid, not a test: it checks nothing and does not exit.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a demo shot reads the clock, the framed subject, the gun and \
+              the hunter, and pulls the trigger"
+)]
+fn demo_fire(
+    time: Res<Time>,
+    state: Res<FrameCreature>,
+    hunt: Res<crate::weapons::Hunt>,
+    params: Res<crate::weapons::WeaponParams>,
+    creatures: Query<(&Transform, &Species), With<Creature>>,
+    player: Single<&Transform, (With<Player>, Without<Creature>)>,
+    mut fire: MessageWriter<crate::weapons::Fire>,
+    mut next_at: Local<f32>,
+) {
+    let now = time.elapsed_secs();
+    if *next_at == 0.0 {
+        // Let the island and the herd settle, and the framing find its feet.
+        *next_at = now + 3.0;
+    }
+    let Some((at, species)) = state.subject.and_then(|it| creatures.get(it).ok()) else {
+        return;
+    };
+    if now < *next_at {
+        return;
+    }
+    let weapon = hunt.weapon();
+    *next_at = now
+        + if weapon == crate::weapons::Weapon::Bow {
+            1.0
+        } else {
+            2.0
+        };
+    let gun = params.gun(weapon);
+    let from = player.translation;
+    // The middle of the body, not the hips the root sits at.
+    let middle = at.translation + at.rotation * Vec3::Z * species.body_length * 0.4;
+    let distance = from.distance(middle);
+    let aim = middle + Vec3::Y * crate::weapons::holdover(gun, params.gravity, distance);
+    fire.write(crate::weapons::Fire {
+        from,
+        dir: (aim - from).normalize_or(Vec3::NEG_Z),
+    });
 }
 
 fn frame_volcano(

@@ -31,7 +31,36 @@ The session's work, in order:
    muzzle band. `viewmodel::DOUBLE_BARREL` holds the length, and a test pins
    it.
 
-**Open questions for Andrew**, gathered from the three branches below:
+**Andrew's answers, later the same day, all built (202 tests):**
+
+- **Wounded herbivores bite and stomp.** They already charged and struck as
+  predators do. Now the strike is named by size (`behaviour::strike_of`): one
+  whose back stands over the hunter's eye stomps ("trampled by a
+  Triceratops"), and a smaller one bites. Both do the same damage.
+  `a_herbivore_fighting_back_stomps_or_bites_the_hunter` runs the real
+  system.
+- **Bow:** 0.6 of a round is right, and a spent arrow falls and sticks, as
+  built.
+- **Compound:**
+  - The Allosaurus biting at the roof edge stays.
+  - A raptor left inside stays.
+  - The banks are fine.
+  - **Compounds are on the glacier too** (`on_glacier` defaults to true).
+    `--compound-test --island glacier` passes.
+- **The hub remembers its choices** between launches: island, hunt, weapon
+  and quarry, but not the seed. They are saved on landing as
+  `Profile::last_hunt` in `profile.ron` and restored on a launch that shows
+  the hub. A quarry that cannot live on the remembered island is dropped. The
+  14 m mount cap and the F1 panel staying unusable under the hub are fine as
+  they are.
+- **No change wanted** to the muskox coat, the rump ring or the mammoth tusk.
+- **`--demo`** (with `--view-creature`) fires the hunt's weapon at the framed
+  animal every 2 s (every 1 s with the bow), with the gun on screen. It is a
+  review aid only.
+- **Push:** not yet asked. Do not push until Andrew says so.
+
+**Open questions for Andrew**, gathered from the three branches below
+(since answered, above):
 
 - **Bow:** is 0.6 of a round per arrow the right damage? An arrow in a body
   is only a small tick at 30 m. Should a spent arrow past 50 m fall and

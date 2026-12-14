@@ -143,12 +143,17 @@ fn cutting_the_pads_moves_neither_the_drop_zone_nor_the_lava() {
     }
 }
 
-/// The glacier gets none unless asked, and zero means zero.
+/// The glacier gets them by default (Andrew, 2026-12-14) and none when told
+/// not to, and zero means zero.
 #[test]
 fn the_glacier_and_a_count_of_zero_get_no_compounds() {
     for terrain in [
         TerrainParams {
             biome: Biome::Glacier,
+            compounds: CompoundSiting {
+                on_glacier: false,
+                ..CompoundSiting::default()
+            },
             ..TerrainParams::default()
         },
         TerrainParams {

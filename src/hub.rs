@@ -71,6 +71,7 @@ use crate::session::{NewHunt, NextHunt, Session};
 use crate::settings::{Quality, SettingsIo};
 use crate::weapons::{Hunt, HuntType, Rifle, Weapon};
 use crate::world::heightfield::{Biome, TerrainParams};
+use serde::{Deserialize, Serialize};
 
 /// The render layer the trophy room lives on, apart from the island (layer
 /// 0): the island's sun does not light it and its lights do not light the
@@ -126,7 +127,7 @@ impl Page {
 }
 
 /// The three hunts, as the player chooses them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HuntChoice {
     #[default]
     Survive,
@@ -637,11 +638,53 @@ impl Plugin for HubPlugin {
 }
 
 /// The first visit starts from whatever the launch set up: the saved island
-/// kind and the hunt the flags (or the defaults) chose.
-fn take_the_island_as_found(mut hub: ResMut<Hub>, terrain: Res<TerrainParams>, hunt: Res<Hunt>) {
+/// kind and the hunt the flags (or the defaults) chose — and then, on a
+/// launch that shows the hub, from the choices it last landed with.
+fn take_the_island_as_found(
+    mut hub: ResMut<Hub>,
+    terrain: Res<TerrainParams>,
+    hunt: Res<Hunt>,
+    profile: Res<Profile>,
+) {
     hub.choices.biome = terrain.biome;
     hub.choices.hunt = HuntChoice::of(&hunt);
     hub.choices.rifle = hunt.rifle;
+    if hub.enabled
+        && let Some(last) = &profile.last_hunt
+    {
+        last.restore(&mut hub.choices);
+        info!("Hub: as last time — {}", hub.choices.hunt.name());
+    }
+}
+
+/// The choices kept between launches: everything but the seed, because a
+/// new launch is a new island unless one is typed in.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Remembered {
+    pub biome: Biome,
+    pub hunt: HuntChoice,
+    pub rifle: Rifle,
+    pub quarry: Option<String>,
+}
+
+impl Remembered {
+    pub fn of(choices: &Choices) -> Self {
+        Self {
+            biome: choices.biome,
+            hunt: choices.hunt,
+            rifle: choices.rifle,
+            quarry: choices.quarry.clone(),
+        }
+    }
+
+    /// Put them back, through `set_biome` so a quarry that cannot live on
+    /// the island — a species renamed or removed since — is dropped.
+    pub fn restore(&self, choices: &mut Choices) {
+        choices.hunt = self.hunt;
+        choices.rifle = self.rifle;
+        choices.quarry = self.quarry.clone();
+        choices.set_biome(self.biome);
+    }
 }
 
 /// The HUD, the map and the summary belong to the island camera, so they go
@@ -788,6 +831,8 @@ struct Landing<'w> {
     next: ResMut<'w, NextHunt>,
     new_hunt: MessageWriter<'w, NewHunt>,
     exit: MessageWriter<'w, AppExit>,
+    /// Where the choices are remembered, with the trophies.
+    path: Res<'w, ProfilePath>,
 }
 
 /// Do what was asked.
@@ -795,7 +840,7 @@ fn act(
     mut actions: MessageReader<HubAction>,
     mut hub: ResMut<Hub>,
     mut view: ResMut<RoomView>,
-    profile: Res<Profile>,
+    mut profile: ResMut<Profile>,
     mut audio: ResMut<AudioParams>,
     mut io: ResMut<SettingsIo>,
     mut landing: Landing,
@@ -891,6 +936,21 @@ fn act(
                 hub.typing = Some(typed);
             }
             HubAction::Land => {
+                // Andrew, 2026-12-14: the hub's choices are remembered
+                // between launches. Saved on landing, with the trophies;
+                // an unattended run has no profile and saves nothing.
+                let remembered = Some(Remembered::of(&hub.choices));
+                if profile.last_hunt != remembered {
+                    profile.last_hunt = remembered;
+                    if let Some(at) = &landing.path.0
+                        && let Err(err) = profile.write(at)
+                    {
+                        error!(
+                            "Hub: could not remember the choices in {}: {err}",
+                            at.display()
+                        );
+                    }
+                }
                 land(&mut hub, &mut landing);
             }
             HubAction::Quit => {

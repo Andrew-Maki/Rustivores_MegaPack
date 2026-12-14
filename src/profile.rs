@@ -37,6 +37,9 @@ pub struct Profile {
     /// Every capture that paid, oldest first. Each is one mount. DESIGN.md:
     /// every trophy is worth exactly one trophy, so the count is the score.
     pub trophies: Vec<Trophy>,
+    /// The hub's choices when it last landed, restored on the next launch
+    /// (Andrew, 2026-12-14). `None` for a new player.
+    pub last_hunt: Option<crate::hub::Remembered>,
 }
 
 /// One capture: enough to rebuild the mount exactly and to label it.
@@ -237,6 +240,7 @@ pub fn sample_profile() -> Profile {
             trophy(Species::yeti(), glacier(77), 20_799, 18.0),
             trophy(Species::megaloceros(), glacier(6), 20_801, 12.0),
         ],
+        last_hunt: None,
     }
 }
 
@@ -458,6 +462,52 @@ mod tests {
         let old: Profile = ron::from_str("(trophies: [(species: (name: \"Allosaurus\"))])")
             .expect("a sparse profile reads");
         assert_eq!(old.trophies[0].species.name, "Allosaurus");
+    }
+
+    /// The hub's last choices survive the file and come back as they went
+    /// in, bar the seed; a quarry that cannot live on the remembered island
+    /// is dropped rather than offered.
+    #[test]
+    fn the_last_hunt_is_remembered() {
+        use crate::hub::{Choices, HuntChoice, Remembered};
+        use crate::weapons::Rifle;
+        let path = std::env::temp_dir().join(format!(
+            "rustivores-remember-test-{}.ron",
+            std::process::id()
+        ));
+        let chosen = Choices {
+            biome: Biome::Glacier,
+            hunt: HuntChoice::Named,
+            rifle: Rifle::Bow,
+            quarry: Some("Yeti".into()),
+            seed: 7,
+        };
+        let profile = Profile {
+            last_hunt: Some(Remembered::of(&chosen)),
+            ..sample_profile()
+        };
+        profile.write(&path).expect("write");
+        let read = Profile::read(&path).expect("read").expect("there");
+        fs::remove_file(&path).ok();
+        let mut restored = Choices::default();
+        read.last_hunt
+            .as_ref()
+            .expect("kept")
+            .restore(&mut restored);
+        assert_eq!(
+            Choices {
+                seed: chosen.seed,
+                ..restored.clone()
+            },
+            chosen
+        );
+
+        let stale = Remembered {
+            biome: Biome::Tropical,
+            ..Remembered::of(&chosen)
+        };
+        stale.restore(&mut restored);
+        assert_eq!(restored.quarry, None, "no Yeti on a tropical island");
     }
 
     /// An unattended run never touches the player's profile; `--profile`

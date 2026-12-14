@@ -45,7 +45,9 @@ impl Default for ViewmodelParams {
         .iter()
         .any(|flag| crate::devtools::has_flag(flag));
         Self {
-            shown: !vantage,
+            // `--demo` is the exception: it frames an animal *to* show the gun
+            // in use.
+            shown: !vantage || crate::devtools::has_flag("--demo"),
             offset: Vec3::new(0.20, -0.19, -0.33),
             recoil: 1.0,
             sway: 1.0,

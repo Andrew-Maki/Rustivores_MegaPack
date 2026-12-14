@@ -1483,6 +1483,42 @@ pub fn wades(dangerous: bool, act: Act, goal: Goal, field: &Heightfield) -> bool
         && matches!(goal, Goal::Approach(target) if field.in_lake(target))
 }
 
+/// What an animal's strike on the hunter is.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Blow {
+    Bite,
+    /// A herbivore whose back stands over the hunter's head, coming down on
+    /// them.
+    Stomp,
+}
+
+impl Blow {
+    pub fn past(self) -> &'static str {
+        match self {
+            Blow::Bite => "Bitten",
+            Blow::Stomp => "Stomped on",
+        }
+    }
+
+    pub fn killed(self) -> &'static str {
+        match self {
+            Blow::Bite => "Killed",
+            Blow::Stomp => "Trampled",
+        }
+    }
+}
+
+/// A predator always bites. A herbivore fighting back stomps if its back —
+/// the hips plus the body's depth — is above the hunter's eye, and bites
+/// otherwise.
+pub fn strike_of(species: &Species, hips: Vec3, eye: Vec3) -> Blow {
+    if species.temperament == Temperament::Benign && hips.y + species.body_radius > eye.y {
+        Blow::Stomp
+    } else {
+        Blow::Bite
+    }
+}
+
 /// Land bites on the player.
 ///
 /// Separate from [`decide_and_move`] because it writes to `PlayerVitals`,
@@ -1530,7 +1566,15 @@ pub fn strike_the_hunter(
         // Per animal, because a Stegosaurus and an Allosaurus do very
         // different things to a person — which is the whole reason the species
         // is a component rather than a global.
+        //
+        // Andrew, 2026-12-14: "herbivores can bite and stomp on hunter if
+        // wounded and fighting back." The charge that gets one here is the
+        // wounded fight-back; what it does on arrival depends on its size
+        // against you. One whose back stands over your head comes down on
+        // you; anything smaller bites, as a predator does. Same damage
+        // either way — it is the animal's mass, not the verb.
         let bite = species.bite_damage();
+        let blow = strike_of(species, root, signals.eye);
         behaviour.strike_in = species.strike_cooldown;
         vitals.health -= bite;
         vitals.last_bite_for = 0.0;
@@ -1542,14 +1586,21 @@ pub fn strike_the_hunter(
 
         if vitals.health > 0.0 {
             warn!(
-                "Bitten for {bite:.0} — {:.0} health left of {:.0}, and nothing heals",
-                vitals.health, player_params.max_health,
+                "{} by a {} for {bite:.0} — {:.0} health left of {:.0}, and nothing heals",
+                blow.past(),
+                species.name,
+                vitals.health,
+                player_params.max_health,
             );
         } else {
             // DESIGN.md: "death ends the hunt". The session puts up the
             // summary; this records what did it.
-            warn!("Killed by a {}. The hunt is over.", species.name);
-            vitals.killed_by = Some(format!("killed by a {}", species.name));
+            warn!("{} by a {}. The hunt is over.", blow.killed(), species.name);
+            vitals.killed_by = Some(format!(
+                "{} by a {}",
+                blow.killed().to_lowercase(),
+                species.name
+            ));
         }
 
         // One bite per frame, however many animals are in reach: being
@@ -2680,6 +2731,54 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Andrew, 2026-12-14: "herbivores can bite and stomp on hunter if
+    /// wounded and fighting back." Through the real system: a charging
+    /// Triceratops in reach hurts the hunter and stomps, a charging
+    /// Pachycephalosaurus — its back below a standing hunter's eye — bites,
+    /// and each records what killed them in its own words.
+    #[test]
+    fn a_herbivore_fighting_back_stomps_or_bites_the_hunter() {
+        for (species, blow) in [
+            (crate::creatures::Species::triceratops(), Blow::Stomp),
+            (crate::creatures::Species::pachycephalosaurus(), Blow::Bite),
+        ] {
+            assert_eq!(species.temperament, Temperament::Benign);
+            let mut app = App::new();
+            let signals = HunterSignals::standing_at(Vec3::Y * 1.7);
+            let eye = signals.eye;
+            app.init_resource::<Time>()
+                .init_resource::<PlayerParams>()
+                .insert_resource(signals)
+                .insert_resource(crate::player::PlayerVitals {
+                    health: 1.0,
+                    ..default()
+                })
+                .add_message::<Attack>()
+                .add_systems(Update, strike_the_hunter);
+            let mut behaviour = individual(&BehaviourParams::default(), Vec2::ZERO);
+            behaviour.act = Act::Charge;
+            behaviour.strike_in = 0.0;
+            let hips = Vec3::new(0.0, species.leg_length, species.strike_reach * 0.5);
+            assert_eq!(strike_of(&species, hips, eye), blow, "{}", species.name);
+            app.world_mut().spawn((
+                Transform::from_translation(hips),
+                behaviour,
+                senses(false, false, true, Vec2::ZERO),
+                species.clone(),
+            ));
+            app.update();
+
+            let vitals = app.world().resource::<crate::player::PlayerVitals>();
+            assert!(vitals.health <= 0.0, "{} did no harm", species.name);
+            let cause = vitals.killed_by.clone().unwrap_or_default();
+            let word = match blow {
+                Blow::Stomp => "trampled",
+                Blow::Bite => "killed",
+            };
+            assert_eq!(cause, format!("{word} by a {}", species.name));
+        }
+    }
 
     fn senses(smells: bool, hears: bool, sees: bool, at: Vec2) -> Senses {
         Senses {
