@@ -1354,6 +1354,8 @@ pub fn is_automated() -> bool {
         "--track-test",
         "--miss-test",
         "--session-test",
+        "--hub-shot",
+        "--trophy-shot",
     ]
     .iter()
     .any(|flag| has_flag(flag))

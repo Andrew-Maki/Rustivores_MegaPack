@@ -216,6 +216,9 @@ pub struct SettingsIo {
     pub load: bool,
     /// Apply a preset on the next frame.
     pub apply_quality: Option<Quality>,
+    /// The preset last applied or loaded, for the hub's settings page to
+    /// show. `None` when nothing says (a file from before this was saved).
+    pub quality: Option<Quality>,
     /// Last thing that happened, shown in the panel.
     pub status: String,
 }
@@ -257,6 +260,7 @@ fn load_at_startup(
     // measure a preset without touching the saved file.
     if let Some(forced) = crate::devtools::forced_quality() {
         forced.apply(&mut sky, &mut foliage, &mut grass, &mut render);
+        io.quality = Some(forced);
         io.status = format!("--quality {} (command line)", forced.name());
         info!("Settings: {}", io.status);
         return;
@@ -272,6 +276,7 @@ fn load_at_startup(
         *render = settings.render;
         *wind = settings.wind;
         *audio = settings.audio;
+        io.quality = Some(settings.quality);
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
         return;
@@ -279,6 +284,7 @@ fn load_at_startup(
 
     let quality = Quality::for_adapter(&adapter);
     quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
+    io.quality = Some(quality);
     io.status = format!(
         "no saved settings; {} quality chosen for {}",
         quality.name(),
@@ -302,15 +308,17 @@ fn service_requests(
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
+        io.quality = Some(quality);
         io.status = format!("{} quality applied", quality.name());
         info!("Settings: {}", io.status);
     }
 
     if std::mem::take(&mut io.save) {
         let settings = Settings {
-            // Recorded for information; the individual values are what is
-            // actually restored, since the panel can diverge from any preset.
-            quality: Quality::default(),
+            // Recorded for information and for the hub to show; the
+            // individual values are what is actually restored, since the
+            // panel can diverge from any preset.
+            quality: io.quality.unwrap_or_default(),
             terrain: terrain.clone(),
             foliage: foliage.clone(),
             grass: grass.clone(),
@@ -341,6 +349,7 @@ fn service_requests(
                 *render = settings.render;
                 *wind = settings.wind;
                 *audio = settings.audio;
+                io.quality = Some(settings.quality);
                 format!("loaded {SETTINGS_FILE}")
             }
             None => format!("no readable {SETTINGS_FILE}"),

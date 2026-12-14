@@ -25,7 +25,7 @@ use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use crate::creatures::behaviour::Temperament;
-use crate::creatures::{Body, Creature, CreatureParams, Species};
+use crate::creatures::{Body, ChosenQuarry, Creature, CreatureParams, Species};
 use crate::player::{Player, PlayerParams, PlayerVitals, UiFocus};
 use crate::util::{hash3, unit};
 use crate::weapons::{Armoury, Hunt, HuntType};
@@ -225,6 +225,24 @@ impl Session {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct NewHunt;
 
+/// What the next hunt is, when something chose it — the hub. Taken by the
+/// next [`NewHunt`], which applies all of it at once, in the same place and
+/// frame the seed has always changed. Applied any earlier, a new island kind
+/// or quarry would roll and place a herd on the old island just before the
+/// rebuild takes it away, and a new hunt type would name a quarry from the
+/// old island's animals. Without a seed the clock picks, as `Enter` always
+/// has; an empty field leaves that part as it was.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct NextHunt {
+    pub seed: Option<u32>,
+    pub biome: Option<crate::world::heightfield::Biome>,
+    /// `Some` sets [`ChosenQuarry`]: to a species, or to none.
+    pub quarry: Option<Option<String>>,
+    /// The hunt's kind, the survival weapon, and whether it is for any
+    /// animal — the three fields of [`Hunt`] the hub chooses.
+    pub hunt: Option<(HuntType, crate::weapons::Rifle, bool)>,
+}
+
 /// The obelisk at the drop zone: where the hunt starts and where it ends.
 #[derive(Component)]
 pub struct Obelisk;
@@ -251,6 +269,7 @@ impl Plugin for SessionPlugin {
                 ..default()
             })
             .add_message::<NewHunt>()
+            .init_resource::<NextHunt>()
             .add_systems(
                 Update,
                 (
@@ -330,6 +349,7 @@ fn follow_the_quarry(
     time: Res<Time>,
     hunt: Res<Hunt>,
     roster: Res<CreatureParams>,
+    chosen: Res<ChosenQuarry>,
     keys: Res<ButtonInput<KeyCode>>,
     focus: Res<UiFocus>,
     mut session: ResMut<Session>,
@@ -402,7 +422,7 @@ fn follow_the_quarry(
             session.survival_run = true;
         }
     } else {
-        named_quarry(&mut session, &living, &bodies);
+        named_quarry(&mut session, &living, &bodies, chosen.0.as_deref());
     }
 
     if session.prompt_for > 0.0 && !focus.keyboard && keys.just_pressed(KeyCode::KeyF) {
@@ -411,18 +431,22 @@ fn follow_the_quarry(
 }
 
 /// A named trophy hunt: choose the species, announce it, and watch it.
+/// `chosen` is the species picked in the hub, if one was; otherwise the pick
+/// is random.
 fn named_quarry(
     session: &mut Session,
     living: &Query<&Species, With<Creature>>,
     bodies: &Query<(&Species, &Body)>,
+    chosen: Option<&str>,
 ) {
     if session.survival_run {
         return;
     }
 
-    // Choose, once there is something to choose from: a random species from
-    // those actually on the island. Andrew: "random species, tell the hunter
-    // what it is."
+    // Choose, once there is something to choose from. The species picked in
+    // the hub (Andrew, 2026-12-14: it "replaces the random pick"), which the
+    // roll guaranteed a place; otherwise a random species from those actually
+    // on the island. Andrew: "random species, tell the hunter what it is."
     if session.quarry.is_none() {
         let present: Vec<String> = session
             .census
@@ -433,8 +457,17 @@ fn named_quarry(
         if present.is_empty() {
             return;
         }
-        let pick = (unit(hash3(clock_seed(), 0x0A44_7777, 1)) * present.len() as f32) as usize;
-        let name = present[pick.min(present.len() - 1)].clone();
+        let name = match chosen {
+            Some(name) if present.iter().any(|it| it == name) => name.to_string(),
+            _ => {
+                if let Some(name) = chosen {
+                    warn!("The chosen quarry, {name}, is not on the island; choosing at random");
+                }
+                let pick =
+                    (unit(hash3(clock_seed(), 0x0A44_7777, 1)) * present.len() as f32) as usize;
+                present[pick.min(present.len() - 1)].clone()
+            }
+        };
         let count = living.iter().filter(|it| it.name == name).count();
         session.say(format!(
             "Your quarry is the {name}. {count} on the island — tranquilise one."
@@ -771,8 +804,16 @@ fn show_the_summary(
         }
         _ => String::new(),
     };
+    // With the hub, `Enter` goes back to it and `N` lands again with the
+    // same choices; without it (`--no-hub`, every self-test) `Enter` is the
+    // new hunt it always was.
+    let next = if crate::hub::enabled() {
+        "Enter — back to the hub   ·   N — the same hunt again, on a new island"
+    } else {
+        "Enter — a new hunt on a new island"
+    };
     let text = format!(
-        "{}\n\n{}   ·   {:.1} minutes\n{quarry}kills {}   captures {}\n\nEnter — a new hunt on a new island",
+        "{}\n\n{}   ·   {:.1} minutes\n{quarry}kills {}   captures {}\n\n{next}",
         ending.title(),
         hunt.name(),
         minutes,
@@ -803,7 +844,9 @@ fn show_the_summary(
         ));
 }
 
-/// `Enter` after a hunt: a new island, everything reset.
+/// `Enter` after a hunt: a new island, everything reset. The island is the
+/// one [`NextHunt`] describes, if the hub chose it, or a new one from the
+/// clock.
 #[expect(
     clippy::too_many_arguments,
     reason = "a new hunt resets the island, the hunter, the weapon, the climb \
@@ -815,6 +858,9 @@ fn start_a_new_hunt(
     mut requests: MessageReader<NewHunt>,
     mut session: ResMut<Session>,
     mut terrain: ResMut<TerrainParams>,
+    mut next: ResMut<NextHunt>,
+    mut chosen: ResMut<ChosenQuarry>,
+    mut hunt: ResMut<Hunt>,
     mut rebuild: ResMut<crate::world::WorldRebuild>,
     mut vitals: ResMut<PlayerVitals>,
     params: Res<PlayerParams>,
@@ -830,7 +876,19 @@ fn start_a_new_hunt(
     for entity in &summary {
         commands.entity(entity).despawn();
     }
-    terrain.seed = clock_seed();
+    let next = std::mem::take(&mut *next);
+    terrain.seed = next.seed.unwrap_or_else(clock_seed);
+    if let Some(biome) = next.biome {
+        terrain.biome = biome;
+    }
+    if let Some(quarry) = next.quarry {
+        chosen.0 = quarry;
+    }
+    if let Some((kind, rifle, any_animal)) = next.hunt {
+        hunt.kind = kind;
+        hunt.rifle = rifle;
+        hunt.any_animal = any_animal;
+    }
     rebuild.requested = true;
     *vitals = PlayerVitals {
         health: params.max_health,
@@ -843,7 +901,11 @@ fn start_a_new_hunt(
         ..default()
     };
     player.into_inner().noclip = false;
-    info!("A new hunt, on island {}", terrain.seed);
+    info!(
+        "A new hunt, on {} island {}",
+        terrain.biome.name(),
+        terrain.seed
+    );
 }
 
 /// A seed from the clock: the new island, the quarry, the sea.

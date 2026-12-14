@@ -72,7 +72,6 @@ pub enum Rifle {
     Double,
 }
 
-#[allow(dead_code, reason = "read by the hub's armoury, which is being built")]
 impl Rifle {
     /// Every survival weapon, in the order the hub's armoury lists them.
     pub const ALL: &[Rifle] = &[Rifle::SemiAuto, Rifle::Double];

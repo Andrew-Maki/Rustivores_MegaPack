@@ -21,6 +21,7 @@
 
 pub mod behaviour;
 pub mod body;
+pub mod mount;
 pub mod skin;
 pub mod steering;
 
@@ -1499,6 +1500,124 @@ pub fn roll_roster(pool: &[Species], seed: u32) -> Vec<Population> {
     roster
 }
 
+/// The species a named trophy hunt was set out for, chosen in the hub.
+/// Andrew, 2026-12-14: picking a species "replaces the random pick", and "at
+/// least one is guaranteed to spawn". `None` — a random quarry, an "any
+/// animal" hunt, a survival hunt — rolls the island exactly as before.
+#[derive(Resource, Clone, Debug, Default, PartialEq)]
+pub struct ChosenQuarry(pub Option<String>);
+
+/// DESIGN.md's counts for one island, "2–5 dangerous creatures and 10–20
+/// benign", which a guaranteed quarry must not break.
+const DESIGN_DANGEROUS: [usize; 2] = [2, 5];
+const DESIGN_BENIGN: [usize; 2] = [10, 20];
+
+/// [`roll_roster`], with `quarry` guaranteed a place on the island.
+///
+/// The roll is made as usual. If it already holds the quarry, that is the
+/// island; if not, the quarry **takes the place of one species of its own
+/// temperament** rather than being added on top, so the island still holds
+/// 2–5 dangerous and 10–20 benign animals, in whole groups. Either way the
+/// quarry is moved to the front of the roster, so its groups are placed
+/// first, while the island has the most room. A quarry that cannot live in
+/// `pool` (the hub never offers one) leaves the roll alone.
+pub fn roll_roster_with(pool: &[Species], seed: u32, quarry: Option<&str>) -> Vec<Population> {
+    let mut roster = roll_roster(pool, seed);
+    let Some(name) = quarry else {
+        return roster;
+    };
+    let Some(wanted) = pool.iter().find(|it| it.name == name) else {
+        warn!("Creatures: the chosen quarry {name} cannot live on this island; rolled without it");
+        return roster;
+    };
+    let at = match roster
+        .iter()
+        .position(|it| it.species.name == name && it.count > 0)
+    {
+        Some(at) => at,
+        None => swap_in(&mut roster, wanted, seed),
+    };
+    let entry = roster.remove(at);
+    roster.insert(0, entry);
+    roster
+}
+
+/// Put `wanted` on the island in place of one species of its temperament,
+/// keeping DESIGN.md's counts. Returns where it went.
+fn swap_in(roster: &mut Vec<Population>, wanted: &Species, seed: u32) -> usize {
+    let [low, high] = if wanted.temperament == behaviour::Temperament::Dangerous {
+        DESIGN_DANGEROUS
+    } else {
+        DESIGN_BENIGN
+    };
+    let few = wanted.group[0].max(1) as usize;
+    let many = (wanted.group[1] as usize).max(few);
+    let same: Vec<usize> = (0..roster.len())
+        .filter(|&i| roster[i].species.temperament == wanted.temperament)
+        .collect();
+    if same.is_empty() {
+        roster.push(Population {
+            species: wanted.clone(),
+            count: few.max(low).min(many.max(few)),
+        });
+        return roster.len() - 1;
+    }
+    let total: usize = same.iter().map(|&i| roster[i].count).sum();
+    // Which one gives way is rolled from the seed, so the same island with
+    // the same quarry is the same island.
+    let start = (unit(hash3(seed, 0x0A44_7777, 7)) * same.len() as f32) as usize;
+    let order: Vec<usize> = (0..same.len())
+        .map(|k| same[(start + k) % same.len()])
+        .collect();
+    // First choice: a species whose place a whole group of the quarry can
+    // take with the counts still inside DESIGN.md's.
+    let fits = order.iter().find_map(|&i| {
+        let others = total - roster[i].count;
+        let lo = few.max(low.saturating_sub(others));
+        let hi = many.min(high.saturating_sub(others));
+        (lo <= hi).then(|| (i, roster[i].count.clamp(lo, hi)))
+    });
+    if let Some((i, count)) = fits {
+        roster[i] = Population {
+            species: wanted.clone(),
+            count,
+        };
+        return i;
+    }
+    // Otherwise the quarry's smallest group goes in, and the others give or
+    // take whole animals — never below their own smallest group — until the
+    // counts are DESIGN.md's again.
+    let i = order[0];
+    roster[i] = Population {
+        species: wanted.clone(),
+        count: few,
+    };
+    let sum = |roster: &[Population]| same.iter().map(|&k| roster[k].count).sum::<usize>();
+    while sum(roster) > high {
+        let Some(k) = same
+            .iter()
+            .copied()
+            .filter(|&k| k != i && roster[k].count > roster[k].species.group[0].max(1) as usize)
+            .max_by_key(|&k| roster[k].count)
+        else {
+            break;
+        };
+        roster[k].count -= 1;
+    }
+    while sum(roster) < low {
+        let Some(k) = same
+            .iter()
+            .copied()
+            .filter(|&k| roster[k].count < (roster[k].species.group[1] as usize).max(1))
+            .min_by_key(|&k| roster[k].count)
+        else {
+            break;
+        };
+        roster[k].count += 1;
+    }
+    i
+}
+
 /// The parts of [`CreatureParams`] that are baked into meshes and placement,
 /// and therefore need the herd respawned when they change.
 ///
@@ -1986,6 +2105,7 @@ impl Plugin for CreaturesPlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<CreatureParams>()
             .init_resource::<CreatureGeneration>()
+            .init_resource::<ChosenQuarry>()
             .init_resource::<Herd>()
             .init_resource::<behaviour::BehaviourParams>()
             .init_resource::<steering::SteeringParams>()
@@ -2018,19 +2138,32 @@ impl Plugin for CreaturesPlugin {
     }
 }
 
+/// The island a roll was made for: its seed, its biome, its quarry.
+type RolledFor = (u32, crate::world::heightfield::Biome, Option<String>);
+
 /// A new island, a new mix of animals — see [`CreatureParams::roll`]. The
-/// changed roster changes the herd's shape, which respawns it.
+/// changed roster changes the herd's shape, which respawns it. A quarry
+/// chosen in the hub is guaranteed a place ([`roll_roster_with`]).
 fn roll_the_island(
     mut params: ResMut<CreatureParams>,
     terrain: Res<TerrainParams>,
-    mut rolled_for: Local<Option<(u32, crate::world::heightfield::Biome)>>,
+    quarry: Option<Res<ChosenQuarry>>,
+    mut rolled_for: Local<Option<RolledFor>>,
 ) {
-    let island = (terrain.seed, terrain.biome);
-    if !params.roll || *rolled_for == Some(island) {
+    let island = (
+        terrain.seed,
+        terrain.biome,
+        quarry.and_then(|it| it.0.clone()),
+    );
+    if !params.roll || rolled_for.as_ref() == Some(&island) {
         return;
     }
+    params.roster = roll_roster_with(
+        &Species::pool_for(terrain.biome),
+        terrain.seed,
+        island.2.as_deref(),
+    );
     *rolled_for = Some(island);
-    params.roster = roll_roster(&Species::pool_for(terrain.biome), terrain.seed);
     info!(
         "Creatures: {} island {} rolled {}",
         terrain.biome.name(),
@@ -3634,6 +3767,70 @@ mod tests {
                     other.name
                 );
             }
+        }
+    }
+
+    /// **A chosen quarry is on the island** — Andrew, 2026-12-14: "at least
+    /// one is guaranteed to spawn" — for every species of both pools over
+    /// many seeds, first in the roster so it is placed first, in at least a
+    /// whole group, and without breaking anything else the roll promises:
+    /// 2-5 dangerous, 10-20 benign, whole groups, no species twice, the same
+    /// island for the same seed. No quarry is the plain roll.
+    #[test]
+    fn a_chosen_quarry_is_always_on_the_island() {
+        for pool in [Species::island_pool(), Species::glacier_pool()] {
+            for seed in 0..200u32 {
+                assert_eq!(
+                    roll_roster_with(&pool, seed, None),
+                    roll_roster(&pool, seed)
+                );
+            }
+            for quarry in &pool {
+                for seed in 0..200u32 {
+                    let roster = roll_roster_with(&pool, seed, Some(&quarry.name));
+                    let params = CreatureParams {
+                        roster: roster.clone(),
+                        enabled: true,
+                        roll: false,
+                    };
+                    let dangerous = params.dangerous_count();
+                    let benign = params.total_count() - dangerous;
+                    let what = format!("{} on seed {seed}: {}", quarry.name, params.summary());
+                    assert_eq!(roster[0].species.name, quarry.name, "{what}");
+                    assert!(roster[0].count >= quarry.group[0].max(1) as usize, "{what}");
+                    assert!(
+                        (2..=5).contains(&dangerous) && (10..=20).contains(&benign),
+                        "{dangerous} dangerous, {benign} benign — {what}"
+                    );
+                    let mut names = std::collections::HashSet::new();
+                    for it in &roster {
+                        assert!(names.insert(it.species.name.clone()), "twice: {what}");
+                        assert!(
+                            it.count >= it.species.group[0].max(1) as usize,
+                            "less than a group: {what}"
+                        );
+                        assert!(
+                            pool.iter().any(|p| p.name == it.species.name),
+                            "from another island: {what}"
+                        );
+                    }
+                    assert_eq!(
+                        roster,
+                        roll_roster_with(&pool, seed, Some(&quarry.name)),
+                        "{what}"
+                    );
+                }
+            }
+            // A species from the other island is not forced onto this one.
+            let stranger = if pool[0].name == Species::island_pool()[0].name {
+                Species::woolly_mammoth()
+            } else {
+                Species::tyrannosaurus()
+            };
+            assert_eq!(
+                roll_roster_with(&pool, 7, Some(&stranger.name)),
+                roll_roster(&pool, 7)
+            );
         }
     }
 }

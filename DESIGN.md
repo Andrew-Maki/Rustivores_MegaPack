@@ -2411,6 +2411,52 @@ floor spec with budget to spare.
   - **Choose the quarry.** Picking a species starts a named trophy hunt for it
     and replaces the random pick. Only species that can live on the chosen
     island are offered, and at least one is guaranteed to spawn.
+
+  **Built 2026-12-14 (branch `hub`): `src/hub.rs`, `src/profile.rs`,
+  `src/creatures/mount.rs`.** How it was built:
+  - **A resource, not a Bevy State.** `Hub { open, .. }`. While it is open,
+    virtual time is paused, the island camera is switched off, the cursor is
+    free, and keyboard and mouse input are cleared every frame (only F12
+    survives). The island waits behind it, unchanged. So the F1 dev panel
+    does not work while the hub is up.
+  - **The room is a scene of its own.** A second camera (order 1) on render
+    layer 3 (`ROOM_LAYER`), with its own lights, ambient light and fog. The
+    island's sun and fog never reach it. The HUD, map and summary are aimed
+    at the island camera (`IsDefaultUiCamera`), so they disappear with it.
+  - **When it opens.** On a bare launch (no arguments, or only
+    `--profile <path>`), or with `--hub`, `--hub-shot` or `--trophy-shot`.
+    `--no-hub` always wins. Any other flag (every self-test) goes straight to
+    the island, as before.
+  - **Landing applies everything in one frame.** Land fills
+    `session::NextHunt` (seed, biome, quarry, hunt type, weapon) and sends
+    `NewHunt`. `start_a_new_hunt` applies all of it at once. Applying them a
+    frame apart rolled a herd on the old island and named the quarry from the
+    old census.
+  - **After a hunt.** On the summary, Enter opens the hub on a new seed and
+    keeps the other choices. N is the same choices again on a new island.
+    Without the hub, Enter is the old new-hunt path.
+  - **The guaranteed quarry.** `roll_roster_with` swaps the quarry in for one
+    species of the same temperament, so the dangerous (2–5) and benign
+    (10–20) counts hold. It puts the quarry first in the roster. A species
+    the island cannot hold leaves the roll alone.
+  - **The profile.** `userdata/profile.ron`, or `--profile <path>`. It is
+    saved through a `.ron.partial` file and a rename. A file that will not
+    read is renamed `.ron.unreadable` rather than overwritten. Automated runs
+    get no profile unless given `--profile`. A trophy is recorded when
+    `Session::trophies` rises. It stores the whole `Species`, the date and
+    time, the island (biome and seed) and how far into the hunt it was taken.
+  - **Mounts** are built from the saved `Species` by the same parts as the
+    living animal, with nothing that thinks or moves. They are life size up
+    to 14 m (`HubParams::max_mount_size`). Larger animals are scaled down and
+    the card says by how much ("shown at 85% of life size"). The hips stand a
+    leg's length above the plinth, as on the island, not at the bottom of the
+    model: shaggy coats hang below the feet.
+  - **Settings page.** Quality preset, master/effects/music volume, mute. It
+    saves through the existing `SettingsIo` path, never on an automated run.
+    `SettingsIo` now records the preset in force, so the saved quality is
+    the real one rather than always the default.
+  - **Not yet.** The bow is on its own branch, so the armoury shows the two
+    rifles. Hub choices are not remembered between sessions.
 - **M6 — Objectives.** The variants beyond the two core hunt types: cull,
   photograph, recovery.
 - **M7 — Second island & glacier.** Ice Age rules, weather, cold.
