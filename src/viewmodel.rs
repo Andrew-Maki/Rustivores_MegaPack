@@ -134,10 +134,13 @@ enum Finish {
     Limb,
     /// An arrow's shaft: pale ash.
     Ash,
+    /// The double's barrels: blued steel a shade lighter than the action,
+    /// so the pair catch the light apart.
+    Blued,
 }
 
 /// Every finish, in declaration order: what a part's finish indexes.
-const FINISHES: [Finish; 10] = [
+const FINISHES: [Finish; 11] = [
     Finish::Wood,
     Finish::Steel,
     Finish::Brass,
@@ -148,6 +151,7 @@ const FINISHES: [Finish; 10] = [
     Finish::Cord,
     Finish::Limb,
     Finish::Ash,
+    Finish::Blued,
 ];
 
 /// A part: a shape, where it sits in the gun's frame (−Z down the barrel),
@@ -312,6 +316,13 @@ fn strand(from: Vec3, to: Vec3) -> Transform {
     }
 }
 
+/// The double rifle's barrels: Andrew's 0.6 m, breech to muzzle.
+pub const DOUBLE_BARREL: f32 = 0.60;
+/// Their outside radius: a big-bore pair, fat enough to read as two.
+const DOUBLE_BORE: f32 = 0.0165;
+/// Centre to centre: just apart, so a line of shade runs down between them.
+const DOUBLE_SPACING: f32 = 0.036;
+
 /// The three guns. Only the front two-thirds of each is ever on screen — the
 /// stock runs back past the camera — so that is where the detail is.
 fn parts(weapon: Weapon) -> Vec<Part> {
@@ -333,18 +344,66 @@ fn parts(weapon: Weapon) -> Vec<Part> {
             block(v(0.018, 0.03, 0.018), v(0.0, 0.045, -0.10), Steel),
             block(v(0.018, 0.03, 0.018), v(0.0, 0.045, -0.24), Steel),
         ],
-        // A side-by-side double: two barrels, a wide action, a long wooden
-        // forend, a brass bead at the muzzle.
-        Weapon::DoubleRifle => vec![
-            block(v(0.055, 0.09, 0.36), v(0.0, -0.035, 0.12), Wood),
-            block(v(0.06, 0.07, 0.14), v(0.0, -0.005, -0.12), Steel),
-            block(v(0.058, 0.04, 0.34), v(0.0, -0.035, -0.36), Wood),
-            tube(0.0135, 0.62, v(-0.0145, 0.008, -0.50), Steel),
-            tube(0.0135, 0.62, v(0.0145, 0.008, -0.50), Steel),
-            // The rib between them, and the bead.
-            block(v(0.01, 0.008, 0.60), v(0.0, 0.024, -0.50), Steel),
-            block(v(0.006, 0.006, 0.006), v(0.0, 0.031, -0.795), Brass),
-        ],
+        // Andrew, 2026-12-14: "two barrels side by side like an old stage
+        // coach shotgun but with longer barrels, 0.6 m in length." So the
+        // coach gun's silhouette — two fat tubes you can tell apart, twin
+        // hammers either side of the action, a short splinter forend, a
+        // band holding the muzzles — on [`DOUBLE_BARREL`] of barrel. The
+        // first version's barrels touched under a rib laid over the
+        // valley between them, and on screen read as one dark slab.
+        Weapon::DoubleRifle => {
+            let breech = -0.19;
+            let middle = breech - DOUBLE_BARREL * 0.5;
+            let muzzle = breech - DOUBLE_BARREL;
+            let mut parts = vec![
+                // Stock, wrist and action.
+                block(v(0.05, 0.085, 0.34), v(0.0, -0.04, 0.13), Wood),
+                block(v(0.064, 0.066, 0.13), v(0.0, -0.008, -0.125), Steel),
+                // The splinter forend under the barrels' back third.
+                block(v(0.044, 0.032, 0.20), v(0.0, -0.030, breech - 0.11), Wood),
+                // A trigger guard under the action.
+                block(v(0.008, 0.03, 0.07), v(0.0, -0.055, -0.10), Steel),
+            ];
+            for side in [-1.0, 1.0] {
+                let x = side * DOUBLE_SPACING * 0.5;
+                parts.push(tube(DOUBLE_BORE, DOUBLE_BARREL, v(x, 0.008, middle), Blued));
+                // The muzzle face, a touch proud and brighter, so the two
+                // ends read as two.
+                parts.push(tube(
+                    DOUBLE_BORE * 1.06,
+                    0.012,
+                    v(x, 0.008, muzzle + 0.006),
+                    Bright,
+                ));
+                // An exposed hammer each side, cocked back: the coach gun's
+                // signature on screen.
+                parts.push(
+                    block(v(0.010, 0.040, 0.016), v(x * 1.15, 0.034, -0.085), Steel)
+                        .turned(Quat::from_rotation_x(0.5)),
+                );
+            }
+            // The rib sunk into the valley between the barrels rather than
+            // laid over it, the band holding the muzzles together, and the
+            // bead.
+            parts.extend([
+                block(
+                    v(0.006, 0.006, DOUBLE_BARREL),
+                    v(0.0, 0.008 + DOUBLE_BORE * 0.62, middle),
+                    Steel,
+                ),
+                block(
+                    v(DOUBLE_SPACING + DOUBLE_BORE * 2.1, DOUBLE_BORE * 2.1, 0.022),
+                    v(0.0, 0.008, muzzle + 0.05),
+                    Steel,
+                ),
+                block(
+                    v(0.006, 0.006, 0.006),
+                    v(0.0, 0.008 + DOUBLE_BORE * 0.62 + 0.006, muzzle + 0.01),
+                    Brass,
+                ),
+            ]);
+            parts
+        }
         // A gas dart rifle: one fat olive barrel, the silver CO2 cylinder
         // slung under it, a dark action with an open breech — and the dart.
         Weapon::Tranquiliser => vec![
@@ -386,6 +445,7 @@ fn build_guns(
             Finish::Cord => (Color::srgb(0.86, 0.84, 0.76), 0.0, 0.7),
             Finish::Limb => (Color::srgb(0.62, 0.40, 0.18), 0.0, 0.45),
             Finish::Ash => (Color::srgb(0.80, 0.70, 0.52), 0.0, 0.6),
+            Finish::Blued => (Color::srgb(0.20, 0.21, 0.24), 0.75, 0.30),
         };
         materials.add(StandardMaterial {
             base_color: colour,
@@ -722,6 +782,32 @@ mod tests {
                 .fold(0.0, f32::min);
             assert!(front < -0.7, "{}: muzzle at {front}", weapon.name());
         }
+    }
+
+    /// Andrew, 2026-12-14: the double has "two barrels side by side like an
+    /// old stage coach shotgun but with longer barrels, 0.6m in length".
+    /// Two tubes of exactly that length, level with each other, apart from
+    /// left to right and not merged into one.
+    #[test]
+    fn the_double_is_a_side_by_side_on_six_tenths_of_a_metre() {
+        let barrels: Vec<(f32, Vec3)> = parts(Weapon::DoubleRifle)
+            .iter()
+            .filter_map(|part| match part.shape {
+                Shape::Tube(_, length) if length > 0.3 => Some((length, part.at)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(barrels.len(), 2, "two barrels, got {barrels:?}");
+        let ((a_len, a), (b_len, b)) = (barrels[0], barrels[1]);
+        assert!((a_len - 0.6).abs() < 1e-4 && (b_len - 0.6).abs() < 1e-4);
+        assert!(
+            (a.y - b.y).abs() < 1e-4 && (a.z - b.z).abs() < 1e-4,
+            "side by side"
+        );
+        assert!(
+            (a.x - b.x).abs() > DOUBLE_BORE * 2.0,
+            "two tubes you can tell apart"
+        );
     }
 
     /// The bow reads as a bow: limbs running well above and below the grip
