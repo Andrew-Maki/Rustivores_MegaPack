@@ -113,14 +113,18 @@ fn view_compound(
     };
     let h = site.half;
     // (when, what): place a view, or take its picture.
-    let plan: [(f32, &str); 7] = [
+    let plan: [(f32, &str); 11] = [
         (2.0, "aerial"),
         (4.5, "compound_aerial.png"),
         (5.0, "gate"),
         (6.5, "compound_gate.png"),
         (7.0, "inside"),
         (8.8, "compound_inside.png"),
-        (10.5, "exit"),
+        (9.0, "ladder"),
+        (10.5, "compound_ladder.png"),
+        (11.0, "catwalk"),
+        (12.5, "compound_catwalk.png"),
+        (13.5, "exit"),
     ];
     let Some(&(at, what)) = plan.get(state.step) else {
         return;
@@ -159,6 +163,27 @@ fn view_compound(
                 &mut transform,
                 eye,
                 world(&site, -h * 0.3, h * 0.45, 1.5),
+            );
+        }
+        "ladder" => {
+            // Close in on the ladder and the roof's edge, from the yard.
+            let ladder = site.ladder;
+            let out = Vec3::new(ladder.out.x, 0.0, ladder.out.y);
+            let side = Vec3::new(-ladder.out.y, 0.0, ladder.out.x);
+            let foot = Vec3::new(ladder.foot.x, ladder.bottom, ladder.foot.y);
+            let eye = foot + out * 5.5 + side * 3.0 + Vec3::Y * 1.75;
+            place_camera(&mut player, &mut transform, eye, foot + Vec3::Y * 2.2);
+        }
+        "catwalk" => {
+            // From the roof, across the yard to the catwalk and its stair.
+            let ladder = site.ladder;
+            let eye = Vec3::new(ladder.top.x, ladder.roof + 1.75, ladder.top.y);
+            let stair = (site.stair.min + site.stair.max) * 0.5;
+            place_camera(
+                &mut player,
+                &mut transform,
+                eye,
+                Vec3::new(stair.x, site.level + 1.6, stair.y),
             );
         }
         "exit" => {

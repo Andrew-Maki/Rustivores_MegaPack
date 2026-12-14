@@ -371,15 +371,86 @@ fn catwalk(b: &mut MeshBuilder, site: &super::Compound) {
     let plank = srgb(0.50, 0.38, 0.25);
     let timber = srgb(0.33, 0.25, 0.17);
     cuboid(b, deck.min, deck.max, plank);
-    // Every other solid that belongs to the catwalk is drawn as its box:
-    // posts, stringers, rails — anything between the deck's height band and
-    // the ground that is not the palisade, the gate posts or the building.
-    for solid in &site.solids {
+    let thin = |solid: &super::Solid| {
         let size = solid.max - solid.min;
-        let thin = size.x.min(size.z) < 0.2;
-        if thin && solid.max.y <= deck.max.y + 1.05 && *solid != site.building {
+        size.x.min(size.z) < 0.2 && *solid != site.building
+    };
+    // The posts under the deck, drawn as their boxes.
+    for solid in site.solids.iter().filter(|it| thin(it)) {
+        if solid.min.y < site.level - 0.1 && solid.max.y < deck.max.y {
             cuboid(b, solid.min, solid.max, timber);
         }
+    }
+    // The handrails: collision is a solid metre-high strip, so nothing
+    // walks off the deck through a gap; drawn as a top rail on balusters, so
+    // the deck reads as a walkway and not a wall.
+    for solid in site.solids.iter().filter(|it| thin(it)) {
+        if (solid.min.y - deck.max.y).abs() > 0.01 {
+            continue;
+        }
+        let (lo, hi) = (solid.min, solid.max);
+        cuboid(
+            b,
+            Vec3::new(lo.x, hi.y - 0.08, lo.z),
+            Vec3::new(hi.x, hi.y, hi.z),
+            timber,
+        );
+        let long = if hi.x - lo.x > hi.z - lo.z { 0 } else { 2 };
+        let length = hi[long] - lo[long];
+        let count = (length / 1.5).ceil().max(1.0) as usize;
+        for k in 0..=count {
+            let mut a = lo;
+            let mut z = hi;
+            let at = lo[long] + (length - 0.06) * k as f32 / count as f32;
+            a[long] = at;
+            z[long] = at + 0.06;
+            cuboid(b, a, Vec3::new(z.x, hi.y - 0.08, z.z), timber);
+        }
+    }
+    // The stair's stringers as the sloped beams they are (their collision
+    // boxes are full height, to keep a body off the stair's sides).
+    let stair = &site.stair;
+    let axis = if stair.rise.x != 0.0 { 0 } else { 1 };
+    let sign = stair.rise[axis].signum();
+    let (foot_at, head_at) = if sign > 0.0 {
+        (stair.min[axis], stair.max[axis])
+    } else {
+        (stair.max[axis], stair.min[axis])
+    };
+    let across = 1 - axis;
+    for side in [stair.min[across] - 0.04, stair.max[across] + 0.04] {
+        let point = |along: f32, y: f32| {
+            let mut p = Vec2::ZERO;
+            p[axis] = along;
+            p[across] = side;
+            Vec3::new(p.x, y, p.y)
+        };
+        let up = Vec3::Y;
+        beam(
+            b,
+            point(foot_at, stair.low),
+            point(head_at, stair.high),
+            Vec2::new(0.04, 0.12),
+            up,
+            timber,
+        );
+        // And a handrail up it, a metre above the treads.
+        beam(
+            b,
+            point(foot_at, stair.low + 0.95),
+            point(head_at, stair.high + 0.95),
+            Vec2::splat(0.035),
+            up,
+            timber,
+        );
+        beam(
+            b,
+            point(foot_at, stair.low),
+            point(foot_at, stair.low + 0.95),
+            Vec2::splat(0.035),
+            up,
+            timber,
+        );
     }
     // Treads up the stair, a rise apart, the stair's whole width.
     let stair = &site.stair;
