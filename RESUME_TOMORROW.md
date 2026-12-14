@@ -3,13 +3,58 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-## 2026-12-14 — M4's compound (branch `compound`, not pushed)
+## 2026-12-14 — pick up here
+
+**State:** everything below is merged into `main` locally, through
+`929fc9b`. **Nothing is pushed yet; wait for Andrew's go-ahead.** 200 tests pass, and clippy and
+fmt are clean. On the merged tree, `--session-test`, `--compound-test`, `--bow-test`,
+`--shoot-test`, `--climb-test`, `--hub-shot` and `--trophy-shot` all exit 0.
+The worktrees `..\rustivores-{compound,bow,hub}` and their branches can be
+deleted once Andrew has looked: `git worktree remove`, then `git branch -d`.
+
+The session's work, in order:
+
+1. **Upright body plan** (`9a28b8a`). The Yeti stands on two legs.
+   `Species::upright` sets the rest torso pitch and `Species::rear` adds
+   extra pitch while threatening. Andrew's spec is that a stood-up
+   bear or Yeti is **3.5–4 m** tall. `an_animal_stood_up_is_three_and_a_half_to_four_metres`
+   holds that for the Yeti, short-faced bear and cave bear, and their body
+   sizes were raised to meet it. `--rear` holds a `--view-creature` subject
+   stood up. Dead animals fall level.
+2. **Parallel build of compound, bow and hub.** Three agents each worked in
+   their own worktree, and the branches were merged here. One merge fix: the
+   compound's `ensure_a_pack` never replaces the quarry the hub guaranteed.
+   Each branch's own notes follow below.
+3. **The double rifle is a coach gun** (`929fc9b`). Andrew asked for two
+   barrels side by side, like an old stagecoach shotgun but longer, with
+   0.6 m barrels. It now has two blued barrels set apart, twin hammers and a
+   muzzle band. `viewmodel::DOUBLE_BARREL` holds the length, and a test pins
+   it.
+
+**Open questions for Andrew**, gathered from the three branches below:
+
+- **Bow:** is 0.6 of a round per arrow the right damage? An arrow in a body
+  is only a small tick at 30 m. Should a spent arrow past 50 m fall and
+  stick, or vanish?
+- **Compound:** should an Allosaurus be able to bite at the roof edge? A
+  raptor left inside a shut gate stays there. The pad is allowed 24 m of
+  relief, so it can cut a visible bank into a hillside. The glacier has no
+  compounds yet.
+- **Hub:** should hub choices be remembered between launches? Is the 14 m
+  life-size cap for mounts right? The muskox's coat hangs below its feet.
+  The F1 panel is unusable while the hub is open.
+- **Mouse look while walking** is with Andrew, to check on his other
+  machine. The suspect is the touchpad setting `AAPThreshold` (palm
+  rejection).
+- Still unexamined: the "bullseye" ring on the rump end-cap, and a right
+  mammoth tusk that may bend inward.
+
+## 2026-12-14 — M4's compound (branch `compound`, merged)
 
 Built in the worktree `C:\tools\rustivores-compound` on `compound`, off
 `357b62b`. Commits: `403fa4e` (the compound), `ab3712b` (its views; the stair
 and rails drawn properly), `b373cf5` (an audio `try_insert` fix), then the
-docs commit. **Not merged and not pushed.** It has to be merged alongside
-the `bow` and `hub` branches, so the hooks in shared files are kept small.
+docs commit. Since merged into `main`, not pushed.
 DESIGN.md has the as-built write-up ("The compound, as built") and a note
 under "Why no navmesh yet".
 

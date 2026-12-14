@@ -1366,6 +1366,11 @@ numbers above in doing so:
 | Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
 | Bow (2026-12-14) | 1 arrow, unlimited | 0.3 s | **0.6 of a round** | survival |
 
+- **The double rifle looks like a coach gun** (Andrew, 2026-12-14): "two
+  barrels side by side like an old stage coach shotgun but with longer
+  barrels, 0.6m in length". It has two barrels set apart, exposed twin
+  hammers and a band at the muzzle (`viewmodel::DOUBLE_BARREL`).
+
 - **A gun reloads by itself only when it is empty** (Andrew, 2026-12-04): a
   double with one barrel fired keeps the other until it is fired or the
   player presses `R`, and a pair — darts or rounds — takes four seconds.
