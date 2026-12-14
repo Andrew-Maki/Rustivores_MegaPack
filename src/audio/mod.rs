@@ -122,6 +122,10 @@ pub struct AudioParams {
     /// The gun's action through a reload, in the hunter's hands. The animals
     /// do not hear it — it is the hunter's cue, not a noise rule.
     pub reload_volume: f32,
+    /// The bow's string as an arrow leaves it. In the hunter's hands, like
+    /// the reload, and like it **heard by nothing else**: the bow is silent
+    /// to the island. Quiet next to the gun on purpose.
+    pub bow_volume: f32,
 }
 
 impl Default for AudioParams {
@@ -156,6 +160,7 @@ impl Default for AudioParams {
             hit_distance: 450.0,
             speed_of_sound: 343.0,
             reload_volume: 0.5,
+            bow_volume: 0.35,
         }
     }
 }
@@ -226,6 +231,8 @@ pub fn reload_cues(weapon: Weapon) -> &'static [(f32, Mechanism)] {
             (0.62, Mechanism::Shell),
             (0.88, Mechanism::Close),
         ],
+        // One arrow onto the string, and that is all: the bow's 0.3 s.
+        Weapon::Bow => &[(0.6, Mechanism::Nock)],
     }
 }
 
@@ -278,6 +285,7 @@ pub struct Sounds {
     call: Handle<Synth>,
     gunshot: Handle<Synth>,
     hit: Handle<Synth>,
+    bow: Handle<Synth>,
     /// One per [`Mechanism`], in [`Mechanism::ALL`] order.
     mechanisms: Vec<Handle<Synth>>,
 }
@@ -371,6 +379,7 @@ impl Plugin for GameAudioPlugin {
                 play_footsteps,
                 voice_the_animals,
                 play_gunshots,
+                play_bow,
                 (hear_hits, arrive).chain(),
                 play_reloads.after(crate::weapons::Shooting),
             ),
@@ -417,6 +426,7 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         call: sounds.add(call),
         gunshot: sounds.add(synth::gunshot()),
         hit: sounds.add(synth::hit_thump()),
+        bow: sounds.add(synth::bow_release()),
         mechanisms: Mechanism::ALL
             .iter()
             .map(|&kind| sounds.add(synth::mechanism(kind)))
@@ -541,6 +551,23 @@ fn play_gunshots(
             AudioPlayer(sounds.gunshot.clone()),
             PlaybackSettings::DESPAWN
                 .with_volume(Volume::Linear(audio.sfx() * audio.gunshot_volume)),
+        ));
+    }
+}
+
+/// The bow's string as an arrow goes: in the hunter's hands, so not spatial,
+/// and quiet. Read off [`crate::weapons::Loosed`], which nothing on the
+/// island listens to — this is the only thing that hears the bow.
+fn play_bow(
+    mut commands: Commands,
+    audio: Res<AudioParams>,
+    sounds: Res<Sounds>,
+    mut loosed: MessageReader<crate::weapons::Loosed>,
+) {
+    for _ in loosed.read() {
+        commands.spawn((
+            AudioPlayer(sounds.bow.clone()),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(audio.sfx() * audio.bow_volume)),
         ));
     }
 }
@@ -997,7 +1024,12 @@ mod tests {
     /// that finishes between two frames.
     #[test]
     fn each_part_of_a_reload_sounds_once() {
-        for weapon in [Weapon::SemiAuto, Weapon::DoubleRifle, Weapon::Tranquiliser] {
+        for weapon in [
+            Weapon::SemiAuto,
+            Weapon::DoubleRifle,
+            Weapon::Tranquiliser,
+            Weapon::Bow,
+        ] {
             let cues = reload_cues(weapon);
             assert!(
                 cues.windows(2).all(|pair| pair[0].0 < pair[1].0),

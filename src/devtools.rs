@@ -1302,6 +1302,777 @@ fn miss_test(
     }
 }
 
+/// `--bow-test`: Andrew's bow, 2026-12-14, through the same [`Fire`] message
+/// a click writes. A survival hunt with the bow; three Pachycephalosaurus —
+/// mid-sized, two rounds of health — to shoot, and two bystanders that would
+/// answer a gunshot: an Allosaurus 160 m off and a Triceratops 45 m off,
+/// both blind to the hunter, so only a noise could move them.
+///
+/// 1. **An arrow in flight**, photographed side-on: `bow_flight.png`.
+/// 2. **Body arrows** into a Pachycephalosaurus 30 m off, broadside, until it
+///    drops: four. The first wounds it as a rifle round would — it bleeds.
+///    The body, with the arrows in it, is photographed: `bow_hit.png`.
+/// 3. **One arrow through the skull** of a second: down.
+/// 4. **Past range**: a third at 70 m, held over exactly for 70 m. The arrow
+///    is spent at 50 m and the animal is untouched.
+/// 5. **Into the ground** 15 m off: three arrows left standing where they
+///    went in, photographed close: `bow_stuck.png`.
+/// 6. **Into the sea**: a splash, and no arrow left.
+///
+/// Throughout, **no gunshot**, ever, and neither bystander so much as turns.
+#[derive(Resource, Default)]
+struct BowTest {
+    phase: u8,
+    step: u8,
+    started: f32,
+    next_shot: f32,
+    /// Arrows asked for, this phase and in all.
+    shots: u32,
+    fired: u32,
+    loosed: u32,
+    gunshots: u32,
+    spent: u32,
+    spent_before: u32,
+    hits: u32,
+    target: Option<Entity>,
+    header: Option<Entity>,
+    far: Option<Entity>,
+    allosaurus: Option<Entity>,
+    bystander: Option<Entity>,
+    anchor: Vec3,
+    health_before: f32,
+    wounded: Option<bool>,
+    splashed: bool,
+    alerted: Option<String>,
+    aimed: Vec3,
+    failures: Vec<String>,
+}
+
+/// Where each animal stands, off the hunter, and which way it faces.
+const BOW_TARGET: Vec2 = Vec2::new(30.0, 0.0);
+const BOW_HEADER: Vec2 = Vec2::new(-24.0, 12.0);
+const BOW_FAR: Vec2 = Vec2::new(0.0, -70.0);
+
+type BowAnimals<'w, 's> = Query<
+    'w,
+    's,
+    (
+        Entity,
+        &'static mut Transform,
+        Option<&'static mut Behaviour>,
+        &'static Species,
+        Option<&'static mut Creature>,
+        Option<&'static Health>,
+        Option<&'static crate::tracking::Bleeding>,
+    ),
+    (Without<Player>, Without<crate::arrows::Flying>),
+>;
+
+/// Arrows at rest, and where.
+type BowStuck<'w, 's> =
+    Query<'w, 's, (&'static GlobalTransform, Option<&'static ChildOf>), With<crate::arrows::Stuck>>;
+
+/// Arrows in the air. Their own transforms, which are world ones — a
+/// global transform lags a frame, and a new arrow's is still the origin.
+type BowFlying<'w, 's> =
+    Query<'w, 's, &'static Transform, (With<crate::arrows::Flying>, Without<Player>)>;
+
+/// What the island heard, and where arrows came down.
+type BowHeard<'w, 's> = (
+    MessageReader<'w, 's, crate::weapons::Gunshot>,
+    MessageReader<'w, 's, crate::weapons::Loosed>,
+    MessageReader<'w, 's, crate::weapons::ArrowLanded>,
+);
+
+/// Facing across a shot from the hunter to `offset`, so it is broadside.
+fn broadside(offset: Vec2) -> f32 {
+    let to_hunter = -offset.normalize_or(Vec2::X);
+    to_hunter.x.atan2(to_hunter.y) + std::f32::consts::FRAC_PI_2
+}
+
+/// The point within a few hundred metres of `around` whose ground stays
+/// nearest its own height at every one of `spots` (offsets from it), with a
+/// clear line from a standing hunter's eye to an animal standing on each,
+/// and dry. The default island is ridged, and a stand picked without this put
+/// a 30 m shot twenty metres uphill and the head shot into a bank.
+fn flattest_near(field: &Heightfield, around: Vec2, spots: &[Vec2]) -> (Vec2, f32) {
+    let mut best = (f32::MAX, around);
+    for gx in -16..=16 {
+        for gz in -16..=16 {
+            let centre = around + Vec2::new(gx as f32, gz as f32) * 30.0;
+            let level = field.height_at(centre.x, centre.y);
+            if level < SEA_LEVEL + 3.0 {
+                continue;
+            }
+            let eye = Vec3::new(centre.x, level + 1.75, centre.y);
+            let mut worst = 0.0f32;
+            for offset in spots {
+                let spot = centre + *offset;
+                let ground = field.height_at(spot.x, spot.y);
+                let body = Vec3::new(spot.x, ground + 1.2, spot.y);
+                let reach = body.distance(eye);
+                let clear = crate::weapons::terrain_stops(
+                    field,
+                    eye,
+                    (body - eye).normalize_or_zero(),
+                    reach,
+                ) >= reach - 0.6;
+                worst = worst.max(if ground < SEA_LEVEL + 0.5 || !clear {
+                    f32::MAX
+                } else {
+                    (ground - level).abs()
+                });
+            }
+            if worst < best.0 {
+                best = (worst, centre);
+            }
+        }
+    }
+    (best.1, best.0)
+}
+
+/// Run the bow's rules in order. See [`BowTest`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the test chooses the bow, places the animals and the hunter, \
+              looses arrows and judges them against the island's ears, the \
+              arrows left lying and the camera"
+)]
+fn bow_test(
+    mut commands: Commands,
+    time: Res<Time>,
+    field: Res<Heightfield>,
+    drop_zone: Res<crate::world::terrain::DropZone>,
+    mut hunt: ResMut<crate::weapons::Hunt>,
+    weapon_params: Res<crate::weapons::WeaponParams>,
+    mut state: ResMut<BowTest>,
+    mut fire: MessageWriter<crate::weapons::Fire>,
+    mut exit: MessageWriter<AppExit>,
+    mut heard: BowHeard,
+    mut animals: BowAnimals,
+    stuck: BowStuck,
+    flying: BowFlying,
+    puffs: MissPuffs,
+    player: Single<(&mut Transform, &mut Player)>,
+) {
+    use crate::weapons::{HEAD, HuntType, Landing, Rifle, Weapon, body_capsules, holdover};
+
+    let now = time.elapsed_secs();
+    let (gunshots, loosed, landed) = &mut heard;
+    state.gunshots += gunshots.read().count() as u32;
+    state.loosed += loosed.read().count() as u32;
+    state.spent += landed
+        .read()
+        .filter(|it| matches!(it.into, Landing::Spent(_)))
+        .count() as u32;
+    if now < 3.0 {
+        return;
+    }
+    let (mut hunter, mut hunter_state) = player.into_inner();
+    let elapsed = now - state.started;
+    let gun = weapon_params.gun(Weapon::Bow);
+    let gravity = weapon_params.gravity;
+    // As a hunter aims: at the point, held over for the drop to it.
+    let aim = |from: Vec3, point: Vec3| {
+        let held = point + Vec3::Y * holdover(gun, gravity, point.distance(from));
+        (held - from).normalize_or_zero()
+    };
+    let on_the_ground = |xz: Vec2, up: f32| Vec3::new(xz.x, field.height_at(xz.x, xz.y) + up, xz.y);
+    let alive = |animals: &BowAnimals, entity: Option<Entity>| {
+        entity
+            .and_then(|it| animals.get(it).ok())
+            .is_some_and(|(.., creature, _, _)| creature.is_some())
+    };
+    let health_of = |animals: &BowAnimals, entity: Option<Entity>| {
+        entity
+            .and_then(|it| animals.get(it).ok())
+            .and_then(|(.., health, _)| health.map(|it| it.current))
+            .unwrap_or(f32::NAN)
+    };
+    // Stood still where the test put it, so it is a test of the bow and not
+    // of leading a running animal.
+    let pin = |animals: &mut BowAnimals, entity: Option<Entity>, offset: Vec2, anchor: Vec3| {
+        let Some(entity) = entity else { return };
+        let Ok((_, mut at, behaviour, species, Some(mut creature), ..)) = animals.get_mut(entity)
+        else {
+            return;
+        };
+        let spot = anchor.xz() + offset;
+        at.translation = on_the_ground(spot, species.leg_length);
+        creature.heading = broadside(offset);
+        if let Some(mut behaviour) = behaviour {
+            behaviour.home = spot;
+            behaviour.errand = None;
+        }
+    };
+    let mut shoot = |state: &mut BowTest, from: Vec3, dir: Vec3| {
+        fire.write(crate::weapons::Fire { from, dir });
+        state.shots += 1;
+        state.fired += 1;
+    };
+    let fail = |state: &mut BowTest, what: String| {
+        warn!("--bow-test: FAIL — {what}");
+        state.failures.push(what);
+    };
+    let photograph = |commands: &mut Commands, name: &str| {
+        std::fs::create_dir_all(SHOT_DIR).ok();
+        commands
+            .spawn(Screenshot::primary_window())
+            .observe(save_to_disk(format!("{SHOT_DIR}/{name}.png")));
+        info!("--bow-test: photographed to {SHOT_DIR}/{name}.png");
+    };
+
+    // The bystanders, every frame: the gunfire rule's two answers are a
+    // predator investigating (score 3.2) and a herbivore pushed off (5.5).
+    // Nothing else on the island makes either.
+    if state.phase > 0 && state.alerted.is_none() {
+        for (entity, who) in [
+            (state.allosaurus, "Allosaurus"),
+            (state.bystander, "Triceratops"),
+        ] {
+            if let Some((_, _, Some(behaviour), ..)) = entity.and_then(|it| animals.get(it).ok())
+                && let Some(errand) = behaviour.errand
+                && (errand.act == Act::Investigate
+                    || (errand.act == Act::Flee && (errand.score - 5.5).abs() < 1e-3))
+            {
+                let what = format!("the {who} answered the bow: {:?}", errand.act);
+                warn!("--bow-test: {what}");
+                state.alerted = Some(what);
+            }
+        }
+    }
+
+    match state.phase {
+        0 => {
+            // The flattest open ground near the drop zone: the default
+            // island drops the hunter among ridges, where a 30 m shot is a
+            // 30 m climb and the photographs are of rock.
+            let (here, rise) = flattest_near(
+                &field,
+                drop_zone.0.xz(),
+                &[
+                    BOW_TARGET,
+                    BOW_HEADER,
+                    BOW_FAR,
+                    Vec2::new(-15.0, 9.0),
+                    Vec2::new(15.0, 9.0),
+                    Vec2::new(20.0, 45.0),
+                ],
+            );
+            state.anchor = on_the_ground(here, 1.75);
+            info!(
+                "--bow-test: shooting from {:.0}, {:.0}, {:.0} m from the drop zone; every \
+                 animal stands within {rise:.1} m of the hunter's ground, in clear sight",
+                here.x,
+                here.y,
+                here.distance(drop_zone.0.xz()),
+            );
+            hunter.translation = state.anchor;
+            hunter_state.noclip = false;
+            let by_name = |name: &str| -> Vec<Entity> {
+                animals
+                    .iter()
+                    .filter(|(_, _, _, species, ..)| species.name == name)
+                    .map(|(entity, ..)| entity)
+                    .collect()
+            };
+            let pachys = by_name("Pachycephalosaurus");
+            let allosaurus = by_name("Allosaurus");
+            let triceratops = by_name("Triceratops");
+            if pachys.len() < 3 || allosaurus.is_empty() || triceratops.is_empty() {
+                warn!("--bow-test: FAIL — the roster did not place");
+                exit.write(AppExit::Success);
+                state.phase = 99;
+                return;
+            }
+            state.target = Some(pachys[0]);
+            state.header = Some(pachys[1]);
+            state.far = Some(pachys[2]);
+            state.allosaurus = Some(allosaurus[0]);
+            state.bystander = Some(triceratops[0]);
+            let anchor = state.anchor;
+            for (entity, offset) in [
+                (pachys[0], BOW_TARGET),
+                (pachys[1], BOW_HEADER),
+                (pachys[2], BOW_FAR),
+                (allosaurus[0], Vec2::new(-160.0, -20.0)),
+                (triceratops[0], Vec2::new(20.0, 45.0)),
+            ] {
+                if let Ok((_, mut at, Some(mut behaviour), species, ..)) = animals.get_mut(entity) {
+                    let spot = anchor.xz() + offset;
+                    at.translation = on_the_ground(spot, species.leg_length);
+                    behaviour.home = spot;
+                    behaviour.errand = None;
+                    behaviour.ignoring_hunter_for = 1e6;
+                    behaviour.since_fed = 0.0;
+                }
+            }
+            hunt.kind = HuntType::Survival;
+            hunt.rifle = Rifle::Bow;
+            state.phase = 1;
+            state.started = now;
+            info!(
+                "--bow-test: survival hunt with the bow; an Allosaurus 160 m west and a \
+                 Triceratops 45 m north, both blind to the hunter"
+            );
+            info!("--bow-test: 1 — an arrow in flight, side-on");
+        }
+        1 => {
+            let anchor = state.anchor;
+            for (entity, offset) in [
+                (state.target, BOW_TARGET),
+                (state.header, BOW_HEADER),
+                (state.far, BOW_FAR),
+            ] {
+                pin(&mut animals, entity, offset, anchor);
+            }
+            // The flight line: thirty metres west to east, nine north of the
+            // stand, a metre and a half over the highest ground under it —
+            // and the camera hovering four metres off it, looking across.
+            let west = anchor.xz() + Vec2::new(-15.0, 9.0);
+            let top = (0..=30)
+                .map(|i| field.height_at(west.x + i as f32, west.y))
+                .chain([field.height_at(anchor.x, anchor.z + 5.0)])
+                .fold(f32::MIN, f32::max);
+            let from = Vec3::new(west.x, top + 1.5, west.y);
+            let middle = from + Vec3::X * 15.0;
+            match state.step {
+                0 => {
+                    hunter_state.noclip = true;
+                    hunter.translation = middle - Vec3::Z * 4.0;
+                    hunter.look_at(middle, Vec3::Y);
+                    if elapsed >= 1.0 {
+                        shoot(&mut state, from, aim(from, middle + Vec3::X * 15.0));
+                        state.step = 1;
+                        state.started = now;
+                    }
+                }
+                1 => {
+                    // Caught a couple of metres before it crosses the middle
+                    // of the frame: the capture lands a frame or two later.
+                    let arrow = flying.iter().next().map(|it| it.translation);
+                    let near = arrow.is_some_and(|it| it.x >= middle.x - 3.0);
+                    if near || elapsed >= 0.5 {
+                        let pass = near;
+                        info!(
+                            "--bow-test: 1 — {} — an arrow drawn in the air{}",
+                            if pass { "PASS" } else { "FAIL" },
+                            arrow
+                                .map(|it| format!(
+                                    ", {:.1} m short of the middle of the frame, {:.2} m below \
+                                     where it left",
+                                    middle.x - it.x,
+                                    from.y - it.y,
+                                ))
+                                .unwrap_or_default(),
+                        );
+                        if !pass {
+                            fail(&mut state, "no arrow drawn in flight".into());
+                        }
+                        photograph(&mut commands, "bow_flight");
+                        state.step = 2;
+                        state.started = now;
+                    }
+                }
+                _ => {
+                    if elapsed >= SHOT_WRITE_GRACE {
+                        hunter_state.noclip = false;
+                        hunter.translation = anchor;
+                        state.phase = 2;
+                        state.step = 0;
+                        state.shots = 0;
+                        state.started = now;
+                        state.next_shot = now + 0.5;
+                        state.health_before = health_of(&animals, state.target);
+                        info!("--bow-test: 2 — body arrows into a Pachycephalosaurus 30 m east");
+                    }
+                }
+            }
+        }
+        2 => {
+            let anchor = state.anchor;
+            // A hit, read before the pin takes its errand away.
+            let health = health_of(&animals, state.target);
+            if health < state.health_before - 1.0 {
+                let took = state.health_before - health;
+                state.hits += 1;
+                if state.hits == 1 {
+                    let (bleeding, wounded) = state
+                        .target
+                        .and_then(|it| animals.get(it).ok())
+                        .map_or((false, false), |(_, _, behaviour, .., bleeding)| {
+                            (
+                                bleeding.is_some(),
+                                behaviour.is_some_and(|it| it.wounded_for > 0.0),
+                            )
+                        });
+                    let wanted = crate::creatures::LETHAL_ROUND * gun.power;
+                    let pass = bleeding && wounded && (took - wanted).abs() < 1.0;
+                    info!(
+                        "--bow-test: 2 — {} — the first arrow took {took:.0} (wanted {wanted:.0}); \
+                         bleeding: {bleeding}, wounded: {wounded}",
+                        if pass { "PASS" } else { "FAIL" },
+                    );
+                    state.wounded = Some(pass);
+                }
+                state.health_before = health;
+            }
+            let down = !alive(&animals, state.target);
+            pin(&mut animals, state.target, BOW_TARGET, anchor);
+            pin(&mut animals, state.header, BOW_HEADER, anchor);
+            pin(&mut animals, state.far, BOW_FAR, anchor);
+            let body = on_the_ground(
+                anchor.xz() + BOW_TARGET,
+                Species::pachycephalosaurus().leg_length,
+            );
+            // Three arrows in and still standing: photographed from its
+            // flank, the camera hovering, before the fourth. The shots still
+            // leave from the stand.
+            match state.step {
+                0 if state.hits == 3 && !down => {
+                    hunter_state.noclip = true;
+                    hunter.translation = body + Vec3::new(-5.0, 0.8, -4.0);
+                    hunter.look_at(body, Vec3::Y);
+                    state.step = 1;
+                    state.started = now;
+                    return;
+                }
+                1 => {
+                    if elapsed >= 1.0 {
+                        photograph(&mut commands, "bow_hit");
+                        state.step = 2;
+                        state.started = now;
+                    }
+                    return;
+                }
+                2 => {
+                    if elapsed >= SHOT_WRITE_GRACE {
+                        hunter_state.noclip = false;
+                        state.step = 3;
+                        state.next_shot = now;
+                    }
+                    return;
+                }
+                _ => {}
+            }
+            hunter.translation = anchor;
+            hunter.look_at(body, Vec3::Y);
+            if !down && state.shots < 10 && now >= state.next_shot {
+                if state.shots == 0 {
+                    let standing = state
+                        .target
+                        .and_then(|it| animals.get(it).ok())
+                        .map_or(f32::NAN, |(_, at, ..)| at.translation.distance(anchor));
+                    info!("--bow-test: 2 — it stands {standing:.1} m from the hunter");
+                }
+                shoot(&mut state, anchor, aim(anchor, body));
+                state.next_shot = now + 0.8;
+            }
+            if !down && state.started + 25.0 > now {
+                return;
+            }
+            let species = Species::pachycephalosaurus();
+            let expected =
+                (species.max_health() / (crate::creatures::LETHAL_ROUND * gun.power)).ceil() as u32;
+            let pass = down && state.hits == expected && state.shots == expected;
+            info!(
+                "--bow-test: 2 — {} — down: {down} after {} arrows, {} hits (wanted {expected})",
+                if pass { "PASS" } else { "FAIL" },
+                state.shots,
+                state.hits,
+            );
+            if !pass {
+                fail(&mut state, "body arrows".into());
+            }
+            if state.wounded != Some(true) {
+                fail(&mut state, "the first arrow's wound".into());
+            }
+            state.phase = 3;
+            state.step = 0;
+            state.started = now;
+        }
+        3 => {
+            let anchor = state.anchor;
+            pin(&mut animals, state.header, BOW_HEADER, anchor);
+            pin(&mut animals, state.far, BOW_FAR, anchor);
+            match state.step {
+                // The body, with its arrows, from a few metres off.
+                0 => {
+                    let Some((_, at, ..)) = state.target.and_then(|it| animals.get(it).ok()) else {
+                        fail(&mut state, "the body is gone".into());
+                        state.step = 2;
+                        return;
+                    };
+                    let body = at.translation;
+                    // Hovering, so the bow is put away and the body is in
+                    // plain view.
+                    hunter_state.noclip = true;
+                    hunter.translation = body + Vec3::new(-3.5, 2.2, -2.5);
+                    hunter.look_at(body, Vec3::Y);
+                    if elapsed < 1.0 {
+                        return;
+                    }
+                    let target = state.target;
+                    let in_it = stuck
+                        .iter()
+                        .filter(|(_, parent)| parent.map(|it| it.parent()) == target)
+                        .count();
+                    let cap = weapon_params.arrows_in_an_animal as usize;
+                    let pass = in_it >= 1 && in_it <= cap;
+                    info!(
+                        "--bow-test: 2 — {} — {in_it} arrows left in the body (at most {cap})",
+                        if pass { "PASS" } else { "FAIL" },
+                    );
+                    if !pass {
+                        fail(&mut state, "arrows in the body".into());
+                    }
+                    photograph(&mut commands, "bow_body");
+                    state.step = 1;
+                    state.started = now;
+                }
+                1 => {
+                    if elapsed < SHOT_WRITE_GRACE {
+                        return;
+                    }
+                    // Back to the stand, and one arrow through the skull.
+                    hunter_state.noclip = false;
+                    hunter.translation = anchor;
+                    let Some((_, at, _, species, Some(creature), ..)) =
+                        state.header.and_then(|it| animals.get(it).ok())
+                    else {
+                        fail(&mut state, "the head-shot animal is gone".into());
+                        state.step = 3;
+                        return;
+                    };
+                    let (a, b, _) = body_capsules(
+                        at.translation,
+                        creature.heading,
+                        species,
+                        weapon_params.hit_allowance,
+                    )[HEAD];
+                    let skull = (a + b) * 0.5;
+                    hunter.look_at(skull, Vec3::Y);
+                    info!("--bow-test: 3 — one arrow through a second one's skull, 27 m off");
+                    state.shots = 0;
+                    shoot(&mut state, anchor, aim(anchor, skull));
+                    state.step = 2;
+                    state.started = now;
+                }
+                2 => {
+                    if elapsed < 1.0 {
+                        return;
+                    }
+                    let down = !alive(&animals, state.header);
+                    let pass = down && state.shots == 1;
+                    info!(
+                        "--bow-test: 3 — {} — down: {down} after {} arrow (wanted 1)",
+                        if pass { "PASS" } else { "FAIL" },
+                        state.shots,
+                    );
+                    if !pass {
+                        fail(&mut state, "head shot".into());
+                    }
+                    state.step = 3;
+                }
+                _ => {
+                    state.phase = 4;
+                    state.step = 0;
+                    state.started = now;
+                    state.health_before = health_of(&animals, state.far);
+                    info!("--bow-test: 4 — a third one 70 m south, held over exactly for 70 m");
+                }
+            }
+        }
+        4 => {
+            let anchor = state.anchor;
+            pin(&mut animals, state.far, BOW_FAR, anchor);
+            hunter.translation = anchor;
+            let body = on_the_ground(
+                anchor.xz() + BOW_FAR,
+                Species::pachycephalosaurus().leg_length,
+            );
+            if state.step == 0 {
+                if elapsed < 0.5 {
+                    return;
+                }
+                hunter.look_at(body, Vec3::Y);
+                state.spent_before = state.spent;
+                state.shots = 0;
+                shoot(&mut state, anchor, aim(anchor, body));
+                state.step = 1;
+                state.started = now;
+                return;
+            }
+            if elapsed < 2.5 {
+                return;
+            }
+            let health = health_of(&animals, state.far);
+            let spent = state.spent - state.spent_before;
+            let pass = (health - state.health_before).abs() < 1e-3 && spent == 1;
+            info!(
+                "--bow-test: 4 — {} — spent: {spent}, the animal at 70 m took {:.0}",
+                if pass { "PASS" } else { "FAIL" },
+                state.health_before - health,
+            );
+            if !pass {
+                fail(&mut state, "past range".into());
+            }
+            state.phase = 5;
+            state.step = 0;
+            state.started = now;
+            info!("--bow-test: 5 — three arrows into the ground 15 m off");
+        }
+        5 => {
+            let anchor = state.anchor;
+            pin(&mut animals, state.far, BOW_FAR, anchor);
+            match state.step {
+                0 => {
+                    hunter.translation = anchor;
+                    let Some(point) = ground_in_view(&field, anchor, 15.0) else {
+                        fail(&mut state, "no open ground in sight 15 m off".into());
+                        state.phase = 6;
+                        return;
+                    };
+                    state.aimed = point;
+                    hunter.look_at(point, Vec3::Y);
+                    state.shots = 0;
+                    state.next_shot = now;
+                    state.step = 1;
+                }
+                1 => {
+                    hunter.translation = anchor;
+                    let across = (state.aimed - anchor)
+                        .with_y(0.0)
+                        .normalize_or(Vec3::X)
+                        .cross(Vec3::Y);
+                    if now >= state.next_shot && state.shots < 3 {
+                        let point = state.aimed + across * (state.shots as f32 - 1.0) * 0.7;
+                        shoot(&mut state, anchor, aim(anchor, point));
+                        state.next_shot = now + 0.5;
+                        state.started = now;
+                    }
+                    if state.shots == 3 && elapsed >= 1.0 {
+                        let standing = stuck
+                            .iter()
+                            .filter(|(at, parent)| {
+                                parent.is_none() && at.translation().distance(state.aimed) < 4.0
+                            })
+                            .count();
+                        let pass = standing == 3;
+                        info!(
+                            "--bow-test: 5 — {} — {standing} of 3 arrows standing where they \
+                             went in",
+                            if pass { "PASS" } else { "FAIL" },
+                        );
+                        if !pass {
+                            fail(&mut state, "arrows in the ground".into());
+                        }
+                        // Up close, beside the line they came in on, the bow
+                        // put away so it hides nothing.
+                        let back = (anchor - state.aimed).with_y(0.0).normalize_or(Vec3::X);
+                        let stand = state.aimed.xz() + (back * 2.4 + across * 1.0).xz();
+                        hunter_state.noclip = true;
+                        hunter.translation = on_the_ground(stand, 1.3);
+                        state.step = 2;
+                        state.started = now;
+                    }
+                }
+                2 => {
+                    hunter.look_at(state.aimed + Vec3::Y * 0.15, Vec3::Y);
+                    if elapsed >= 1.2 {
+                        photograph(&mut commands, "bow_stuck");
+                        state.step = 3;
+                        state.started = now;
+                    }
+                }
+                _ => {
+                    if elapsed >= SHOT_WRITE_GRACE {
+                        state.phase = 6;
+                        state.step = 0;
+                        state.started = now;
+                        info!("--bow-test: 6 — an arrow into the sea");
+                    }
+                }
+            }
+        }
+        6 => {
+            let corner = crate::world::heightfield::WORLD_MIN + 60.0;
+            let eye = Vec3::new(corner, SEA_LEVEL + 6.0, corner);
+            let point = Vec3::new(corner + 18.0, SEA_LEVEL, corner + 18.0);
+            match state.step {
+                0 => {
+                    hunter_state.noclip = true;
+                    hunter.translation = eye;
+                    hunter.look_at(point, Vec3::Y);
+                    if elapsed >= 0.5 {
+                        shoot(&mut state, eye, aim(eye, point));
+                        state.aimed = point;
+                        state.step = 1;
+                        state.started = now;
+                    }
+                }
+                1 => {
+                    hunter.translation = eye;
+                    state.splashed |= puffs.iter().any(|(at, puff)| {
+                        puff.kick == crate::impact::Kick::Splash
+                            && at.translation().distance(state.aimed) < 6.0
+                    });
+                    if elapsed < 2.0 {
+                        return;
+                    }
+                    let left = flying.iter().count()
+                        + stuck
+                            .iter()
+                            .filter(|(at, _)| at.translation().distance(state.aimed) < 10.0)
+                            .count();
+                    let pass = state.splashed && left == 0;
+                    info!(
+                        "--bow-test: 6 — {} — a splash: {}, arrows left: {left}",
+                        if pass { "PASS" } else { "FAIL" },
+                        state.splashed,
+                    );
+                    if !pass {
+                        fail(&mut state, "into the sea".into());
+                    }
+                    state.phase = 7;
+                }
+                _ => {}
+            }
+        }
+        7 => {
+            let silent = state.gunshots == 0 && state.loosed == state.fired;
+            info!(
+                "--bow-test: {} — {} arrows loosed of {} asked, {} gunshots; bystanders: {}",
+                if silent && state.alerted.is_none() {
+                    "PASS"
+                } else {
+                    "FAIL"
+                },
+                state.loosed,
+                state.fired,
+                state.gunshots,
+                state.alerted.as_deref().unwrap_or("undisturbed"),
+            );
+            if !silent {
+                fail(&mut state, "the bow was heard".into());
+            }
+            if let Some(what) = state.alerted.clone() {
+                fail(&mut state, what);
+            }
+            if state.failures.is_empty() {
+                info!(
+                    "--bow-test: PASS — silent, weak, lethal through the head, and spent past 50 m."
+                );
+            } else {
+                warn!("--bow-test: FAIL — {}", state.failures.join(", "));
+            }
+            exit.write(AppExit::Success);
+            state.phase = 99;
+        }
+        _ => {}
+    }
+}
+
 /// `--session-test`: every way a hunt ends, and the quarry rules.
 ///
 /// 1. **Hunt and survive** ends when the last predator is down.
@@ -1353,6 +2124,7 @@ pub fn is_automated() -> bool {
         "--shoot-test",
         "--track-test",
         "--miss-test",
+        "--bow-test",
         "--session-test",
     ]
     .iter()
@@ -1979,6 +2751,28 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<MissTest>()
             .add_systems(Update, miss_test.after(crate::weapons::Shooting));
+        }
+        if has("--bow-test") {
+            app.insert_resource(CreatureParams {
+                roster: vec![
+                    Population {
+                        species: Species::pachycephalosaurus(),
+                        count: 3,
+                    },
+                    Population {
+                        species: Species::allosaurus(),
+                        count: 1,
+                    },
+                    Population {
+                        species: Species::triceratops(),
+                        count: 1,
+                    },
+                ],
+                enabled: true,
+                roll: false,
+            })
+            .init_resource::<BowTest>()
+            .add_systems(Update, bow_test.after(crate::creatures::Deciding));
         }
         if has("--shoot-test") {
             app.insert_resource(CreatureParams {

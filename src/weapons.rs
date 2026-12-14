@@ -9,6 +9,7 @@
 //! | Semi-auto rifle | 20 | 3 s | 1 round | survival |
 //! | Double rifle | 2 | 4 s, once both are spent | **3 rounds** | survival |
 //! | Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
+//! | Bow (2026-12-14) | 1 arrow, unlimited | 0.3 s | 0.6 of a round | survival |
 //!
 //! **Every gun fires one round per click**, and a gun reloads by itself only
 //! when it is empty — a double with one barrel left keeps it until the second
@@ -16,6 +17,13 @@
 //! rifle firing darts, without the power. A survival hunter **picks one rifle
 //! before the hunt and keeps it** — there is no switching in the field.
 //! Faster, heavier guns are what the trophy-count armoury will unlock later.
+//!
+//! **The bow** (Andrew's hub call, 2026-12-14) is the silent survival weapon:
+//! no [`Gunshot`], only [`Loosed`] for the hunter's own ears, so nothing on the
+//! island hears it. Its arrows are rounds like any other in [`InFlight`] —
+//! slower (65 m/s, zeroed at 20 m, so 50 m needs holdover), weaker, and drawn
+//! in the air and where they land by [`crate::arrows`], which [`ArrowLanded`]
+//! tells. Past its 50 m range an arrow is spent: it falls and harms nothing.
 //!
 //! **Rounds fly** (since 2026-12-07): a muzzle speed, gravity and a zeroed
 //! sight, so a long shot needs holdover and a moving animal needs lead. Where
@@ -64,23 +72,27 @@ impl HuntType {
     }
 }
 
-/// The survival hunter's rifle, chosen before the hunt.
+/// The survival hunter's weapon, chosen before the hunt. Named for the rifles
+/// it started with; the bow (Andrew, 2026-12-14) is the third choice.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Rifle {
     #[default]
     SemiAuto,
     Double,
+    /// Silent and lethal, survival hunts only. See [`Weapon::Bow`].
+    Bow,
 }
 
 #[allow(dead_code, reason = "read by the hub's armoury, which is being built")]
 impl Rifle {
     /// Every survival weapon, in the order the hub's armoury lists them.
-    pub const ALL: &[Rifle] = &[Rifle::SemiAuto, Rifle::Double];
+    pub const ALL: &[Rifle] = &[Rifle::SemiAuto, Rifle::Double, Rifle::Bow];
 
     pub fn name(self) -> &'static str {
         match self {
             Rifle::SemiAuto => "semi-auto rifle",
             Rifle::Double => "double rifle",
+            Rifle::Bow => "bow",
         }
     }
 }
@@ -90,6 +102,10 @@ pub enum Weapon {
     SemiAuto,
     DoubleRifle,
     Tranquiliser,
+    /// Andrew, 2026-12-14: 50 m, unlimited arrows, 0.3 s between them,
+    /// **silent and lethal**, survival hunts only. Each arrow is weak — see
+    /// [`WeaponParams::bow_power`] — and flies visibly ([`crate::arrows`]).
+    Bow,
 }
 
 impl Weapon {
@@ -98,11 +114,19 @@ impl Weapon {
             Weapon::SemiAuto => "semi-auto rifle",
             Weapon::DoubleRifle => "double rifle",
             Weapon::Tranquiliser => "tranquiliser",
+            Weapon::Bow => "bow",
         }
     }
 
     pub fn is_lethal(self) -> bool {
         self != Weapon::Tranquiliser
+    }
+
+    /// Whether firing it makes the report the gunfire rule hears — a
+    /// [`Gunshot`]. The rifles do; the tranquiliser and the bow are silent,
+    /// which is the whole of the bow's trade against the rifles.
+    pub fn is_loud(self) -> bool {
+        matches!(self, Weapon::SemiAuto | Weapon::DoubleRifle)
     }
 }
 
@@ -142,6 +166,7 @@ impl Hunt {
             (HuntType::Trophy, _) => Weapon::Tranquiliser,
             (HuntType::Survival, Rifle::SemiAuto) => Weapon::SemiAuto,
             (HuntType::Survival, Rifle::Double) => Weapon::DoubleRifle,
+            (HuntType::Survival, Rifle::Bow) => Weapon::Bow,
         }
     }
 
@@ -253,6 +278,41 @@ pub struct WeaponParams {
     pub blood_puff_size: f32,
     /// And how long that hangs: shorter than dirt, a hit is a flash.
     pub blood_puff_seconds: f32,
+
+    // --- The bow (Andrew, 2026-12-14) ---
+    /// "Range 50 m". Past it an arrow is **spent**: it can hurt nothing, and
+    /// it bleeds its speed and falls to the ground ([`crate::arrows`]).
+    pub bow_range: f32,
+    /// "0.3 s reload", and unlimited arrows: one is nocked at a time, and the
+    /// next is on the string this long after the last left it.
+    pub bow_reload_seconds: f32,
+    /// What one arrow in the body does, in rounds. Weak on purpose — my rule,
+    /// recorded in DESIGN.md — so a silent bow at 0.3 s a shot does not beat
+    /// the semi-auto outright. At 0.6: two arrows for anything under polar-
+    /// bear size, **four** for a mid-sized animal (a Pachycephalosaurus, a
+    /// Gallimimus), eight for a Stegosaurus. The head still kills outright.
+    pub bow_power: f32,
+    /// A hunting longbow or recurve throws a heavy arrow at 55–70 m/s. At 65,
+    /// from a 20 m sight, an arrow is a third of a metre low at 30 m and
+    /// **1.7 m low at 50 m**, three quarters of a second out: every shot past
+    /// thirty metres is held over, and the arc is there to be seen.
+    pub arrow_speed: f32,
+    pub arrow_zero: f32,
+    /// The dust (or the splash) an arrow throws, as a share of a round's
+    /// [`Self::puff_size`]. An arrow in the dirt is a small thing; the arrow
+    /// standing in the ground is most of the mark.
+    pub arrow_puff_share: f32,
+    /// How long an arrow stays standing in the ground before it is gone, and
+    /// how long it takes to go — it sinks out of sight rather than vanishing.
+    pub arrow_stays_seconds: f32,
+    pub arrow_fade_seconds: f32,
+    /// The most arrows left standing in the ground at once; the oldest goes
+    /// first. And the most left in one animal.
+    pub arrows_in_the_ground: u32,
+    pub arrows_in_an_animal: u32,
+    /// How fast a spent arrow loses its speed, per second, so it noses over
+    /// and falls a few metres past its range rather than flying on.
+    pub spent_arrow_drag: f32,
 }
 
 impl Default for WeaponParams {
@@ -289,6 +349,17 @@ impl Default for WeaponParams {
             puff_seconds: 1.8,
             blood_puff_size: 1.4,
             blood_puff_seconds: 0.9,
+            bow_range: 50.0,
+            bow_reload_seconds: 0.3,
+            bow_power: 0.6,
+            arrow_speed: 65.0,
+            arrow_zero: 20.0,
+            arrow_puff_share: 0.3,
+            arrow_stays_seconds: 120.0,
+            arrow_fade_seconds: 1.5,
+            arrows_in_the_ground: 40,
+            arrows_in_an_animal: 8,
+            spent_arrow_drag: 5.0,
         }
     }
 }
@@ -322,6 +393,18 @@ impl WeaponParams {
                 range: self.dart_range,
                 speed: self.dart_speed,
                 zero: self.dart_zero,
+            },
+            // One arrow on the string at a time, and another on it the
+            // moment the last is gone: a magazine of one that refills itself,
+            // which is "unlimited" without a counter to run down.
+            Weapon::Bow => Gun {
+                magazine: 1,
+                reload_seconds: self.bow_reload_seconds,
+                interval: self.bow_reload_seconds,
+                power: self.bow_power,
+                range: self.bow_range,
+                speed: self.arrow_speed,
+                zero: self.arrow_zero,
             },
         }
     }
@@ -393,10 +476,41 @@ pub struct Fire {
 }
 
 /// A rifle went off here. The thing the gunfire rule and the audio both hear.
-/// A dart raises nothing: the tranquiliser is silent.
+/// A dart raises nothing: the tranquiliser is silent. Nor does an arrow.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Gunshot {
     pub at: Vec3,
+}
+
+/// An arrow left the bow. **Nothing on the island hears it** — no
+/// creature system reads this; it is the hunter's own twang, for the audio,
+/// and a count for `--bow-test`. The bow's silence is that this is not a
+/// [`Gunshot`].
+#[derive(Message, Clone, Copy, Debug)]
+pub struct Loosed;
+
+/// What an arrow came down in.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Landing {
+    /// It stands in the ground where it went in.
+    Ground,
+    /// Gone, with a splash.
+    Water,
+    /// It hit this animal, and stays in it.
+    Animal(Entity),
+    /// Past its range: harmless from here on, falling with this velocity.
+    Spent(Vec3),
+}
+
+/// Where an arrow's flight ended, for [`crate::arrows`] to draw what is
+/// left of it. `id` is the [`Round::id`] of the arrow.
+#[derive(Message, Clone, Copy, Debug)]
+pub struct ArrowLanded {
+    pub id: u32,
+    pub at: Vec3,
+    /// Its direction of travel at the end, unit length.
+    pub dir: Vec3,
+    pub into: Landing,
 }
 
 /// How many darts drop an animal of this length. DESIGN.md: 1 below a polar
@@ -596,6 +710,8 @@ impl Plugin for WeaponsPlugin {
             },
             rifle: if flag("--rifle", "double") {
                 Rifle::Double
+            } else if flag("--rifle", "bow") {
+                Rifle::Bow
             } else {
                 Rifle::SemiAuto
             },
@@ -606,6 +722,9 @@ impl Plugin for WeaponsPlugin {
         .init_resource::<InFlight>()
         .add_message::<Fire>()
         .add_message::<Gunshot>()
+        .add_message::<Loosed>()
+        .add_message::<ArrowLanded>()
+        .add_plugins(crate::arrows::ArrowsPlugin)
         // After the senses, so "had it seen the hunter when the dart landed"
         // reads this frame; before the animals decide, so they hear the shot
         // the frame it is fired.
@@ -679,10 +798,13 @@ fn pull_trigger(
     }
 }
 
-/// A round or a dart in flight. Not an entity — nothing draws it, and a
-/// list is all there is to step.
+/// A round, a dart or an arrow in flight. Not an entity — a list is all there
+/// is to step. Only arrows are drawn, by [`crate::arrows`], which finds each
+/// one's mesh by its `id`.
 #[derive(Clone, Copy, Debug)]
 pub struct Round {
+    /// Counts up from the first shot of the session; unique while in flight.
+    pub id: u32,
     pub weapon: Weapon,
     pub power: f32,
     /// Where it was fired from: what the hit animal runs from.
@@ -726,7 +848,13 @@ pub fn holdover(gun: Gun, gravity: f32, distance: f32) -> f32 {
 
 /// Every trigger pull this frame: is the gun ready, and if so a round leaves
 /// the barrel — and, from a rifle, the noise the gunfire rule hears, hit or
-/// miss. Where it lands is [`fly_rounds`].
+/// miss. A bow makes no such noise: only the hunter hears it go
+/// ([`Loosed`]). Where it lands is [`fly_rounds`].
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a shot reads the hunt, the gun and the armoury, and tells the \
+              flight, the island (a rifle) or only the hunter (a bow)"
+)]
 fn fire_rounds(
     time: Res<Time>,
     hunt: Res<Hunt>,
@@ -735,6 +863,8 @@ fn fire_rounds(
     mut in_flight: ResMut<InFlight>,
     mut fired: MessageReader<Fire>,
     mut gunshots: MessageWriter<Gunshot>,
+    mut loosed: MessageWriter<Loosed>,
+    mut next_id: Local<u32>,
 ) {
     let dt = time.delta_secs();
     let weapon = hunt.weapon();
@@ -748,12 +878,16 @@ fn fire_rounds(
         if !armoury.fire(gun) {
             continue;
         }
-        // The noise is the shot, hit or miss — that is the rule. A dart makes
-        // none.
-        if weapon.is_lethal() {
+        // The noise is the shot, hit or miss — that is the rule. A dart and
+        // an arrow make none.
+        if weapon.is_loud() {
             gunshots.write(Gunshot { at: shot.from });
+        } else if weapon == Weapon::Bow {
+            loosed.write(Loosed);
         }
+        *next_id = next_id.wrapping_add(1);
         in_flight.0.push(Round {
+            id: *next_id,
             weapon,
             power: gun.power,
             from: shot.from,
@@ -800,6 +934,7 @@ fn fly_rounds(
     mut animals: Targets,
     mut missed: MessageWriter<crate::impact::Missed>,
     mut struck: MessageWriter<crate::impact::Struck>,
+    mut landed: MessageWriter<ArrowLanded>,
 ) {
     let dt = time.delta_secs();
     let gravity = Vec3::NEG_Y * params.gravity;
@@ -817,6 +952,7 @@ fn fly_rounds(
         }
         let dir = span / length;
         let ground = terrain_stops(&field, start, dir, length);
+        let arrow = round.weapon == Weapon::Bow;
 
         // The nearest animal the segment passes through before the ground,
         // and where on it the round went in. See `Region::of`.
@@ -845,12 +981,17 @@ fn fly_rounds(
                 } else {
                     end
                 };
+                let into_water = field.height_at(stopped.x, stopped.z) <= SEA_LEVEL;
                 info!(
                     "Missed: the {} {} {:.0} m out",
                     round.weapon.name(),
                     if !into_ground {
-                        "ran out of range"
-                    } else if field.height_at(stopped.x, stopped.z) <= SEA_LEVEL {
+                        if arrow {
+                            "was spent"
+                        } else {
+                            "ran out of range"
+                        }
+                    } else if into_water {
                         "went into the water"
                     } else {
                         "went into the ground"
@@ -859,11 +1000,25 @@ fn fly_rounds(
                 );
                 // Where it struck is what the hunter needs to see, to hold
                 // differently next time. A round that ran out of range in
-                // the air has nowhere to show.
+                // the air has nowhere to show. An arrow throws a smaller puff:
+                // the arrow left standing is most of its mark.
                 if into_ground {
                     missed.write(crate::impact::Missed {
                         at: stopped,
                         from: round.from,
+                        size: if arrow { params.arrow_puff_share } else { 1.0 },
+                    });
+                }
+                if arrow {
+                    landed.write(ArrowLanded {
+                        id: round.id,
+                        at: stopped,
+                        dir,
+                        into: match (into_ground, into_water) {
+                            (false, _) => Landing::Spent(round.velocity),
+                            (true, true) => Landing::Water,
+                            (true, false) => Landing::Ground,
+                        },
                     });
                 }
                 armoury.last_result = Some(("missed".into(), 0.0));
@@ -878,9 +1033,20 @@ fn fly_rounds(
         else {
             continue;
         };
+        if arrow {
+            landed.write(ArrowLanded {
+                id: round.id,
+                at: start + dir * along,
+                dir,
+                into: Landing::Animal(entity),
+            });
+        }
 
         match round.weapon {
-            Weapon::SemiAuto | Weapon::DoubleRifle => {
+            // An arrow wounds as a rifle round does, only weaker: the same
+            // regions, the same blood, the same run — and the head is still
+            // the head. What it does not do is tell the island.
+            Weapon::SemiAuto | Weapon::DoubleRifle | Weapon::Bow => {
                 // Seen and heard: a puff of blood where it went in, and the
                 // thump that comes back from a hit (`impact`, `audio`).
                 struck.write(crate::impact::Struck {
@@ -1124,17 +1290,19 @@ mod tests {
     }
 
     /// The hunt type *is* the weapon. A trophy hunt with a rifle in it would
-    /// be the mode DESIGN.md explicitly rejects — whichever rifle was chosen.
+    /// be the mode DESIGN.md explicitly rejects — whichever rifle was chosen,
+    /// and the bow too: it is lethal, and survival only (Andrew, 2026-12-14).
     #[test]
     fn a_trophy_hunt_carries_no_lethal_weapon() {
-        for rifle in [Rifle::SemiAuto, Rifle::Double] {
+        assert_eq!(Rifle::ALL.len(), 3);
+        for &rifle in Rifle::ALL {
             for any_animal in [false, true] {
                 let trophy = Hunt {
                     kind: HuntType::Trophy,
                     rifle,
                     any_animal,
                 };
-                assert_eq!(trophy.weapon(), Weapon::Tranquiliser);
+                assert_eq!(trophy.weapon(), Weapon::Tranquiliser, "{rifle:?}");
             }
         }
         let semi = Hunt {
@@ -1147,8 +1315,280 @@ mod tests {
             rifle: Rifle::Double,
             ..default()
         };
+        let bow = Hunt {
+            kind: HuntType::Survival,
+            rifle: Rifle::Bow,
+            ..default()
+        };
         assert_eq!(semi.weapon(), Weapon::SemiAuto);
         assert_eq!(double.weapon(), Weapon::DoubleRifle);
+        assert_eq!(bow.weapon(), Weapon::Bow);
+        assert!(Weapon::Bow.is_lethal());
+        assert_eq!(Rifle::Bow.name(), Weapon::Bow.name());
+        // Loud is the rifles and only the rifles.
+        assert!(Weapon::SemiAuto.is_loud() && Weapon::DoubleRifle.is_loud());
+        assert!(!Weapon::Bow.is_loud() && !Weapon::Tranquiliser.is_loud());
+    }
+
+    /// Andrew, 2026-12-14: unlimited arrows, 0.3 s apart. One click is one
+    /// arrow, the next is ready 0.3 s later and not before, and a minute of
+    /// shooting as fast as the bow allows never runs dry.
+    #[test]
+    fn the_bow_looses_an_arrow_every_three_tenths_and_never_runs_out() {
+        let params = WeaponParams::default();
+        let gun = params.gun(Weapon::Bow);
+        assert_eq!(gun.range, 50.0);
+        assert!((gun.reload_seconds - 0.3).abs() < 1e-6);
+        let mut armoury = Armoury::default();
+        armoury.tick(Weapon::Bow, gun, 0.0);
+        let dt = 0.01;
+        let mut loosed = Vec::new();
+        let mut t = 0.0f32;
+        while t < 60.0 {
+            if armoury.fire(gun) {
+                loosed.push(t);
+            }
+            armoury.tick(Weapon::Bow, gun, dt);
+            t += dt;
+        }
+        let gaps: Vec<f32> = loosed.windows(2).map(|pair| pair[1] - pair[0]).collect();
+        assert!(
+            gaps.iter().all(|gap| (gap - 0.3).abs() < 0.015),
+            "gaps {:?}",
+            &gaps[..5]
+        );
+        assert!(loosed.len() >= 190, "{} arrows in a minute", loosed.len());
+    }
+
+    /// A 50 m shot needs holdover: true at the 20 m sight, and well over a
+    /// metre low at 50 — the arc the arrows are drawn along is the one the
+    /// hunter has to aim over.
+    #[test]
+    fn an_arrow_drops_a_long_way_by_fifty_metres() {
+        let params = WeaponParams::default();
+        let bow = params.gun(Weapon::Bow);
+        let g = params.gravity;
+        let (at_zero, _) = height_at(bow, g, bow.zero);
+        assert!(at_zero.abs() < 0.03, "{at_zero:.3} m off at its zero");
+        let (at_30, _) = height_at(bow, g, 30.0);
+        assert!((-0.6..-0.2).contains(&at_30), "{at_30:.2} m at 30 m");
+        let (at_50, flight) = height_at(bow, g, bow.range);
+        assert!(at_50 < -1.2, "only {at_50:.2} m low at 50 m");
+        assert!(flight > 0.6, "{flight:.2} s to 50 m");
+        let held = holdover(bow, g, bow.range);
+        assert!(held > 1.2, "hold {held:.2} m high at 50 m");
+        assert!((at_50 + held).abs() < 0.05);
+    }
+
+    /// Each arrow is weak — my rule, recorded in DESIGN.md — so a
+    /// mid-sized animal takes three or four body hits, and anything big
+    /// takes many more. The head is the head: one arrow.
+    #[test]
+    fn an_arrow_is_weak_but_the_head_is_still_the_head() {
+        let params = WeaponParams::default();
+        let bow = params.gun(Weapon::Bow);
+        let arrows = |species: &Species| (species.max_health() / (LETHAL_ROUND * bow.power)).ceil();
+        let mid = Species::pachycephalosaurus();
+        assert_eq!(mid.hits_to_down(), 2.0, "a mid-sized animal");
+        assert!(
+            (3.0..=4.0).contains(&arrows(&mid)),
+            "{} arrows",
+            arrows(&mid)
+        );
+        assert!(arrows(&Species::stegosaurus()) > arrows(&mid));
+        assert!(
+            arrows(&Species::velociraptor()) >= 2.0,
+            "even a raptor is not one arrow"
+        );
+        // Weaker a hit than the semi-auto's round, which is the point.
+        assert!(bow.power < params.gun(Weapon::SemiAuto).power);
+    }
+
+    /// The flight, run for real: `fire_rounds` and `fly_rounds` in a bare app
+    /// with an animal hung in the air a long way above the island, so only
+    /// the animal and the range can stop an arrow.
+    mod range {
+        use super::*;
+        use std::time::Duration;
+
+        pub fn app() -> App {
+            let field = Heightfield::generate(&crate::world::heightfield::TerrainParams::default());
+            let mut app = App::new();
+            app.insert_resource(field)
+                .init_resource::<Time>()
+                .insert_resource(Hunt {
+                    kind: HuntType::Survival,
+                    rifle: Rifle::Bow,
+                    any_animal: false,
+                })
+                .init_resource::<WeaponParams>()
+                .init_resource::<BehaviourParams>()
+                .init_resource::<Armoury>()
+                .init_resource::<InFlight>()
+                .add_message::<Fire>()
+                .add_message::<Gunshot>()
+                .add_message::<Loosed>()
+                .add_message::<ArrowLanded>()
+                .add_message::<crate::impact::Missed>()
+                .add_message::<crate::impact::Struck>()
+                .init_resource::<Tally>()
+                .add_systems(Update, (fire_rounds, fly_rounds, tally).chain());
+            app
+        }
+
+        /// Everything the flight told anyone, added up over the run.
+        #[derive(Resource, Default)]
+        pub struct Tally {
+            pub gunshots: usize,
+            pub loosed: usize,
+            pub struck: usize,
+            pub spent: usize,
+            pub in_animals: usize,
+        }
+
+        fn tally(
+            mut tally: ResMut<Tally>,
+            mut gunshots: MessageReader<Gunshot>,
+            mut loosed: MessageReader<Loosed>,
+            mut struck: MessageReader<crate::impact::Struck>,
+            mut landed: MessageReader<ArrowLanded>,
+        ) {
+            tally.gunshots += gunshots.read().count();
+            tally.loosed += loosed.read().count();
+            tally.struck += struck.read().count();
+            for landing in landed.read() {
+                match landing.into {
+                    Landing::Spent(_) => tally.spent += 1,
+                    Landing::Animal(_) => tally.in_animals += 1,
+                    _ => {}
+                }
+            }
+        }
+
+        pub fn tallied(app: &App) -> &Tally {
+            app.world().resource::<Tally>()
+        }
+
+        /// Up where nothing grows: no ground for an arrow to find.
+        pub fn sky(app: &App) -> Vec3 {
+            app.world().resource::<Heightfield>().find_drop_zone() + Vec3::Y * 800.0
+        }
+
+        pub fn step(app: &mut App, seconds: f32) {
+            let frames = (seconds * 60.0).round() as u32;
+            for _ in 0..frames {
+                app.world_mut()
+                    .resource_mut::<Time>()
+                    .advance_by(Duration::from_secs_f64(1.0 / 60.0));
+                app.update();
+            }
+        }
+
+        /// A Pachycephalosaurus side-on at `offset` from `from`, facing +Z.
+        pub fn animal(app: &mut App, at: Vec3) -> Entity {
+            let species = Species::pachycephalosaurus();
+            let behaviour = Behaviour::roll(&BehaviourParams::default(), at.xz(), 7);
+            app.world_mut()
+                .spawn((
+                    Transform::from_translation(at),
+                    Creature {
+                        phase: 0.0,
+                        gait: 0.0,
+                        heading: 0.0,
+                        pitch: 0.0,
+                    },
+                    Health::full(&species),
+                    behaviour,
+                    Senses::default(),
+                    species,
+                ))
+                .id()
+        }
+
+        /// Loose one arrow from `from` at `point`, held over for the drop.
+        pub fn loose(app: &mut App, from: Vec3, point: Vec3) {
+            let params = app.world().resource::<WeaponParams>().clone();
+            let gun = params.gun(Weapon::Bow);
+            let held = point + Vec3::Y * holdover(gun, params.gravity, point.distance(from));
+            app.world_mut().write_message(Fire {
+                from,
+                dir: (held - from).normalize(),
+            });
+        }
+    }
+
+    /// The bow is silent: arrows loosed, hits made, and not one [`Gunshot`]
+    /// — the message the gunfire rule's 300 m alert and the rifle's report
+    /// are both read off. The semi-auto, the same way, makes one a shot.
+    #[test]
+    fn the_bow_makes_no_gunshot() {
+        let mut app = range::app();
+        let from = range::sky(&app);
+        let target = from + Vec3::X * 25.0;
+        range::animal(&mut app, target);
+        for _ in 0..3 {
+            range::loose(&mut app, from, target);
+            // 25 m is 0.39 s of flight.
+            range::step(&mut app, 0.5);
+        }
+        let tally = range::tallied(&app);
+        assert_eq!(tally.loosed, 3, "three arrows");
+        assert_eq!(tally.struck, 3, "three hits");
+        assert_eq!(tally.gunshots, 0, "the bow went off loud");
+
+        let mut rifle = range::app();
+        rifle.world_mut().resource_mut::<Hunt>().rifle = Rifle::SemiAuto;
+        let from = range::sky(&rifle);
+        range::loose(&mut rifle, from, from + Vec3::X * 25.0);
+        range::step(&mut rifle, 0.1);
+        assert_eq!(range::tallied(&rifle).gunshots, 1, "a rifle is heard");
+        assert_eq!(range::tallied(&rifle).loosed, 0);
+    }
+
+    /// In range an arrow hits, and four in the body drop a mid-sized animal
+    /// where three do not; one through the skull drops another outright.
+    /// Past fifty metres the same, perfectly held shot is spent and does
+    /// nothing at all.
+    #[test]
+    fn arrows_wound_in_range_and_are_spent_beyond_it() {
+        let mut app = range::app();
+        let from = range::sky(&app);
+        // Side-on: facing +Z, broadside to a shot along +X.
+        let body = from + Vec3::X * 30.0;
+        let target = range::animal(&mut app, body);
+        let alive = |app: &App, entity: Entity| app.world().get::<Creature>(entity).is_some();
+        for shot in 1..=4 {
+            assert!(alive(&app, target), "down after {} arrows", shot - 1);
+            range::loose(&mut app, from, body);
+            range::step(&mut app, 0.6);
+        }
+        assert!(!alive(&app, target), "four body arrows should drop it");
+        assert_eq!(range::tallied(&app).in_animals, 4);
+
+        let mut app = range::app();
+        let from = range::sky(&app);
+        let species = Species::pachycephalosaurus();
+        let at = from + Vec3::X * 30.0;
+        let skull = body_capsules(at, 0.0, &species, WeaponParams::default().hit_allowance)[HEAD];
+        let headed = range::animal(&mut app, at);
+        range::loose(&mut app, from, (skull.0 + skull.1) * 0.5);
+        range::step(&mut app, 0.7);
+        assert!(!alive(&app, headed), "an arrow through the head kills");
+        assert_eq!(range::tallied(&app).in_animals, 1, "with one arrow");
+
+        // Seventy metres: held over exactly, it would hit — if it were not
+        // spent at fifty.
+        let mut app = range::app();
+        let from = range::sky(&app);
+        let far = from + Vec3::X * 70.0;
+        let untouched = range::animal(&mut app, far);
+        range::loose(&mut app, from, far);
+        range::step(&mut app, 1.5);
+        assert_eq!(range::tallied(&app).spent, 1, "the arrow was never spent");
+        assert!(app.world().resource::<InFlight>().0.is_empty());
+        let health = app.world().get::<Health>(untouched).expect("still there");
+        assert_eq!(health.current, health.max, "a spent arrow did damage");
+        assert_eq!(range::tallied(&app).struck, 0);
     }
 
     /// Where a round goes in decides what it costs, read off real capsules: a

@@ -1298,6 +1298,7 @@ numbers above in doing so:
 | Semi-auto rifle | 20 | 3 s | 1 round | survival |
 | Double rifle | 2 | 4 s, once both are spent | **3 rounds** | survival |
 | Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
+| Bow (2026-12-14) | 1 arrow, unlimited | 0.3 s | **0.6 of a round** | survival |
 
 - **A gun reloads by itself only when it is empty** (Andrew, 2026-12-04): a
   double with one barrel fired keeps the other until it is fired or the
@@ -1401,6 +1402,33 @@ numbers above in doing so:
   counter moves. The trail is how the body is found.
 - **Survival is the default hunt until the lodge exists**, so the gunfire rule
   is on show from the first click. `Tab` swaps hunt type during development.
+- **The bow, as built 2026-12-14** (Andrew's hub call, M5 below). A survival
+  weapon only; `--rifle bow` until the armoury exists. My numbers, all
+  sliders:
+  - **Silent.** No `Gunshot` is written, so nothing on the island hears it.
+    The hunter hears the string (a low thrum) and the nock clicking on, like
+    a reload — in his hands, not spatial, heard by nothing else.
+  - **Weak per arrow: 0.6 of a round.** Two body arrows for anything below
+    polar-bear size, four for a 200-point animal such as a Pachycephalosaurus,
+    eight for a Stegosaurus. A leg or tail takes the same share of that as a
+    rifle's. **The head is still the head**: one arrow kills.
+  - **Range 50 m, 0.3 s between arrows, unlimited.** A one-arrow "magazine"
+    that refills itself — the 0.3 s is the nock, not a reload to manage.
+  - **Arrows fly visibly and drop.** 65 m/s from a sight zeroed at 20 m:
+    ~0.35 m low at 30 m and ~1.7 m low and 0.77 s out at 50 m, so the 50 m
+    shot needs holdover; the dev panel prints it. The arrow is drawn along
+    the same arc the round flies (`arrows.rs`), with blaze-orange fletching
+    so it can be followed.
+  - **Arrows wound exactly like rifle rounds** — the same regions, the same
+    blood mist, thump, bleed and run — only weaker.
+  - **Where an arrow lands it stays.** A miss stands in the ground, tip buried,
+    for two minutes and then sinks; into water it splashes (a smaller puff
+    than a round's) and is gone. A hit stays in the animal and goes with the
+    body. Capped: 40 in the ground, 8 per animal, oldest first.
+  - **Past 50 m an arrow is spent**: no damage, it falls with drag and sticks
+    wherever it lands.
+  - `--bow-test` proves all of it through the click's `Fire` message and
+    photographs an arrow in flight, the body hit and arrows in the ground.
 
 ### Rules common to all three
 

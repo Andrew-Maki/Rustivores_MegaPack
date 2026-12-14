@@ -3,7 +3,35 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-Last session: **2026-12-11**, a long one, **all pushed** (through `a2d1fff`,
+## 2026-12-14 — the bow (branch `bow`, committed locally, not pushed)
+
+Andrew's hub call: a silent, lethal, survival-only bow whose weak arrows
+fly visibly and drop. Built in full and recorded in DESIGN.md under
+"Weapons, as built". 173 tests, clippy and fmt clean; `--bow-test`,
+`--shoot-test`, `--miss-test`, `--track-test` and `--session-test` pass.
+
+- **What it is:** `Rifle::Bow` → `Weapon::Bow` on a survival hunt
+  (`--rifle bow`, the dev panel's rifle selector). Trophy hunts are
+  unchanged. Every number is in `WeaponParams` (`bow_*`, `arrow_*`) or
+  `AudioParams::bow_volume`, with dev-panel sliders.
+- **Silent:** `Weapon::is_loud()` gates `Gunshot`; the bow writes `Loosed`,
+  which only `audio::play_bow` reads.
+- **Arrows on screen:** new `src/arrows.rs` draws each bow round in the air,
+  stands it in the ground, drops it into the animal (`ChildOf` the body) or
+  splashes it in water, all off `ArrowLanded` from `fly_rounds`. A bow and
+  string-drawing viewmodel is in `viewmodel.rs`.
+- **Seen:** `--bow-test` writes `bow_flight`, `bow_hit`, `bow_body` and
+  `bow_stuck` to `userdata/screenshots`. The arrow reads in flight and in
+  the ground; in the body it is a small orange tick at 30 m. 59–60 fps on
+  the RTX A2000 at the `--shot` vantage, the same as the rifle.
+- **The default drop zone is too ridged for a level 30 m shot,** so the test
+  looks for the flattest stand near it (`flattest_near`).
+- **Open for Andrew:** is 0.6 of a round (four arrows to drop a
+  Pachycephalosaurus, eight for a Stegosaurus) the right weakness? Is the
+  arrow in a body visible enough? Is a spent arrow (past 50 m: harmless,
+  falls, sticks) what he wants, or should it simply vanish?
+
+Last session before this: **2026-12-11**, a long one, **all pushed** (through `a2d1fff`,
 at Andrew's go-ahead at the end of the day). In order: misses and the gun
 on screen; a polish pass on hits and reloads; the M1 visual debt (LOD
 skirts, procedural ground textures, a gradient sky with matched fog);

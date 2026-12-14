@@ -3,6 +3,7 @@
 //! Milestone M1: a procedurally generated island you can walk around, with a
 //! live tuning panel on `F1`.
 
+mod arrows;
 mod audio;
 mod creatures;
 mod devpanel;
