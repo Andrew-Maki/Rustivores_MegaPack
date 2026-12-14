@@ -58,6 +58,8 @@ The session's work, in order:
   animal every 2 s (every 1 s with the bow), with the gun on screen. It is a
   review aid only.
 - **Push:** not yet asked. Do not push until Andrew says so.
+- **Reviewed by eye:** Andrew watched the `--demo` windows (each weapon),
+  both compounds, the hub and the trophy room. "looks good to me."
 
 **Open questions for Andrew**, gathered from the three branches below
 (since answered, above):
