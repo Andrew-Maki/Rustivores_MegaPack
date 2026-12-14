@@ -1775,6 +1775,7 @@ fn panel_ui(
                         " m/s",
                     );
                     slide(ui, &mut mix.reload_volume, 0.0..=1.0, "reload", "");
+                    slide(ui, &mut mix.bow_volume, 0.0..=1.0, "bow string", "");
 
                     ui.add_space(4.0);
                     ui.label(
@@ -2110,6 +2111,7 @@ fn panel_ui(
                     for (rifle, name) in [
                         (crate::weapons::Rifle::SemiAuto, "semi-auto"),
                         (crate::weapons::Rifle::Double, "double"),
+                        (crate::weapons::Rifle::Bow, "bow"),
                     ] {
                         if ui
                             .selectable_label(movement.hunt.rifle == rifle, name)
@@ -2274,11 +2276,83 @@ fn panel_ui(
                     "which hangs for",
                     " s",
                 );
+                ui.label(
+                    "the bow: silent — no report, nothing on the island hears it — and \
+                     weak, so it takes several arrows. Arrows fly visibly and drop; past \
+                     its range one is spent and falls harmlessly.",
+                );
+                slide(ui, &mut arms.bow_range, 10.0..=200.0, "bow range", " m");
+                slide(
+                    ui,
+                    &mut arms.bow_reload_seconds,
+                    0.05..=5.0,
+                    "next arrow nocked in",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.bow_power,
+                    0.05..=3.0,
+                    "an arrow does",
+                    "× round",
+                );
+                slide(
+                    ui,
+                    &mut arms.arrow_speed,
+                    20.0..=150.0,
+                    "arrow speed",
+                    " m/s",
+                );
+                slide(ui, &mut arms.arrow_zero, 0.0..=60.0, "bow sighted at", " m");
+                slide(
+                    ui,
+                    &mut arms.arrow_puff_share,
+                    0.0..=1.0,
+                    "an arrow's puff",
+                    "× a round's",
+                );
+                slide(
+                    ui,
+                    &mut arms.arrow_stays_seconds,
+                    0.0..=1800.0,
+                    "a miss stands in the ground for",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.arrow_fade_seconds,
+                    0.1..=10.0,
+                    "and sinks away over",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut arms.arrows_in_the_ground,
+                    0..=200,
+                    "at most standing in the ground",
+                    " arrows",
+                );
+                slide(
+                    ui,
+                    &mut arms.arrows_in_an_animal,
+                    0..=40,
+                    "at most left in an animal",
+                    " arrows",
+                );
+                slide(
+                    ui,
+                    &mut arms.spent_arrow_drag,
+                    0.0..=20.0,
+                    "a spent arrow slows by",
+                    " /s",
+                );
                 for (weapon, distance) in [
                     (crate::weapons::Weapon::SemiAuto, 200.0),
                     (crate::weapons::Weapon::SemiAuto, 400.0),
                     (crate::weapons::Weapon::Tranquiliser, 40.0),
                     (crate::weapons::Weapon::Tranquiliser, 80.0),
+                    (crate::weapons::Weapon::Bow, 30.0),
+                    (crate::weapons::Weapon::Bow, 50.0),
                 ] {
                     let gun = arms.gun(weapon);
                     ui.label(format!(

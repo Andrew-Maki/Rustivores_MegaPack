@@ -10,10 +10,12 @@
 //!
 //! A hit throws a puff too, since 2026-12-11 — Andrew's pick: a short burst
 //! of blood mist where a rifle round went in, so a hunter knows the shot
-//! connected and roughly where. Darts draw no blood and throw nothing; the
-//! animal bolting is the news. Neither puff makes a sound of its own here:
-//! the gunshot already told the island, and the thump a hit sends back is
-//! the audio's (`audio::hear_hits`).
+//! connected and roughly where. Arrows (2026-12-14) draw blood the same way —
+//! they wound like rounds — and a miss throws a smaller puff, `Missed::size`.
+//! Darts draw no blood and throw nothing; the animal bolting is the news.
+//! Neither puff makes a sound of its own here: the gunshot (if there was one —
+//! the bow is silent) already told the island, and the thump a hit sends
+//! back is the audio's (`audio::hear_hits`).
 
 use bevy::light::NotShadowCaster;
 use bevy::prelude::*;
@@ -29,9 +31,11 @@ pub struct Missed {
     pub at: Vec3,
     /// Where it was fired from: how far off the hunter is watching it land.
     pub from: Vec3,
+    /// A share of the usual puff: 1 for a round, less for an arrow.
+    pub size: f32,
 }
 
-/// A rifle round went into an animal here, travelling along `dir`.
+/// A rifle round or an arrow went into an animal here, travelling along `dir`.
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Struck {
     pub at: Vec3,
@@ -178,7 +182,10 @@ fn kick_up(
         // steps in half-metre stages.
         let ground = field.height_at(miss.at.x, miss.at.z).max(SEA_LEVEL);
         let at = Vec3::new(miss.at.x, ground, miss.at.z);
-        let size = puff_scale(params.puff_size, miss.at.distance(miss.from));
+        let size = puff_scale(
+            params.puff_size * miss.size.max(0.0),
+            miss.at.distance(miss.from),
+        );
         let life = match kick {
             // Spray is gone sooner than dust: it falls back.
             Kick::Splash => params.puff_seconds * 0.75,

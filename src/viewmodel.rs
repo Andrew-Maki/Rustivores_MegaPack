@@ -65,6 +65,16 @@ struct GunModel(Weapon);
 #[derive(Component)]
 struct LoadedDart;
 
+/// The arrow on the bow's string: there while one is nocked, and drawn back
+/// with the string.
+#[derive(Component)]
+struct NockedArrow;
+
+/// One half of the bow's string, from a limb tip to the nock: +1 the upper,
+/// −1 the lower.
+#[derive(Component)]
+struct BowString(f32);
+
 /// What the hold is doing from frame to frame.
 #[derive(Resource, Default)]
 struct Hold {
@@ -78,6 +88,8 @@ struct Hold {
     stride: f32,
     speed: f32,
     last_at: Option<Vec3>,
+    /// The bow: 0 the string at rest to 1 at full draw.
+    draw: f32,
 }
 
 pub struct ViewmodelPlugin;
@@ -90,7 +102,7 @@ impl Plugin for ViewmodelPlugin {
             // in `PostStartup`, and the gun hangs from it.
             .add_systems(
                 Update,
-                (build_guns.run_if(no_gun_yet), hold_the_gun)
+                (build_guns.run_if(no_gun_yet), hold_the_gun, draw_the_bow)
                     .chain()
                     .after(crate::weapons::Shooting),
             );
@@ -111,15 +123,40 @@ enum Finish {
     Paint,
     /// Its gas cylinder.
     Bright,
-    /// The dart's fletching.
+    /// The dart's fletching, and the arrows'.
     Dart,
+    /// The bow's leather grip.
+    Leather,
+    /// Its string.
+    Cord,
+    /// Its limbs: lighter laminated wood than a stock, so they read against
+    /// shaded grass.
+    Limb,
+    /// An arrow's shaft: pale ash.
+    Ash,
 }
 
+/// Every finish, in declaration order: what a part's finish indexes.
+const FINISHES: [Finish; 10] = [
+    Finish::Wood,
+    Finish::Steel,
+    Finish::Brass,
+    Finish::Paint,
+    Finish::Bright,
+    Finish::Dart,
+    Finish::Leather,
+    Finish::Cord,
+    Finish::Limb,
+    Finish::Ash,
+];
+
 /// A part: a shape, where it sits in the gun's frame (−Z down the barrel),
-/// and its finish. Cylinders are given along the barrel.
+/// how it is turned there, and its finish. Cylinders are given along the
+/// barrel.
 struct Part {
     shape: Shape,
     at: Vec3,
+    turn: Quat,
     finish: Finish,
 }
 
@@ -133,6 +170,7 @@ const fn block(size: Vec3, at: Vec3, finish: Finish) -> Part {
     Part {
         shape: Shape::Block(size),
         at,
+        turn: Quat::IDENTITY,
         finish,
     }
 }
@@ -141,7 +179,136 @@ const fn tube(radius: f32, length: f32, at: Vec3, finish: Finish) -> Part {
     Part {
         shape: Shape::Tube(radius, length),
         at,
+        turn: Quat::IDENTITY,
         finish,
+    }
+}
+
+impl Part {
+    fn turned(self, turn: Quat) -> Self {
+        Self { turn, ..self }
+    }
+}
+
+/// The bow, in its own frame: the grip at the origin, the limbs up and down
+/// +Y and −Y, the arrow along −Z towards the target and the string behind
+/// the grip on +Z. A 1.4 m hunting bow, so held at arm's length its limbs
+/// run off the top and bottom of the screen, which is how a bow looks from
+/// behind it.
+pub mod bow {
+    use bevy::prelude::Vec3;
+
+    /// Where each limb tip is, the upper one; the lower is its mirror.
+    pub const TIP: Vec3 = Vec3::new(0.0, 0.70, 0.17);
+    /// How far behind the grip the nock comes at full draw. Short of a real
+    /// archer's anchor at the cheek, on purpose: drawn all the way, the nock
+    /// and the fletching are behind the eye and the arrow is a pipe across
+    /// the bottom of the screen. Here the orange vanes stay in view.
+    pub const DRAW: f32 = 0.38;
+    /// Where the arrow rides: on the shelf, just left of the riser.
+    pub const SHELF: Vec3 = Vec3::new(-0.02, 0.035, 0.0);
+    /// Segments per limb.
+    pub const SEGMENTS: usize = 6;
+
+    /// A point along the upper limb, `s` 0 at the riser to 1 at the tip.
+    /// The limb sweeps back towards the archer as it goes: a braced bow is
+    /// a D with the string as its upright.
+    pub fn limb(s: f32) -> Vec3 {
+        let s = s.clamp(0.0, 1.0);
+        Vec3::new(0.0, 0.11 + s * (TIP.y - 0.11), TIP.z * s * s)
+    }
+
+    /// Where the nock — the middle of the string — is at `draw`, 0 at rest
+    /// to 1 full.
+    pub fn nock(draw: f32) -> Vec3 {
+        Vec3::new(SHELF.x, SHELF.y, TIP.z + DRAW * draw.clamp(0.0, 1.0))
+    }
+}
+
+/// The bow's fixed parts: the riser and grip, the shelf, and the limbs as a
+/// chain of tapering segments. The string and the nocked arrow move, and are
+/// built apart from these.
+fn bow_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    let mut parts = vec![
+        block(v(0.030, 0.25, 0.045), v(0.0, 0.0, -0.004), Wood),
+        block(v(0.036, 0.10, 0.052), v(0.0, -0.035, -0.004), Leather),
+        block(
+            v(0.012, 0.008, 0.030),
+            v(-0.018, bow::SHELF.y - 0.009, 0.0),
+            Wood,
+        ),
+    ];
+    for side in [1.0f32, -1.0] {
+        for segment in 0..bow::SEGMENTS {
+            let s0 = segment as f32 / bow::SEGMENTS as f32;
+            let s1 = (segment + 1) as f32 / bow::SEGMENTS as f32;
+            let flip = Vec3::new(1.0, side, 1.0);
+            let (a, b) = (bow::limb(s0) * flip, bow::limb(s1) * flip);
+            let width = 0.034 - 0.018 * (s0 + s1) * 0.5;
+            let along = b - a;
+            parts.push(
+                block(v(width, along.length() + 0.004, 0.012), (a + b) * 0.5, Limb)
+                    .turned(Quat::from_rotation_arc(Vec3::Y, along.normalize())),
+            );
+        }
+    }
+    parts
+}
+
+/// The arrow on the string, in its own frame: the tip at the origin and the
+/// shaft back along +Z, like the arrows in flight.
+fn nocked_arrow() -> Vec<Part> {
+    use Finish::*;
+    let length = crate::arrows::ARROW_LENGTH;
+    let mut parts = vec![
+        tube(
+            0.0035,
+            length - 0.05,
+            Vec3::new(0.0, 0.0, 0.05 + (length - 0.05) * 0.5),
+            Ash,
+        ),
+        // The broadhead, a flat steel blade either side.
+        block(
+            Vec3::new(0.022, 0.002, 0.05),
+            Vec3::new(0.0, 0.0, 0.025),
+            Steel,
+        ),
+        block(
+            Vec3::new(0.002, 0.016, 0.05),
+            Vec3::new(0.0, 0.0, 0.025),
+            Steel,
+        ),
+    ];
+    for vane in 0..3 {
+        let turn = Quat::from_rotation_z(vane as f32 * std::f32::consts::TAU / 3.0);
+        parts.push(
+            block(
+                Vec3::new(0.0015, 0.014, 0.09),
+                turn * Vec3::new(0.0, 0.0105, length - 0.07),
+                Dart,
+            )
+            .turned(turn),
+        );
+    }
+    parts
+}
+
+/// How the bow model sits in the hands, against the guns' hold: further out
+/// and left, at arm's length, with the arrow under the line of sight, and
+/// canted so its top leans right, the way a hunter holds one.
+fn bow_in_hand() -> Transform {
+    Transform::from_xyz(-0.30, 0.09, -0.40).with_rotation(Quat::from_rotation_z(-0.42))
+}
+
+/// A unit cylinder along Y, laid from `from` to `to`: a length of string.
+fn strand(from: Vec3, to: Vec3) -> Transform {
+    let along = to - from;
+    Transform {
+        translation: (from + to) * 0.5,
+        rotation: Quat::from_rotation_arc(Vec3::Y, along.normalize_or(Vec3::Y)),
+        scale: Vec3::new(1.0, along.length().max(1e-4), 1.0),
     }
 }
 
@@ -189,6 +356,7 @@ fn parts(weapon: Weapon) -> Vec<Part> {
             block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.25), Steel),
             block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.50), Steel),
         ],
+        Weapon::Bow => bow_parts(),
     }
 }
 
@@ -214,6 +382,10 @@ fn build_guns(
             Finish::Paint => (Color::srgb(0.24, 0.29, 0.17), 0.0, 0.7),
             Finish::Bright => (Color::srgb(0.75, 0.76, 0.78), 1.0, 0.22),
             Finish::Dart => (Color::srgb(1.0, 0.42, 0.04), 0.0, 0.6),
+            Finish::Leather => (Color::srgb(0.16, 0.10, 0.06), 0.0, 0.8),
+            Finish::Cord => (Color::srgb(0.86, 0.84, 0.76), 0.0, 0.7),
+            Finish::Limb => (Color::srgb(0.62, 0.40, 0.18), 0.0, 0.45),
+            Finish::Ash => (Color::srgb(0.80, 0.70, 0.52), 0.0, 0.6),
         };
         materials.add(StandardMaterial {
             base_color: colour,
@@ -222,16 +394,10 @@ fn build_guns(
             ..default()
         })
     };
-    let finishes = [
-        Finish::Wood,
-        Finish::Steel,
-        Finish::Brass,
-        Finish::Paint,
-        Finish::Bright,
-        Finish::Dart,
-    ]
-    .map(&mut finish);
+    let finishes = FINISHES.map(&mut finish);
     let material = |finish: Finish| finishes[finish as usize].clone();
+    // The bow's string: a unit length, stretched to fit.
+    let cord = meshes.add(Cylinder::new(0.0016, 1.0).mesh().resolution(5));
     let mut mesh = |shape: &Shape| match *shape {
         Shape::Block(size) => meshes.add(Cuboid::from_size(size)),
         Shape::Tube(radius, length) => {
@@ -243,6 +409,20 @@ fn build_guns(
         Shape::Block(_) => Quat::IDENTITY,
         Shape::Tube(..) => Quat::from_rotation_x(std::f32::consts::FRAC_PI_2),
     };
+    let mut pieces = |commands: &mut Commands, parent: Entity, parts: Vec<Part>| {
+        for part in parts {
+            let piece = commands
+                .spawn((
+                    Mesh3d(mesh(&part.shape)),
+                    MeshMaterial3d(material(part.finish)),
+                    Transform::from_translation(part.at)
+                        .with_rotation(part.turn * along(&part.shape)),
+                    NotShadowCaster,
+                ))
+                .id();
+            commands.entity(parent).add_child(piece);
+        }
+    };
 
     let root = commands
         .spawn((
@@ -253,42 +433,52 @@ fn build_guns(
         ))
         .id();
     commands.entity(*player).add_child(root);
-    for weapon in [Weapon::SemiAuto, Weapon::DoubleRifle, Weapon::Tranquiliser] {
+    for weapon in [
+        Weapon::SemiAuto,
+        Weapon::DoubleRifle,
+        Weapon::Tranquiliser,
+        Weapon::Bow,
+    ] {
         let model = commands
             .spawn((
                 GunModel(weapon),
-                Transform::default(),
+                if weapon == Weapon::Bow {
+                    bow_in_hand()
+                } else {
+                    Transform::default()
+                },
                 Visibility::Hidden,
                 Name::new(weapon.name()),
             ))
             .id();
         commands.entity(root).add_child(model);
-        for part in parts(weapon) {
-            let piece = commands
-                .spawn((
-                    Mesh3d(mesh(&part.shape)),
-                    MeshMaterial3d(material(part.finish)),
-                    Transform::from_translation(part.at).with_rotation(along(&part.shape)),
-                    NotShadowCaster,
-                ))
-                .id();
-            commands.entity(model).add_child(piece);
-        }
+        pieces(&mut commands, model, parts(weapon));
         if weapon == Weapon::Tranquiliser {
             let dart = commands
                 .spawn((LoadedDart, Transform::default(), Visibility::default()))
                 .id();
             commands.entity(model).add_child(dart);
-            for part in dart_in_the_breech() {
-                let piece = commands
+            pieces(&mut commands, dart, dart_in_the_breech().into());
+        }
+        if weapon == Weapon::Bow {
+            let arrow = commands
+                .spawn((NockedArrow, Transform::default(), Visibility::default()))
+                .id();
+            commands.entity(model).add_child(arrow);
+            pieces(&mut commands, arrow, nocked_arrow());
+            // The string, in two halves that meet at the nock: laid each
+            // frame by `draw_the_bow`.
+            for side in [1.0, -1.0] {
+                let strand = commands
                     .spawn((
-                        Mesh3d(mesh(&part.shape)),
-                        MeshMaterial3d(material(part.finish)),
-                        Transform::from_translation(part.at).with_rotation(along(&part.shape)),
+                        BowString(side),
+                        Mesh3d(cord.clone()),
+                        MeshMaterial3d(material(Finish::Cord)),
+                        Transform::default(),
                         NotShadowCaster,
                     ))
                     .id();
-                commands.entity(dart).add_child(piece);
+                commands.entity(model).add_child(strand);
             }
         }
     }
@@ -398,12 +588,19 @@ fn hold_the_gun(
         && was_weapon == weapon
         && now.1 < was_rounds
     {
-        // A dart is a cough next to a rifle's kick.
-        state.kick = if weapon.is_lethal() { 1.0 } else { 0.45 };
+        // A dart is a cough next to a rifle's kick, and an arrow leaving the
+        // string is barely a jolt.
+        state.kick = match weapon {
+            Weapon::SemiAuto | Weapon::DoubleRifle => 1.0,
+            Weapon::Tranquiliser => 0.45,
+            Weapon::Bow => 0.3,
+        };
     }
     state.last = Some(now);
     state.kick *= (-12.0 * dt).exp();
-    let lowered_target = if armoury.reloading_for > 0.0 {
+    // A bow is not lowered to nock the next arrow: it stays up, and the
+    // string is drawn again (`draw_the_bow`).
+    let lowered_target = if armoury.reloading_for > 0.0 && weapon != Weapon::Bow {
         1.0
     } else {
         0.0
@@ -423,6 +620,55 @@ fn hold_the_gun(
     let pace = (state.speed / 4.0).min(1.5);
 
     *transform = hold(&params, state.kick, state.lowered, state.stride, pace);
+}
+
+/// How far the string is drawn this frame, from `draw` last frame: back to
+/// rest the moment an arrow leaves it, and with the next one nocked, drawn
+/// smoothly to full — most of the way in a fifth of a second, inside the
+/// 0.3 s an arrow takes to nock. Pure, for the test.
+pub fn draw_towards(draw: f32, nocked: bool, dt: f32) -> f32 {
+    if nocked {
+        draw + (1.0 - draw) * (12.0 * dt).min(1.0)
+    } else {
+        0.0
+    }
+}
+
+/// The arrow on the bow's string.
+type OnTheString<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Transform, &'static mut Visibility),
+    (With<NockedArrow>, Without<BowString>),
+>;
+
+/// The bow's moving parts: the arrow on the string while one is nocked, and
+/// the string drawn back with it.
+fn draw_the_bow(
+    time: Res<Time>,
+    hunt: Res<Hunt>,
+    armoury: Res<Armoury>,
+    mut state: ResMut<Hold>,
+    mut strings: Query<(&BowString, &mut Transform), Without<NockedArrow>>,
+    mut arrow: OnTheString,
+) {
+    let nocked = hunt.weapon() == Weapon::Bow && armoury.rounds > 0 && armoury.reloading_for <= 0.0;
+    state.draw = draw_towards(state.draw, nocked, time.delta_secs());
+    let nock = bow::nock(state.draw);
+    for (side, mut transform) in &mut strings {
+        let tip = bow::TIP * Vec3::new(1.0, side.0, 1.0);
+        *transform = strand(tip, nock);
+    }
+    for (mut transform, mut visibility) in &mut arrow {
+        // The arrow's own frame has its tip at the origin; its nock, on the
+        // string, is an arrow's length behind.
+        transform.translation = nock - Vec3::Z * crate::arrows::ARROW_LENGTH;
+        *visibility = if nocked {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        };
+    }
 }
 
 #[cfg(test)]
@@ -476,5 +722,42 @@ mod tests {
                 .fold(0.0, f32::min);
             assert!(front < -0.7, "{}: muzzle at {front}", weapon.name());
         }
+    }
+
+    /// The bow reads as a bow: limbs running well above and below the grip
+    /// and sweeping back to tips behind it, the string at rest behind the
+    /// grip and drawn further back, and the nocked arrow's head out past the
+    /// riser at full draw. Held at arm's length, further out than a stock.
+    #[test]
+    fn the_bow_is_a_bow_and_its_string_draws_back() {
+        let limbs = bow_parts();
+        let top = limbs.iter().map(|part| part.at.y).fold(f32::MIN, f32::max);
+        let bottom = limbs.iter().map(|part| part.at.y).fold(f32::MAX, f32::min);
+        assert!(top > 0.6 && bottom < -0.6, "limbs {bottom}..{top}");
+        assert!(bow::limb(1.0).z > bow::limb(0.0).z + 0.1, "tips sweep back");
+
+        let rest = bow::nock(0.0);
+        let full = bow::nock(1.0);
+        assert!(rest.z > 0.1, "a braced string is behind the grip");
+        assert!(full.z > rest.z + 0.3, "and draws well back");
+        let head = full.z - crate::arrows::ARROW_LENGTH;
+        assert!(
+            head < -0.05 && head > -0.4,
+            "the head out past the riser: {head}"
+        );
+        assert!(
+            bow_in_hand().translation.z < -0.2,
+            "out at arm's length, not at the shoulder"
+        );
+
+        // Back to rest the moment it is loosed; drawn most of the way
+        // within the 0.3 s the next arrow takes.
+        assert_eq!(draw_towards(1.0, false, 0.016), 0.0);
+        let mut draw = 0.0;
+        for _ in 0..12 {
+            draw = draw_towards(draw, true, 1.0 / 60.0);
+        }
+        assert!(draw > 0.85, "drawn to {draw} after 0.2 s");
+        assert!(draw <= 1.0);
     }
 }

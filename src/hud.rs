@@ -212,7 +212,18 @@ fn update_hud(
     // themselves; a survival hunter needs to know they are about to run dry.
     let weapon = hunt.weapon();
     let gun = weapon_params.gun(weapon);
-    let ready = if armoury.reloading_for > 0.0 {
+    let ready = if weapon == crate::weapons::Weapon::Bow {
+        // One on the string at a time and no end to them: what matters is
+        // only whether the next is on yet.
+        format!(
+            "arrows unlimited, {}",
+            if armoury.reloading_for > 0.0 {
+                "nocking"
+            } else {
+                "nocked"
+            }
+        )
+    } else if armoury.reloading_for > 0.0 {
         format!("RELOADING {:.1} s", armoury.reloading_for)
     } else {
         format!(

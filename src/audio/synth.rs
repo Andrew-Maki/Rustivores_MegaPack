@@ -385,16 +385,19 @@ pub enum Mechanism {
     Shell,
     /// A break-action snapped shut.
     Close,
+    /// An arrow's nock clicked onto the bowstring: the bow's whole "reload".
+    Nock,
 }
 
 impl Mechanism {
-    pub const ALL: [Mechanism; 6] = [
+    pub const ALL: [Mechanism; 7] = [
         Mechanism::MagOut,
         Mechanism::MagIn,
         Mechanism::Bolt,
         Mechanism::Open,
         Mechanism::Shell,
         Mechanism::Close,
+        Mechanism::Nock,
     ];
 
     pub fn index(self) -> usize {
@@ -452,6 +455,7 @@ pub fn mechanism(kind: Mechanism) -> Synth {
     let seconds = match kind {
         Mechanism::Bolt => 0.42,
         Mechanism::MagOut | Mechanism::Shell => 0.26,
+        Mechanism::Nock => 0.12,
         _ => 0.24,
     };
     let mut samples = vec![0.0; (seconds * SAMPLE_RATE as f32) as usize];
@@ -479,8 +483,41 @@ pub fn mechanism(kind: Mechanism) -> Synth {
             strike(&mut samples, 0.0, 0.6, 2600.0, salt);
             strike(&mut samples, 0.012, 0.8, 1400.0, salt + 2);
         }
+        // Plastic onto string: one small, high tick and no weight behind it.
+        Mechanism::Nock => strike(&mut samples, 0.0, 0.05, 3600.0, salt),
     }
-    normalise(&mut samples, 0.85);
+    // The nock is the lightest thing the hunter's hands do.
+    let peak = if kind == Mechanism::Nock { 0.45 } else { 0.85 };
+    normalise(&mut samples, peak);
+    Synth::new(samples)
+}
+
+/// An arrow leaving the bow: the string's low *thrum* as it stops against the
+/// limbs, and the short hiss of the arrow going. Nothing like the gun — no
+/// crack, no report — and quiet, because it is the hunter's sound alone:
+/// the animals do not hear it (DESIGN.md, the bow).
+pub fn bow_release() -> Synth {
+    let seconds = 0.4;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut hiss: Vec<f32> = (0..length).map(|index| noise(index, 0xB0B0_0001)).collect();
+    low_pass(&mut hiss, 0.45);
+    let mut samples: Vec<f32> = hiss
+        .iter()
+        .enumerate()
+        .map(|(index, &hiss)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            // The string: a plucked low note with a couple of overtones,
+            // bending up a touch as it settles.
+            let hz = 92.0 + t * 25.0;
+            let phase = t * hz * std::f32::consts::TAU;
+            let string = (phase.sin() + 0.45 * (phase * 2.0).sin() + 0.2 * (phase * 3.0).sin())
+                * (-t * 11.0).exp();
+            // The arrow's whip off the rest, over in a few hundredths.
+            let whip = hiss * 0.5 * (-t * 60.0).exp();
+            string + whip
+        })
+        .collect();
+    normalise(&mut samples, 0.7);
     Synth::new(samples)
 }
 
@@ -503,6 +540,7 @@ mod tests {
             ("water step", footstep(Footfall::Water, 3)),
             ("call", creature_call(70.0, 1.6)),
             ("hit", hit_thump()),
+            ("bow", bow_release()),
         ];
 
         let mechanisms = Mechanism::ALL.map(|kind| ("mechanism", mechanism(kind)));
@@ -604,6 +642,13 @@ mod tests {
         let thump = roughness(hit_thump());
         let crack = roughness(gunshot());
         assert!(thump < crack * 0.5, "a hit {thump} against the gun {crack}");
+        // The bow's string is nothing like a report: a low thrum, short.
+        let twang = roughness(bow_release());
+        assert!(
+            twang < crack * 0.5,
+            "the bow {twang} against the gun {crack}"
+        );
+        assert!(bow_release().seconds() < gunshot().seconds());
         for kind in Mechanism::ALL {
             let click = roughness(mechanism(kind));
             // Twice, not more: a break-action dropping open is a clunk, the
