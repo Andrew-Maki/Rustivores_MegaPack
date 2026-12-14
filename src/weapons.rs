@@ -83,7 +83,6 @@ pub enum Rifle {
     Bow,
 }
 
-#[allow(dead_code, reason = "read by the hub's armoury, which is being built")]
 impl Rifle {
     /// Every survival weapon, in the order the hub's armoury lists them.
     pub const ALL: &[Rifle] = &[Rifle::SemiAuto, Rifle::Double, Rifle::Bow];
@@ -1429,6 +1428,7 @@ mod tests {
                 .init_resource::<BehaviourParams>()
                 .init_resource::<Armoury>()
                 .init_resource::<InFlight>()
+                .init_resource::<crate::world::compound::Compounds>()
                 .add_message::<Fire>()
                 .add_message::<Gunshot>()
                 .add_message::<Loosed>()

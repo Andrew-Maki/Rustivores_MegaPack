@@ -2128,6 +2128,8 @@ pub fn is_automated() -> bool {
         "--session-test",
         "--view-compound",
         "--compound-test",
+        "--hub-shot",
+        "--trophy-shot",
     ]
     .iter()
     .any(|flag| has_flag(flag))

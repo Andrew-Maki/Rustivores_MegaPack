@@ -561,7 +561,7 @@ fn an_island_with_compounds_always_has_a_pack() {
             count: 6,
         },
     ];
-    ensure_a_pack(&mut roster, &pool, &field, &CompoundParams::default());
+    ensure_a_pack(&mut roster, &pool, &field, &CompoundParams::default(), None);
     let pack = roster
         .iter()
         .find(|it| it.species.name == "Velociraptor")
@@ -571,7 +571,7 @@ fn an_island_with_compounds_always_has_a_pack() {
     assert_eq!(roster.len(), 3);
 
     let before = roster.clone();
-    ensure_a_pack(&mut roster, &pool, &field, &CompoundParams::default());
+    ensure_a_pack(&mut roster, &pool, &field, &CompoundParams::default(), None);
     assert_eq!(roster, before);
     // And the pack's territory starts by a compound.
     let haunt = haunt(&field, &CompoundParams::default(), &pack.species, 1).expect("a haunt");

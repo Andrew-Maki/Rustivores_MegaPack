@@ -1434,11 +1434,14 @@ fn ray_enters_rect(from: Vec2, dir: Vec2, range: f32, min: Vec2, max: Vec2) -> O
 /// Velociraptor DESIGN.md names, on a tropical island — in place of its last
 /// predator, at a pack's size. The incursion is the compound's whole point,
 /// and an island that rolled no raptors would have nothing to leak in.
+///
+/// Never in place of `quarry`, the species the hub promised the hunter.
 pub fn ensure_a_pack(
     roster: &mut [crate::creatures::Population],
     pool: &[Species],
     field: &Heightfield,
     params: &CompoundParams,
+    quarry: Option<&str>,
 ) {
     if !params.ensure_pack || field.pads().is_empty() {
         return;
@@ -1449,11 +1452,9 @@ pub fn ensure_a_pack(
     let Some(pack) = pool.iter().find(|it| hunts_in_packs(it)) else {
         return;
     };
-    let Some(slot) = roster
-        .iter_mut()
-        .rev()
-        .find(|it| it.species.temperament == Temperament::Dangerous)
-    else {
+    let Some(slot) = roster.iter_mut().rev().find(|it| {
+        it.species.temperament == Temperament::Dangerous && quarry != Some(it.species.name.as_str())
+    }) else {
         return;
     };
     let [few, many] = pack.group;

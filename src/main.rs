@@ -8,11 +8,13 @@ mod audio;
 mod creatures;
 mod devpanel;
 mod devtools;
+mod hub;
 mod hud;
 mod impact;
 mod map;
 mod perception;
 mod player;
+mod profile;
 mod session;
 mod settings;
 mod tracking;
@@ -101,6 +103,9 @@ fn main() -> AppExit {
             devtools::DevToolsPlugin,
             devpanel::DevPanelPlugin,
         ))
+        // M5: the trophies kept between sessions, and the screen before
+        // landing that shows them.
+        .add_plugins((profile::ProfilePlugin, hub::HubPlugin))
         // Returned, so a self-test that writes a failing AppExit fails the
         // process too, and a script can tell.
         .run()

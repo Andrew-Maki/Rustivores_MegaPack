@@ -80,7 +80,40 @@ fly visibly and drop. Built in full and recorded in DESIGN.md under
   arrow in a body visible enough? Is a spent arrow (past 50 m: harmless,
   falls, sticks) what he wants, or should it simply vanish?
 
-Last session before this: **2026-12-11**, a long one, **all pushed** (through `a2d1fff`,
+## 2026-12-14 — the M5 hub (branch `hub`, worktree `rustivores-hub`, not pushed)
+
+The hub is built: armoury, quarry pick, a trophy room of 3D mounts saved to
+`userdata/profile.ron`, and a settings page. How it works and why is in
+DESIGN.md under M5 ("Built 2026-12-14"). 176 tests, clippy and fmt clean.
+`--session-test` and `--shot` are unchanged.
+
+- **See it:** `cargo run` (a bare launch opens the hub). Self-tests:
+  `cargo run -- --hub-shot` (menu, settings, empty room, landing, back to
+  the hub) and `cargo run -- --trophy-shot` (a made-up nine-mount profile
+  in `%TEMP%`, which never touches yours). Both write
+  `userdata/screenshots/hub*.png` and `trophy-*.png`.
+- **Merging:** it touches shared files. `creatures/mod.rs` (`ChosenQuarry`,
+  `roll_roster_with`, `roll_the_island`), `session.rs` (`NextHunt`,
+  `start_a_new_hunt`, `named_quarry`, summary text), `settings.rs`
+  (`SettingsIo.quality`), `devtools.rs` (`is_automated`), `weapons.rs` and
+  `main.rs`. The bow branch's weapon will need adding to the armoury rows
+  (`hub::Armoury`).
+- **Questions for Andrew:**
+  - The Muskox's shag hangs about 0.44 m below its feet. It shows on the
+    plinth, and on the island too.
+  - The F1 dev panel cannot be used while the hub is open. Input is
+    swallowed so the paused island cannot be played.
+  - The music slider has no music behind it yet.
+  - Mounts are life size up to 14 m. Only the Brachiosaurus is shrunk (85%).
+  - Hub choices are not remembered between launches. Should they be?
+  - The startup island is built behind the hub and then rebuilt on Land.
+    That is about a second of wasted work on launch.
+
+---
+
+Previous notes follow.
+
+Last session: **2026-12-11**, a long one, **all pushed** (through `a2d1fff`,
 at Andrew's go-ahead at the end of the day). In order: misses and the gun
 on screen; a polish pass on hits and reloads; the M1 visual debt (LOD
 skirts, procedural ground textures, a gradient sky with matched fog);
