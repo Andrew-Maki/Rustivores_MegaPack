@@ -107,6 +107,72 @@ gameplay polish pass and the M1 visual debt, in that order):
   raptor cannot climb a ladder) **and a catwalk**, a raised walkway reached
   by stairs too steep or narrow for one.
 
+#### The compound, as built (2026-12-14)
+
+Code lives in `src/world/compound/`. The `Compounds` resource is **the single
+authority on built geometry**, in the same way the heightfield is the single
+authority on the ground. Walls, the building, the catwalk, the stair, the
+ladders and the gate's current opening are all held there as plain
+boxes and ramps. Player collision (`push_out`, `floor_under`), creature
+steering (`Walls`, `steer_goal`), sight (`sight_blocked`), bullets
+(`ray_stops`) and the minimap all ask it. Nothing re-derives a wall.
+
+- **The ground is cut first, then built on.** `cut_compounds` runs in
+  `build_world` straight after `find_drop_zone`. It levels each pad to
+  its mean height, adds an apron, and blends the pad into the hillside.
+  It cannot live inside `Heightfield::generate`, because siting has to
+  avoid the lava flow and the flow needs `LavaParams`. For the same
+  reason, `volcano::trace_flow` was split out of `build_flow`, so siting and
+  the flow mesh read one trace. `find_drop_zone` skips anything near a pad,
+  so the drop zone does not move after the cut. Foliage, grass and rocks are
+  never placed on a pad.
+- **Siting** (`CompoundSiting`): two per tropical island, none on the
+  glacier for now (`on_glacier` defaults to false). Candidates are hashed
+  points scored on relief and on distance from the drop zone (600 m
+  preferred, 260 m minimum). Compounds are kept 450 m apart and 60 m from
+  lava. `max_relief` is 24 m, not 12, because the default island is rugged
+  and its flattest candidate measured 12.7 m. The cost is that some pads cut
+  a visible bank into a hillside.
+- **The gate faces the drop zone** on whichever axis is nearer. The door
+  slides sideways: it opens in 2 s, holds 3 s after the hunter leaves its 5 m
+  trigger, and closes over 9 s. It opens for the hunter only, and not
+  in noclip or after the session ends. The slow close is the leak.
+- **Who fits where** (`Body`): every animal and the hunter are tested as a
+  body (radius × 1.5, plus how high they can step and climb). A gap admits
+  a body if `width + clearance <= gap`. No animal climbs a ladder. A stair can
+  be used by anything that climbs, or by a body that fits and can manage the
+  pitch. The stair is 55° and 0.9 m wide, steeper than
+  `SteeringParams::max_steepness` (about 46°), so it is closed to every
+  animal for the reason the design gives, not because of a special case.
+- **Being on the roof is being up a tree.** `Compounds::hunter_as_seen`
+  gives each creature its own copy of `HunterSignals`. It is marked `treed`
+  when the hunter stands somewhere that animal cannot follow and cannot bite
+  up to (measured from the edge), or when a shut gate stands between them.
+  The existing besiege-and-give-up rules then apply unchanged. An
+  Allosaurus can still reach a hunter at the roof edge.
+- **Routing is a one-portal-per-room graph.** An animal outside heads for the
+  gate's outer waypoint, then the inner one, then the hunter, and the
+  reverse on the way out. Local steering avoids walls with a penalty in
+  `steer_with`. See "Why no navmesh yet": a compound did not need a navmesh.
+- **Raptors come to the compound.** When an island has pads,
+  `ensure_a_pack` swaps the last dangerous population for a pack hunter, and
+  pack territories are anchored 90 m (`haunt_distance`) outside a pad.
+- **The ladder** works like a tree: `E` within reach takes you up or down
+  in 2.2 s.
+- **The bite reach was fixed along the way.** `strike_the_hunter` used to
+  measure to the hunter's eye, which meant a 2 m raptor could never bite a
+  standing hunter. It now measures to the nearest point between the feet
+  and the eye (`HunterSignals.feet`). This changes how small predators behave
+  everywhere, not only at a compound.
+- **No re-outfit bench, and extraction stays at the obelisk.** This
+  follows the hub decision below.
+
+Tunables: `CompoundSiting`, `CompoundShape` and `CompoundParams`, all in the
+F1 panel's World section and saved with settings. Changing siting or shape
+rebuilds the island. Self-tests: `--view-compound` (five screenshots) and
+`--compound-test` (gate timing, wall shoulder, raptor incursion, ladder,
+siege give-up, sight and a bullet against the palisade).
+
 **Volcanoes are randomised per island.** Some seeds have one, some do not —
 a landmark that is always present stops being a landmark. When one is placed
 it is cut into the heightfield rather than dropped on as a prop, so terrain
@@ -2161,6 +2227,14 @@ island and watch where it gets stuck.
 The decision to revisit is therefore scheduled, not open-ended: compounds and
 Detroit need a navmesh, and the creature code should keep pathfinding behind a
 small interface so it can be swapped without touching behaviour.
+
+**The compound turned out not to need one (2026-12-14).** A compound is a
+single room with a single doorway, so its route graph is two waypoints per
+gate: outside the gate, then inside it. `Compounds::steer_goal` replaces the
+goal with the next waypoint, and local steering does the rest, with a wall
+penalty so animals do not grind along the palisade. Detroit, with many
+rooms and many doors, is still the case that needs a navmesh, and
+`steer_goal` is the interface it will replace.
 
 ## Art & licensing
 

@@ -3,6 +3,55 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
+## 2026-12-14 — M4's compound (branch `compound`, not pushed)
+
+Built in the worktree `C:\tools\rustivores-compound` on `compound`, off
+`357b62b`. Commits: `403fa4e` (the compound), `ab3712b` (its views; the stair
+and rails drawn properly), `b373cf5` (an audio `try_insert` fix), then the
+docs commit. **Not merged and not pushed.** It has to be merged alongside
+the `bow` and `hub` branches, so the hooks in shared files are kept small.
+DESIGN.md has the as-built write-up ("The compound, as built") and a note
+under "Why no navmesh yet".
+
+- **What there is.** Two walled compounds per tropical island, sited and
+  cut into the heightfield after the drop zone. Each has a palisade, a
+  sliding gate that cycles open for the hunter, a building with a roof
+  reached by ladder (`E`), and a catwalk on a 55° stair that no animal can
+  climb. Raptor packs are anchored near them. They show on the minimap as a
+  square with a gate dot, green when open and red when shut.
+- **`Compounds` is the authority on built geometry.** Everything else
+  asks it: player collision, creature steering, sight, bullets and the map.
+  Code is in `src/world/compound/` (mod, build, ladder, panel, selftest,
+  tests).
+- **The bite fix.** `strike_the_hunter` measured to the eye, so a raptor
+  could never bite a standing hunter. It now measures to the feet-to-eye
+  segment. This changes small predators everywhere, so watch for it in play.
+- **The `try_insert` fix.** `voice_the_animals` could insert on an animal
+  that an island rebuild had despawned in the same frame, which panicked
+  `--regen-test`.
+- **`main` returns `AppExit`,** so a failing self-test now exits non-zero.
+- **New flags:** `--view-compound` writes `compound_{aerial,gate,inside,
+  ladder,catwalk}.png`. `--compound-test` checks gate timing, the wall
+  shoulder, a raptor slipping in, the ladder, a siege that gives up, and
+  sight and a bullet stopped by the palisade.
+- **State.** 180 tests (15 new), clippy and fmt clean. `--compound-test`,
+  `--climb-test`, `--session-test`, `--shoot-test`, `--perception-test` and
+  `--regen-test` pass. Checked by eye on seeds 0 and 9. The benchmark held
+  on the A2000 (52.9 / 44.7 / 54.0 fps) on its second run; the first was
+  under CPU contention from parallel builds.
+
+**Known issues and open calls for Andrew:**
+
+1. A raptor shut inside a closed compound stays there until the gate next
+   opens, which only happens for the hunter.
+2. `max_relief` is 24 m, so on rugged seeds a pad cuts a visible bank into
+   the hillside.
+3. The yard is bare, with no grass on the pad.
+4. The terrain panel's reset also resets compound siting.
+5. An Allosaurus can bite you at the roof edge. Is that wanted?
+6. No compounds on the glacier yet (`on_glacier` is off).
+7. Some interior views are dark in the building's shade.
+
 Last session: **2026-12-11**, a long one, **all pushed** (through `a2d1fff`,
 at Andrew's go-ahead at the end of the day). In order: misses and the gun
 on screen; a polish pass on hits and reloads; the M1 visual debt (LOD
