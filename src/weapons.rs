@@ -72,6 +72,19 @@ pub enum Rifle {
     Double,
 }
 
+#[allow(dead_code, reason = "read by the hub's armoury, which is being built")]
+impl Rifle {
+    /// Every survival weapon, in the order the hub's armoury lists them.
+    pub const ALL: &[Rifle] = &[Rifle::SemiAuto, Rifle::Double];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Rifle::SemiAuto => "semi-auto rifle",
+            Rifle::Double => "double rifle",
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Weapon {
     SemiAuto,
