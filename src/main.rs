@@ -11,6 +11,7 @@ mod devtools;
 mod gun_shots;
 mod hub;
 mod hud;
+mod hunters;
 mod impact;
 mod map;
 mod perception;

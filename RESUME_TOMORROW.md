@@ -97,6 +97,23 @@ was built (M5, after "Andrew's calls for trophy progression").
     hit capsules) puts the crosshair over the Triceratops's hips. A bolt
     called "in the body" was seen in its tail base. The hit capsules may sit
     behind the drawn torso. Worth a look with `--gun-shots`.
+**Named profiles, 2026-12-14 (branch `profiles`, worktree
+`..\rustivores-profiles`, not merged yet):** there are now several named
+hunters, each with their own trophies, unlocks and remembered choices.
+Each hunter is stored in `userdata/profiles/<slug>.ron`, and
+`userdata/profiles.ron` holds the order and the last active hunter. The old
+`userdata/profile.ron` becomes "Hunter" on first run and is kept as
+`profile.ron.migrated`. You choose a hunter on the hub's HUNTERS page (the
+`HUNTER: NAME` chip in the top bar), where you can switch, create, rename,
+or delete (with a confirmation). A deleted hunter's file is renamed
+`.ron.deleted`, not removed. The active hunter *is* the `Profile` resource,
+so the guns and perks branches follow it with no change. `--profiles-shot`
+checks it end to end and exits 0. The test count is 209. The details are in
+DESIGN.md under "Named profiles". Merge notes for `hub.rs`: there is a
+`Page::Hunters` variant, a `HubAction::Hunter(..)` variant with a no-op arm
+in `act`, the hunter chip in `top_bar` (before QUIT), `HubScene::built_for`
+is now `(count, generation)`, two new `MenuInputs` fields, and two systems
+added to the plugin's chains.
 
 **Open questions for Andrew**, gathered from the three branches below
 (since answered, above):

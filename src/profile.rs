@@ -8,12 +8,14 @@
 //! written exactly when [`Session::trophies`] rises, which only a named hunt's
 //! capture does.
 //!
-//! The file is `userdata/profile.ron`, beside `settings.ron`. Each trophy
-//! keeps the **whole species** as it was on the day, so the mount in the
-//! trophy room is the animal that was taken even if the species is retuned
-//! later. Unattended runs never read or write it: a self-test that captured a
-//! quarry must not hang a mount in the player's room. `--profile <path>`
-//! points a run at another file, which is how a test uses one.
+//! Each hunter has one (`userdata/profiles/<slug>.ron`, see
+//! [`crate::hunters`], which reads, switches and keeps them); the active
+//! hunter's is the [`Profile`] resource. Each trophy keeps the **whole
+//! species** as it was on the day, so the mount in the trophy room is the
+//! animal that was taken even if the species is retuned later. Unattended
+//! runs never read or write the player's: a self-test that captured a quarry
+//! must not hang a mount in the player's room. `--profile <path>` points a
+//! run at one file of its own, which is how a test uses one.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -27,13 +29,13 @@ use crate::session::Session;
 use crate::world::WorldRebuild;
 use crate::world::heightfield::{Biome, TerrainParams};
 
-/// Where the profile lives on a normal run.
-pub const PROFILE_FILE: &str = "userdata/profile.ron";
-
 /// Everything a profile keeps.
 #[derive(Resource, Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Profile {
+    /// The hunter's name, as the hub shows it. Empty in a profile from
+    /// before there were hunters, which [`crate::hunters`] names "Hunter".
+    pub name: String,
     /// Every capture that paid, oldest first. Each is one mount. DESIGN.md:
     /// every trophy is worth exactly one trophy, so the count is the score.
     pub trophies: Vec<Trophy>,
@@ -194,20 +196,12 @@ impl Profile {
     }
 }
 
-/// Where this run's profile is read from and written to. `None`: nowhere —
-/// an unattended run, which must leave the player's trophies alone.
+/// Where the active hunter's profile is read from and written to. `None`:
+/// nowhere — an unattended run, which must leave the player's trophies alone.
+/// Kept pointing at the active hunter by [`crate::hunters`], so whatever
+/// saves the profile need not know which hunter it is.
 #[derive(Resource, Clone, Debug, Default, PartialEq)]
 pub struct ProfilePath(pub Option<PathBuf>);
-
-/// The rule, as a function of the command line, so it can be tested without
-/// running anything: `--profile <path>` wins; an automated run gets no
-/// profile at all; anything else is the player's.
-pub fn profile_path(args: &[String], automated: bool) -> Option<PathBuf> {
-    if let Some(at) = args.iter().position(|arg| arg == "--profile") {
-        return args.get(at + 1).map(PathBuf::from);
-    }
-    (!automated).then(|| PathBuf::from(PROFILE_FILE))
-}
 
 /// The made-up profile `--trophy-shot` photographs: animals of very
 /// different sizes and builds from both islands, so the room's layout and
@@ -229,6 +223,7 @@ pub fn sample_profile() -> Profile {
         hunt_seconds: minutes * 60.0,
     };
     Profile {
+        name: "Muldoon".into(),
         trophies: vec![
             trophy(Species::velociraptor(), tropical(1201), 20_790, 7.0),
             trophy(Species::tyrannosaurus(), tropical(88), 20_791, 23.0),
@@ -248,60 +243,48 @@ pub struct ProfilePlugin;
 
 impl Plugin for ProfilePlugin {
     fn build(&self, app: &mut App) {
+        use crate::hunters::{self, HunterParams, Hunters, Store};
         let args: Vec<String> = std::env::args().skip(1).collect();
-        let mut path = profile_path(&args, crate::devtools::is_automated());
+        let params = HunterParams::default();
+        let mut store = hunters::store_for(&args, crate::devtools::is_automated());
         // `--trophy-shot` photographs the sample profile, written to a file
         // of its own so the load path it takes is the real one.
-        if path.is_none() && crate::devtools::has_flag("--trophy-shot") {
+        if store == Store::Nowhere && crate::devtools::has_flag("--trophy-shot") {
             let sample = std::env::temp_dir().join("rustivores-trophy-shot.ron");
             match sample_profile().write(&sample) {
-                Ok(()) => path = Some(sample),
+                Ok(()) => store = Store::File(sample),
                 Err(err) => error!("--trophy-shot: could not write a sample profile: {err}"),
             }
         }
-        app.insert_resource(ProfilePath(path))
-            .init_resource::<Profile>()
-            .add_systems(Startup, load_profile)
-            .add_systems(Update, record_trophies.after(crate::creatures::Deciding));
-    }
-}
-
-/// Read the profile at startup. One that cannot be read is set aside rather
-/// than overwritten by the next capture: a player's trophies are the one
-/// thing in `userdata` that cannot be regenerated.
-fn load_profile(mut path: ResMut<ProfilePath>, mut profile: ResMut<Profile>) {
-    let Some(at) = path.0.clone() else {
-        info!("Profile: none this run (unattended), so no trophies are read or written");
-        return;
-    };
-    match Profile::read(&at) {
-        Ok(Some(read)) => {
-            info!(
-                "Profile: {} trophies from {}",
-                read.trophies.len(),
-                at.display()
-            );
-            *profile = read;
-        }
-        Ok(None) => info!("Profile: no {} yet, starting a new one", at.display()),
-        Err(err) => {
-            let aside = at.with_extension("ron.unreadable");
-            match fs::rename(&at, &aside) {
-                Ok(()) => error!(
-                    "Profile: {} could not be read ({err}); kept as {} and starting a new one",
-                    at.display(),
-                    aside.display()
-                ),
-                Err(move_err) => {
-                    error!(
-                        "Profile: {} could not be read ({err}) or set aside ({move_err}); \
-                         trophies will not be saved this run",
-                        at.display()
-                    );
-                    path.0 = None;
+        // `--profiles-shot` photographs three sample hunters, in a store of
+        // its own under the system's temp — or in `--profiles-dir`, seeded
+        // only if it holds no hunters yet (never written over).
+        if crate::devtools::has_flag("--profiles-shot") {
+            let root = match &store {
+                Store::Directory(root) => Some(root.clone()),
+                Store::Nowhere => {
+                    let own = hunters::shot_store_dir();
+                    // The shot's own, by process id: anything there is a
+                    // leftover of an earlier one.
+                    fs::remove_dir_all(&own).ok();
+                    Some(own)
                 }
+                Store::File(_) => None,
+            };
+            if let Some(root) = root {
+                match hunters::seed_sample_store(&root, &params) {
+                    Ok(()) => info!("--profiles-shot: sample hunters in {}", root.display()),
+                    Err(err) => warn!("--profiles-shot: not seeding sample hunters: {err}"),
+                }
+                store = Store::Directory(root);
             }
         }
+        app.insert_resource(ProfilePath(None))
+            .insert_resource(Hunters::over(store, params.clone()))
+            .insert_resource(params)
+            .init_resource::<Profile>()
+            .add_systems(Startup, hunters::load_hunters)
+            .add_systems(Update, record_trophies.after(crate::creatures::Deciding));
     }
 }
 
@@ -510,25 +493,7 @@ mod tests {
         assert_eq!(restored.quarry, None, "no Yeti on a tropical island");
     }
 
-    /// An unattended run never touches the player's profile; `--profile`
-    /// points any run at another file; a normal run uses
-    /// `userdata/profile.ron`.
-    #[test]
-    fn automated_runs_do_not_touch_the_real_profile() {
-        let args = |list: &[&str]| list.iter().map(|it| it.to_string()).collect::<Vec<_>>();
-        assert_eq!(profile_path(&args(&["--session-test"]), true), None);
-        assert_eq!(profile_path(&args(&["--shot"]), true), None);
-        assert_eq!(
-            profile_path(&args(&[]), false),
-            Some(PathBuf::from(PROFILE_FILE))
-        );
-        assert_eq!(
-            profile_path(&args(&["--session-test", "--profile", "x/test.ron"]), true),
-            Some(PathBuf::from("x/test.ron"))
-        );
-        assert_eq!(
-            profile_path(&args(&["--profile", "y.ron"]), false),
-            Some(PathBuf::from("y.ron"))
-        );
-    }
+    // That an unattended run never touches the player's profiles, and that
+    // `--profile` still points a run at one file, is
+    // `hunters::tests::automated_runs_do_not_touch_the_real_hunters`.
 }
