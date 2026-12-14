@@ -112,6 +112,10 @@ struct BehaviourPanel<'w, 's> {
 struct WorldPanel<'w> {
     rebuild: ResMut<'w, WorldRebuild>,
     drop_zone: Res<'w, DropZone>,
+    /// The compounds' live tunables and what is built — here rather than a
+    /// parameter of its own because `panel_ui` is at the ceiling.
+    compound: ResMut<'w, crate::world::compound::CompoundParams>,
+    compounds: Res<'w, crate::world::compound::Compounds>,
 }
 
 /// How the world looks: the sky and light, the terrain's LOD distances and
@@ -542,6 +546,13 @@ fn panel_ui(
                     released = true;
                 }
             });
+
+            released |= crate::world::compound::panel::section(
+                ui,
+                &mut terrain.compounds,
+                &mut world.compound,
+                &world.compounds,
+            );
 
             egui::CollapsingHeader::new("Foliage").show(ui, |ui| {
                 ui.label("spacing is the candidate lattice: smaller is denser");

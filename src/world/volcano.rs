@@ -280,16 +280,66 @@ struct Flow {
 
 /// Trace a ribbon down the steepest descent from a breach in the crater rim.
 fn build_flow(field: &Heightfield, site: &VolcanoSite, params: &LavaParams) -> Option<Flow> {
+    let trace = trace_flow(field, site, params)?;
+
+    let mut builder = MeshBuilder::new();
+    let mut previous: Option<[u32; 2]> = None;
+    let mut v = 0.0;
+    for step in &trace.steps {
+        v += params.flow_step_length / 14.0;
+        let row = [
+            builder.push(step.left, Vec2::new(0.0, v)),
+            builder.push(step.right, Vec2::new(1.0, v)),
+        ];
+        if let Some(prev) = previous {
+            builder.quad(prev[0], prev[1], row[1], row[0]);
+        }
+        previous = Some(row);
+    }
+
+    Some(Flow {
+        mesh: builder.build(),
+        path: trace
+            .steps
+            .iter()
+            .map(|step| (step.centre, step.width))
+            .collect(),
+        end: trace.end,
+    })
+}
+
+/// One sample down a traced flow: the centreline point, its half-width, and
+/// the two edges lifted onto the ground under each.
+pub struct FlowStep {
+    pub centre: Vec2,
+    pub width: f32,
+    left: Vec3,
+    right: Vec3,
+}
+
+/// A flow's course, before anything is built from it.
+pub struct FlowTrace {
+    pub steps: Vec<FlowStep>,
+    pub end: Vec2,
+}
+
+/// Where the lava will run: the one tracing of the flow, shared by the mesh
+/// above and by compound siting, which has to know the course before it
+/// levels ground for a stockade — a flow traced afterwards across a compound
+/// would be the lava going through the walls. `None` for a flow too short to
+/// be worth drawing.
+pub fn trace_flow(
+    field: &Heightfield,
+    site: &VolcanoSite,
+    params: &LavaParams,
+) -> Option<FlowTrace> {
     let seed = hash_grid(site.center.x as i32, site.center.y as i32, 0xf103);
     let angle = unit(seed) * std::f32::consts::TAU;
 
     let mut dir = Vec2::from_angle(angle);
     let mut p = site.center + dir * site.crater_radius * 1.05;
 
-    let mut builder = MeshBuilder::new();
-    let mut previous: Option<[u32; 2]> = None;
-    let mut path: Vec<(Vec2, f32)> = Vec::with_capacity(params.flow_steps);
-    let mut v = 0.0;
+    let mut steps: Vec<FlowStep> = Vec::with_capacity(params.flow_steps);
     let mut steps_taken = 0usize;
 
     for step in 0..params.flow_steps {
@@ -334,17 +384,12 @@ fn build_flow(field: &Heightfield, site: &VolcanoSite, params: &LavaParams) -> O
             right_xz.y,
         );
 
-        v += params.flow_step_length / 14.0;
-        let row = [
-            builder.push(left, Vec2::new(0.0, v)),
-            builder.push(right, Vec2::new(1.0, v)),
-        ];
-
-        if let Some(prev) = previous {
-            builder.quad(prev[0], prev[1], row[1], row[0]);
-        }
-        previous = Some(row);
-        path.push((p, width));
+        steps.push(FlowStep {
+            centre: p,
+            width,
+            left,
+            right,
+        });
 
         p += dir * params.flow_step_length;
         steps_taken = step;
@@ -355,11 +400,7 @@ fn build_flow(field: &Heightfield, site: &VolcanoSite, params: &LavaParams) -> O
         return None;
     }
 
-    Some(Flow {
-        mesh: builder.build(),
-        path,
-        end: p,
-    })
+    Some(FlowTrace { steps, end: p })
 }
 
 /// Scroll the lava's texture coordinates and breathe its glow. Cheap stand-in

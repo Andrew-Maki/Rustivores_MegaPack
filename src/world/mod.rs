@@ -8,6 +8,7 @@
 //! the island, and the dev panel can rebuild the whole world mid-frame without
 //! the ordering hazards that split-across-schedules generation had.
 
+pub mod compound;
 pub mod foliage;
 pub mod grass;
 pub mod ground;
@@ -104,6 +105,7 @@ impl Plugin for WorldPlugin {
             grass::GrassPlugin,
             volcano::VolcanoPlugin,
             wind::WindPlugin,
+            compound::CompoundPlugin,
         ))
         .init_resource::<WorldRebuild>()
         // Both are real resources from the start, rather than inserted once
@@ -173,6 +175,11 @@ fn build_world(
 
     *field = Heightfield::generate(&terrain_params);
     drop_zone.0 = field.find_drop_zone();
+    // The compounds' pads, cut before anything is meshed or scattered so all
+    // of it sees level yards. After the drop zone, which they keep away from,
+    // and with the lava parameters, because the flow they must not stand in
+    // is traced from them.
+    compound::cut_compounds(&mut field, &terrain_params, &lava_params, drop_zone.0);
 
     let ground_material = ground::material(
         &mut ground.images,

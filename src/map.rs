@@ -356,6 +356,8 @@ struct Mark {
     /// able to find, and the local view is 600 m across — so when it is out
     /// of range it sits on the edge pointing home.
     beacon: bool,
+    /// Square, but not held at the rim: a compound's walls.
+    square: bool,
 }
 
 /// The island picture's node, kept apart from the markers and the noise ring.
@@ -375,7 +377,7 @@ type RingNode = (With<NoiseRing>, Without<MapIsland>, Without<MapMark>);
 #[expect(
     clippy::too_many_arguments,
     reason = "the map draws the hunter, every animal and body, the obelisk, the \
-              wind and what the animals know, at the view's scale"
+              compounds, the wind and what the animals know, at the view's scale"
 )]
 fn draw_the_map(
     params: Res<MapParams>,
@@ -383,6 +385,7 @@ fn draw_the_map(
     signals: Res<HunterSignals>,
     wind: Res<Wind>,
     session: Res<Session>,
+    compounds: Res<crate::world::compound::Compounds>,
     player: Single<(&Transform, &Player)>,
     animals: Query<(&Transform, &Species, &Senses), With<Creature>>,
     bodies: Query<&Transform, With<Body>>,
@@ -420,6 +423,32 @@ fn draw_the_map(
 
     let radar = params.radar_assist;
     let mut list: Vec<Mark> = Vec::new();
+    // The compounds, first so everything else draws over them: the walls as
+    // a square to scale, and the gate as a dot, green while there is a gap
+    // in it and red while it is shut. DESIGN.md's minimap shows "compound
+    // locations"; the gate is what a hunter running for one needs to know.
+    for site in &compounds.sites {
+        list.push(Mark {
+            at: site.centre,
+            size: (site.half * 2.0 / per_pixel).max(6.0),
+            fill: Color::NONE,
+            ring: Color::srgb(0.95, 0.86, 0.62),
+            beacon: false,
+            square: true,
+        });
+        list.push(Mark {
+            at: site.gate.centre,
+            size: 5.0,
+            fill: if site.gate.gap() > 0.0 {
+                Color::srgb(0.35, 0.95, 0.4)
+            } else {
+                Color::srgb(0.95, 0.3, 0.25)
+            },
+            ring: Color::NONE,
+            beacon: false,
+            square: false,
+        });
+    }
     for body in &bodies {
         list.push(Mark {
             at: body.translation.xz(),
@@ -427,6 +456,7 @@ fn draw_the_map(
             fill: Color::srgb(0.25, 0.2, 0.2),
             ring: Color::NONE,
             beacon: false,
+            square: false,
         });
     }
     for (at, species, senses) in &animals {
@@ -457,6 +487,7 @@ fn draw_the_map(
             fill,
             ring,
             beacon: false,
+            square: false,
         });
     }
     // The radar's scent trail: where the hunter is being carried on the wind,
@@ -470,6 +501,7 @@ fn draw_the_map(
                 fill: Color::srgba(1.0, 0.6, 0.2, 0.7),
                 ring: Color::NONE,
                 beacon: false,
+                square: false,
             });
         }
     }
@@ -482,6 +514,7 @@ fn draw_the_map(
         fill: Color::srgb(0.3, 0.95, 1.0),
         ring: Color::WHITE,
         beacon: true,
+        square: false,
     });
 
     for (mark, mut node, mut fill, mut border, mut visibility) in &mut marks {
@@ -505,7 +538,7 @@ fn draw_the_map(
         node.top = Val::Px(centre - offset.y - item.size * 0.5);
         node.width = Val::Px(item.size);
         node.height = Val::Px(item.size);
-        node.border_radius = if item.beacon {
+        node.border_radius = if item.beacon || item.square {
             BorderRadius::ZERO
         } else {
             BorderRadius::MAX

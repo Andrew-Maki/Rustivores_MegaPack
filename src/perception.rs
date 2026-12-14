@@ -319,6 +319,10 @@ pub struct HunterSignals {
     /// Eye position, which is both the scent source and what a sight line is
     /// drawn to.
     pub eye: Vec3,
+    /// Where the hunter's feet are: the eye less its height. What they are
+    /// standing on — a roof, a catwalk — is read from here, and a bite is
+    /// measured to the body between this and the eye.
+    pub feet: Vec3,
     /// Ground speed in m/s, measured from movement rather than from the
     /// controller's parameters, so it is right while sliding down a slope or
     /// being repositioned.
@@ -358,6 +362,8 @@ impl HunterSignals {
         Self {
             present: true,
             eye,
+            // A standing hunter's: the default eye height.
+            feet: eye - Vec3::Y * 1.75,
             last_eye: eye,
             ..Self::default()
         }
@@ -478,6 +484,7 @@ fn measure_hunter(
     *signals = HunterSignals {
         present: true,
         eye,
+        feet: eye - Vec3::Y * hunter.eye_height,
         speed,
         wind_speed,
         scent_range: wind.scent_range(wind_speed),
@@ -572,8 +579,9 @@ fn noise_radius(
 /// Fill in every creature's [`Senses`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "sensing reads the hunter, the thresholds, the wind, and the three \
-              things that block a line of sight: ground, trees and other cover"
+    reason = "sensing reads the hunter, the thresholds, the wind, and the four \
+              things that block a line of sight: ground, trees, other cover \
+              and the compounds' walls"
 )]
 fn sense_hunter(
     time: Res<Time>,
@@ -583,6 +591,7 @@ fn sense_hunter(
     field: Res<Heightfield>,
     trees: Res<Trees>,
     cover: Res<Cover>,
+    compounds: Res<crate::world::compound::Compounds>,
     mut creatures: Query<(&Transform, &Creature, &Species, &mut Senses)>,
 ) {
     let dt = time.delta_secs();
@@ -632,6 +641,7 @@ fn sense_hunter(
         let sees = distance <= senses.sight_range
             && (bearing == Vec2::ZERO || bearing.dot(facing) >= cone_cosine)
             && line_of_sight_clear(&field, animal_eye, signals.eye, perception.sight_step)
+            && !compounds.sight_blocked(animal_eye, signals.eye)
             && !cover_hides(&trees, &cover, &perception, animal_eye, &signals);
 
         sensed.smells = smells;

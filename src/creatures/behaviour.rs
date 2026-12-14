@@ -28,7 +28,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use super::steering::{Goal, SteeringParams, steer, turn_towards};
+use super::steering::{Goal, SteeringParams, turn_towards};
 use super::{Creature, Species};
 use crate::perception::{HunterSignals, Senses};
 use crate::player::{PlayerParams, PlayerVitals};
@@ -1026,8 +1026,9 @@ impl Default for BehaviourParams {
 #[expect(
     clippy::too_many_arguments,
     reason = "a system's parameters are its inputs: the terrain to steer over, \
-              the hazards, the rules, the hunter, and the wind and perception \
-              numbers that decide whether two rivals have noticed each other"
+              the hazards and the walls, the rules, the hunter, and the wind \
+              and perception numbers that decide whether two rivals have \
+              noticed each other"
 )]
 pub fn decide_and_move(
     time: Res<Time>,
@@ -1038,6 +1039,10 @@ pub fn decide_and_move(
     signals: Res<HunterSignals>,
     wind: Res<crate::world::wind::Wind>,
     perception: Res<crate::perception::PerceptionParams>,
+    walls: (
+        Res<crate::world::compound::Compounds>,
+        Res<crate::world::compound::CompoundParams>,
+    ),
     mut creatures: Query<(
         &mut Transform,
         &mut Creature,
@@ -1084,9 +1089,19 @@ pub fn decide_and_move(
         .collect();
     let flow = wind.flow();
     let plume_cosine = perception.plume_half_angle.to_radians().cos();
+    let (compounds, compound_params) = (&*walls.0, &*walls.1);
+    let clearance = compound_params.body_clearance;
 
     for (mut transform, mut creature, mut behaviour, senses, species, health) in &mut creatures {
         let here = transform.translation.xz();
+        // The compounds' walls: what this body can get through and onto, and
+        // so the hunter as it sees them — treed, at the foot of a roof or a
+        // shut gate, if it cannot get at them. The tree rules below then do
+        // the rest. See `world::compound`.
+        let body = crate::world::compound::Body::of(species, &steering);
+        let feet = transform.translation.y - species.leg_length;
+        let as_seen = compounds.hunter_as_seen(&signals, here, &body, clearance);
+        let signals = &as_seen;
 
         behaviour.committed_for = (behaviour.committed_for - dt).max(0.0);
         behaviour.threatening_for = (behaviour.threatening_for - dt).max(0.0);
@@ -1212,7 +1227,7 @@ pub fn decide_and_move(
         let (senses_now, signals_now) = if behaviour.ignoring_hunter_for > 0.0 {
             (&blind, &absent)
         } else {
-            (senses, &*signals)
+            (senses, signals)
         };
 
         let (mut act, mut goal) = choose(
@@ -1365,13 +1380,15 @@ pub fn decide_and_move(
         }
 
         // Steering decides where to point; the creature turns at its own rate.
+        // Through a gate first, if the goal is on the other side of a wall.
+        let goal = compounds.steer_goal(here, goal, &body, clearance);
         let wade = wades(
             species.temperament == Temperament::Dangerous,
             act,
             goal,
             &field,
         );
-        let wanted = steer(
+        let wanted = super::steering::steer_with(
             &field,
             &hazard,
             &steering,
@@ -1379,6 +1396,14 @@ pub fn decide_and_move(
             creature.heading,
             goal,
             wade,
+            Some(super::steering::Walls {
+                compounds,
+                body: &body,
+                feet,
+                probe: compound_params.wall_probe,
+                penalty: compound_params.wall_penalty,
+                clearance,
+            }),
         );
         creature.heading = turn_towards(creature.heading, wanted, steering.turn_rate, dt);
 
@@ -1412,11 +1437,17 @@ pub fn decide_and_move(
         } else {
             (here, 0.0)
         };
+        // And never through a wall: steering only scores headings, and an
+        // animal turns slower than it runs.
+        let next = compounds.push_out(next, feet, &body, clearance);
+        let ground = field.height_at(next.x, next.y);
+        let floor = compounds
+            .floor_under(next, feet, &body, clearance)
+            .map_or(ground, |built| built.max(ground));
 
         transform.translation.x = next.x;
         transform.translation.z = next.y;
-        transform.translation.y =
-            (field.height_at(next.x, next.y) + species.leg_length).max(SEA_LEVEL);
+        transform.translation.y = (floor + species.leg_length).max(SEA_LEVEL);
         // Stand up to warn, if this is an animal that does (a bear), and back
         // down after: rising over about half a second, so the warning reads
         // as a movement rather than a pop.
@@ -1480,8 +1511,19 @@ pub fn strike_the_hunter(
             continue;
         }
         // Flat 3D distance: an animal cannot bite the player standing on a
-        // ledge four metres above its head.
-        if transform.translation.distance(signals.eye) > species.strike_reach {
+        // ledge four metres above its head. Measured to the nearest part of
+        // the hunter between their feet and their eyes, not to the eyes
+        // alone — measured to the eyes, a Velociraptor (hips at 0.58 m, a
+        // 1 m bite) could never reach a standing hunter at all, and could
+        // only bite one who crouched.
+        let root = transform.translation;
+        let body_point = Vec3::new(
+            signals.eye.x,
+            root.y
+                .clamp(signals.feet.y.min(signals.eye.y), signals.eye.y),
+            signals.eye.z,
+        );
+        if root.distance(body_point) > species.strike_reach {
             continue;
         }
 

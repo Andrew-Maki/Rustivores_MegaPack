@@ -3,7 +3,9 @@
 //! Ground collision samples the heightfield directly instead of going through a
 //! physics engine. For walking on terrain that is exact, allocation-free and
 //! cannot jitter, which matters a lot for a game about holding a steady aim.
-//! Physics arrives at M3 for projectiles and for the compound's built geometry.
+//! The compounds' built geometry turned out not to need one either: it is a
+//! few dozen boxes and a ramp, and [`crate::world::compound::Compounds`]
+//! answers "what is underfoot" and "push me out of the wall" directly.
 
 use bevy::camera::Exposure;
 use bevy::input::mouse::AccumulatedMouseMotion;
@@ -329,8 +331,8 @@ fn look(
 #[expect(
     clippy::too_many_arguments,
     reason = "the controller reads the keys, the clock, its numbers, the \
-              ground, the UI's claim on the keyboard and whether a climb has \
-              the player, and moves them"
+              ground and what is built on it, the UI's claim on the keyboard \
+              and whether a climb has the player, and moves them"
 )]
 fn movement(
     keys: Res<ButtonInput<KeyCode>>,
@@ -339,15 +341,18 @@ fn movement(
     terrain: Res<TerrainParams>,
     field: Res<Heightfield>,
     focus: Res<UiFocus>,
-    climb: Res<Climb>,
+    climbs: (Res<Climb>, Res<crate::world::compound::LadderClimb>),
+    compounds: Res<crate::world::compound::Compounds>,
     player: Single<(&mut Player, &mut Transform)>,
 ) {
     let (mut player, mut transform) = player.into_inner();
     let dt = time.delta_secs();
+    let (climb, ladder) = climbs;
 
-    // Up a tree, or lying stunned at the foot of one: the climb owns the
-    // player's position. Noclip still works, as an escape hatch for testing.
-    if climb.holds_the_player() && !player.noclip {
+    // Up a tree, or lying stunned at the foot of one, or on a ladder: the
+    // climb owns the player's position. Noclip still works, as an escape
+    // hatch for testing.
+    if (climb.holds_the_player() || ladder.holds_the_player()) && !player.noclip {
         return;
     }
 
@@ -463,6 +468,9 @@ fn movement(
     }
     player.vertical_velocity -= params.gravity * dt;
 
+    // Where the feet were, before this frame's move: what is built is
+    // stepped onto, or walked into, from there.
+    let feet = transform.translation.y - player.eye_height;
     let mut position = transform.translation + horizontal * dt;
     position.y += player.vertical_velocity * dt;
 
@@ -470,6 +478,14 @@ fn movement(
     let limit = WORLD_SIZE * 0.5 - 8.0;
     position.x = position.x.clamp(-limit, limit);
     position.z = position.z.clamp(-limit, limit);
+
+    // The compounds' walls stop the hunter; their roofs, catwalk and stair
+    // hold them up. One authority for both (`world::compound`), so what the
+    // hunter bumps into is what an animal bumps into and a round stops at.
+    let body = crate::world::compound::Body::hunter(&params);
+    let pushed = compounds.push_out(position.xz(), feet, &body, 0.0);
+    position.x = pushed.x;
+    position.z = pushed.y;
 
     let target_eye = if crouching {
         params.crouch_eye_height
@@ -483,7 +499,19 @@ fn movement(
     let ground = field
         .height_at(position.x, position.z)
         .max(-terrain.ocean_depth);
+    let built = compounds.floor_under(position.xz(), feet, &body, 0.0);
+    let ground = built.map_or(ground, |built| built.max(ground));
     let floor = ground + player.eye_height;
+    // Walking down a stair or off a deck's step, keep the feet on it rather
+    // than hopping down each tread on gravity.
+    if built.is_some()
+        && player.grounded
+        && player.vertical_velocity <= 0.0
+        && position.y > floor
+        && position.y - floor < body.step
+    {
+        position.y = floor;
+    }
 
     if player.swimming {
         // Head just above the surface, bobbing nowhere.
@@ -650,6 +678,8 @@ mod tests {
             .init_resource::<Heightfield>()
             .init_resource::<UiFocus>()
             .init_resource::<Climb>()
+            .init_resource::<crate::world::compound::LadderClimb>()
+            .init_resource::<crate::world::compound::Compounds>()
             .add_systems(Update, (look, movement).chain());
         app.world_mut().spawn((
             CursorOptions {

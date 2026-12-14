@@ -745,6 +745,13 @@ pub(super) fn candidate(
     if x.abs() >= limit || z.abs() >= limit {
         return None;
     }
+    // Nothing grows on a compound's pad: no trees through the walls or the
+    // roof, and a cleared field round the stockade, which is what one is.
+    // Asked here because every scatter — trees, ferns, boulders and the
+    // grass that follows the camera — draws its candidates from this.
+    if field.on_pad(Vec2::new(x, z)) {
+        return None;
+    }
 
     Some((x, z, field.height_at(x, z)))
 }

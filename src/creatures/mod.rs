@@ -2023,6 +2023,8 @@ impl Plugin for CreaturesPlugin {
 fn roll_the_island(
     mut params: ResMut<CreatureParams>,
     terrain: Res<TerrainParams>,
+    field: Res<Heightfield>,
+    compounds: Res<crate::world::compound::CompoundParams>,
     mut rolled_for: Local<Option<(u32, crate::world::heightfield::Biome)>>,
 ) {
     let island = (terrain.seed, terrain.biome);
@@ -2030,7 +2032,10 @@ fn roll_the_island(
         return;
     }
     *rolled_for = Some(island);
-    params.roster = roll_roster(&Species::pool_for(terrain.biome), terrain.seed);
+    let pool = Species::pool_for(terrain.biome);
+    params.roster = roll_roster(&pool, terrain.seed);
+    // An island with compounds has a raptor pack to leak into them.
+    crate::world::compound::ensure_a_pack(&mut params.roster, &pool, &field, &compounds);
     info!(
         "Creatures: {} island {} rolled {}",
         terrain.biome.name(),
@@ -2055,6 +2060,7 @@ fn maintain_herd(
     field: Res<Heightfield>,
     drop_zone: Res<DropZone>,
     generation: Res<CreatureGeneration>,
+    compounds: Res<crate::world::compound::CompoundParams>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut images: ResMut<Assets<Image>>,
@@ -2150,7 +2156,13 @@ fn maintain_herd(
             let size = (few + (roll * (many - few + 1) as f32) as usize).min(remaining);
             groups += 1;
             remaining -= size;
-            let Some(anchor) = place(&field, &terrain, drop_zone.0, &placed, index) else {
+            // A pack hunter makes its territory by a compound's gate, so the
+            // packs DESIGN.md has leaking in actually come by.
+            let haunt = crate::world::compound::haunt(&field, &compounds, species, groups)
+                .and_then(|near| place_near(&field, &terrain, near, species, &[], index));
+            let Some(anchor) =
+                haunt.or_else(|| place(&field, &terrain, drop_zone.0, &placed, index))
+            else {
                 continue;
             };
             let mut members: Vec<Vec2> = Vec::new();
@@ -2688,11 +2700,13 @@ pub fn place_near(
     None
 }
 
-/// Ground an animal can be put down on: dry, not too steep, not lava or snow.
+/// Ground an animal can be put down on: dry, not too steep, not lava or snow,
+/// and not inside a compound.
 fn standable(field: &Heightfield, terrain: &TerrainParams, spot: Vec2) -> bool {
     let height = field.height_at(spot.x, spot.y);
     (3.0..90.0).contains(&height)
         && 1.0 - field.normal_at(spot.x, spot.y).y <= 0.22
+        && !field.on_pad(spot)
         && !matches!(
             field.surface_at_world(spot.x, spot.y, terrain),
             Surface::Seabed | Surface::Lava | Surface::Alpine

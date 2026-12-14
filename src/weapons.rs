@@ -800,6 +800,7 @@ fn fly_rounds(
     mut animals: Targets,
     mut missed: MessageWriter<crate::impact::Missed>,
     mut struck: MessageWriter<crate::impact::Struck>,
+    compounds: Res<crate::world::compound::Compounds>,
 ) {
     let dt = time.delta_secs();
     let gravity = Vec3::NEG_Y * params.gravity;
@@ -816,7 +817,10 @@ fn fly_rounds(
             continue;
         }
         let dir = span / length;
-        let ground = terrain_stops(&field, start, dir, length);
+        // The ground, the water, or a compound's walls: whatever stops it
+        // first. Rounds do not go through a palisade.
+        let ground =
+            terrain_stops(&field, start, dir, length).min(compounds.ray_stops(start, dir, length));
 
         // The nearest animal the segment passes through before the ground,
         // and where on it the round went in. See `Region::of`.

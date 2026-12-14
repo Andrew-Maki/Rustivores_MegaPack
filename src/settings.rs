@@ -28,6 +28,7 @@ use wgpu_types::DeviceType;
 use crate::audio::AudioParams;
 use crate::player::PlayerParams;
 use crate::world::WorldBuild;
+use crate::world::compound::CompoundParams;
 use crate::world::foliage::FoliageParams;
 use crate::world::grass::GrassParams;
 use crate::world::heightfield::{TerrainParams, WORLD_SIZE};
@@ -175,6 +176,9 @@ pub struct Settings {
     /// The mix. Volumes and mutes are exactly the kind of thing that must
     /// survive a restart.
     pub audio: AudioParams,
+    /// The compounds: their shape, the gate's cycle, the ladder and the
+    /// body rules. Where they go is in `terrain`.
+    pub compound: CompoundParams,
 }
 
 impl Settings {
@@ -252,6 +256,7 @@ fn load_at_startup(
     mut render: ResMut<TerrainRenderParams>,
     mut wind: ResMut<WindParams>,
     mut audio: ResMut<AudioParams>,
+    mut compound: ResMut<CompoundParams>,
 ) {
     // An explicit `--quality` on the command line wins, so a benchmark can
     // measure a preset without touching the saved file.
@@ -272,6 +277,7 @@ fn load_at_startup(
         *render = settings.render;
         *wind = settings.wind;
         *audio = settings.audio;
+        *compound = settings.compound;
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
         return;
@@ -299,6 +305,7 @@ fn service_requests(
     mut render: ResMut<TerrainRenderParams>,
     mut wind: ResMut<WindParams>,
     mut audio: ResMut<AudioParams>,
+    mut compound: ResMut<CompoundParams>,
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
@@ -320,6 +327,7 @@ fn service_requests(
             render: render.clone(),
             wind: wind.clone(),
             audio: audio.clone(),
+            compound: compound.clone(),
         };
 
         io.status = match settings.write(&settings_path()) {
@@ -341,6 +349,7 @@ fn service_requests(
                 *render = settings.render;
                 *wind = settings.wind;
                 *audio = settings.audio;
+                *compound = settings.compound;
                 format!("loaded {SETTINGS_FILE}")
             }
             None => format!("no readable {SETTINGS_FILE}"),

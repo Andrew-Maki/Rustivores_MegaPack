@@ -25,7 +25,7 @@ use bevy::render::RenderPlugin;
 use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
 use bevy::window::{PresentMode, WindowResolution};
 
-fn main() {
+fn main() -> AppExit {
     // A frame-rate measurement has to be taken at the resolution the target is
     // stated in, with the frame rate uncapped — behind vsync every result is
     // just the refresh rate, which says nothing about headroom.
@@ -100,5 +100,7 @@ fn main() {
             devtools::DevToolsPlugin,
             devpanel::DevPanelPlugin,
         ))
-        .run();
+        // Returned, so a self-test that writes a failing AppExit fails the
+        // process too, and a script can tell.
+        .run()
 }

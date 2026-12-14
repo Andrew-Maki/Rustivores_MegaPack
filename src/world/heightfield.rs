@@ -91,6 +91,43 @@ pub struct TerrainParams {
     /// How the glacier island classifies its ground. Read only when `biome`
     /// is [`Biome::Glacier`].
     pub glacier: GlacierParams,
+    /// Where the walled compounds go and how much ground each one flattens.
+    /// Structural like the volcano: the pads are cut into this grid. The
+    /// walls themselves are not terrain, and live in
+    /// [`Compounds`](super::compound::Compounds).
+    pub compounds: super::compound::CompoundSiting,
+}
+
+/// A square of ground levelled for something built on it — a compound.
+///
+/// Cut into the grid rather than faked by the buildings, the same way the
+/// volcano and the lake are, so that terrain meshing, the player's feet,
+/// foliage, the splat map, creature placement and the minimap all see one
+/// flat yard without any of them knowing what a compound is. What stands on
+/// it is somebody else's business ([`super::compound`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pad {
+    pub centre: Vec2,
+    /// Half the side of the square that is exactly level.
+    pub half: f32,
+    /// Metres beyond that over which the ground eases back to what it was.
+    pub blend: f32,
+    /// Altitude of the levelled ground.
+    pub level: f32,
+}
+
+impl Pad {
+    /// Chebyshev distance from the centre: the pad is a square, axis-aligned.
+    fn reach(&self, at: Vec2) -> f32 {
+        let d = (at - self.centre).abs();
+        d.x.max(d.y)
+    }
+
+    /// Whether a point is anywhere the pad disturbed the ground: the level
+    /// square or its blend.
+    pub fn touches(&self, at: Vec2) -> bool {
+        self.reach(at) <= self.half + self.blend
+    }
 }
 
 /// The kind of island: which era's landscape the one generator is dressed as.
@@ -316,6 +353,7 @@ impl Default for TerrainParams {
             lake: LakeParams::default(),
             biome: Biome::Tropical,
             glacier: GlacierParams::default(),
+            compounds: super::compound::CompoundSiting::default(),
         }
     }
 }
@@ -378,6 +416,10 @@ pub struct Heightfield {
     snow_line: f32,
     volcano: Option<VolcanoSite>,
     lake: Option<LakeSite>,
+    /// Ground levelled for the compounds. Empty out of [`Heightfield::generate`];
+    /// cut afterwards by [`super::compound::cut_compounds`], which has to see
+    /// the lava flow before it can choose where they go.
+    pads: Vec<Pad>,
 }
 
 impl Default for Heightfield {
@@ -396,6 +438,7 @@ impl Default for Heightfield {
             snow_line: SEA_LEVEL,
             volcano: None,
             lake: None,
+            pads: Vec::new(),
         }
     }
 }
@@ -484,6 +527,7 @@ impl Heightfield {
             snow_line: SEA_LEVEL,
             volcano: None,
             lake: None,
+            pads: Vec::new(),
         };
 
         // One landmark per island, and never both: a volcano is the better
@@ -503,11 +547,84 @@ impl Heightfield {
         // does once the basin has been carved. Same for the altitude
         // distribution — the volcano's cone is some of the island's highest
         // ground and the lake removes some of its lowest.
-        field.coast_distance = field.measure_coast_distance();
-        field.land_altitudes = field.measure_land_altitudes();
-        field.snow_line = field.top_land_altitude(params.glacier.snow_land_fraction);
+        field.measure(params);
 
         field
+    }
+
+    /// The grids derived from the heights: distance to water, the altitude
+    /// histogram and the snow line read off it. Run once the heights are
+    /// final — at the end of [`generate`](Self::generate), and again after
+    /// pads are cut, so nothing downstream reads a measurement of ground that
+    /// has since been levelled.
+    fn measure(&mut self, params: &TerrainParams) {
+        self.coast_distance = self.measure_coast_distance();
+        self.land_altitudes = self.measure_land_altitudes();
+        self.snow_line = self.top_land_altitude(params.glacier.snow_land_fraction);
+    }
+
+    /// Level the ground for something to be built on, easing back to the
+    /// terrain around it, and remember that it was done.
+    ///
+    /// Lerps towards the level rather than subtracting, as the lake does, so
+    /// the square is exactly flat whatever was there and the blend leaves the
+    /// ground beyond it untouched. Exactly flat matters: the walls stand on
+    /// it, and the grid samples inside the square all being the same height
+    /// is what makes the bilinear surface between them flat too.
+    ///
+    /// The derived grids are stale after this until
+    /// [`finish_pads`](Self::finish_pads) is called, once for all of them.
+    pub fn cut_pad(&mut self, pad: Pad) {
+        let outer = pad.half + pad.blend;
+        let min = ((pad.centre - Vec2::splat(outer) - Vec2::splat(WORLD_MIN)) / GRID_SPACING)
+            .floor()
+            .max(Vec2::ZERO);
+        let max = ((pad.centre + Vec2::splat(outer) - Vec2::splat(WORLD_MIN)) / GRID_SPACING)
+            .ceil()
+            .min(Vec2::splat((GRID_VERTS - 1) as f32));
+
+        for j in (min.y as usize)..=(max.y as usize) {
+            for i in (min.x as usize)..=(max.x as usize) {
+                let at = Vec2::new(
+                    WORLD_MIN + i as f32 * GRID_SPACING,
+                    WORLD_MIN + j as f32 * GRID_SPACING,
+                );
+                let reach = pad.reach(at);
+                if reach > outer {
+                    continue;
+                }
+                // 1 on the square, easing to 0 at the edge of the blend.
+                let w = 1.0 - smoothstep(pad.half, outer, reach);
+                let h = &mut self.heights[j * GRID_VERTS + i];
+                *h = *h * (1.0 - w) + pad.level * w;
+            }
+        }
+        self.pads.push(pad);
+    }
+
+    /// Re-measure once every pad is cut. See [`cut_pad`](Self::cut_pad).
+    pub fn finish_pads(&mut self, params: &TerrainParams) {
+        self.measure(params);
+    }
+
+    /// The levelled pads, in the order they were cut.
+    pub fn pads(&self) -> &[Pad] {
+        &self.pads
+    }
+
+    /// Whether a point is on ground a pad levelled — the square or its blend.
+    /// Foliage, creature placement and the drop zone keep off it.
+    pub fn on_pad(&self, at: Vec2) -> bool {
+        self.pads.iter().any(|pad| pad.touches(at))
+    }
+
+    /// [`on_pad`](Self::on_pad) with two grid cells to spare: the reach of a
+    /// bilinear height and a central-difference normal. Anything this says
+    /// no to reads exactly the ground it read before the pads were cut.
+    fn near_a_pad(&self, at: Vec2) -> bool {
+        self.pads
+            .iter()
+            .any(|pad| pad.reach(at) <= pad.half + pad.blend + GRID_SPACING * 2.0)
     }
 
     /// Metres from every sample to the nearest water, by a two-pass chamfer
@@ -1107,6 +1224,11 @@ impl Heightfield {
     /// centre. Searched outwards in widening rings rather than hardcoded, so a
     /// reseeded island never drops the player into the sea or onto a cliff.
     /// Doubles as the extraction point once missions exist.
+    ///
+    /// Never on a compound's pad. The compounds are sited *after* this, away
+    /// from where it landed, and since every point off the pads is exactly
+    /// the ground it was before they were cut, skipping them means asking
+    /// again afterwards gives the same answer.
     pub fn find_drop_zone(&self) -> Vec3 {
         for ring in 0..60 {
             let radius = ring as f32 * 16.0;
@@ -1118,7 +1240,10 @@ impl Heightfield {
                 let z = radius * angle.sin();
                 let y = self.height_at(x, z);
 
-                if (6.0..70.0).contains(&y) && 1.0 - self.normal_at(x, z).y < 0.14 {
+                if (6.0..70.0).contains(&y)
+                    && 1.0 - self.normal_at(x, z).y < 0.14
+                    && !self.near_a_pad(Vec2::new(x, z))
+                {
                     return Vec3::new(x, y, z);
                 }
             }

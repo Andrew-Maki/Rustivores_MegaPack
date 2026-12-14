@@ -19,6 +19,7 @@
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 
+use crate::world::compound::{Body, Compounds};
 use crate::world::heightfield::{Heightfield, SEA_LEVEL, WORLD_SIZE};
 use crate::world::volcano::LavaHazard;
 use crate::world::wind::heading_vector;
@@ -112,6 +113,11 @@ impl Default for SteeringParams {
 /// `wade` lets it into the **lake**, never the sea: DESIGN.md, "a lake does
 /// not save you, the ocean might". Behaviour sets it for a predator closing on
 /// something in the lake; everything else still treats all water alike.
+///
+/// The open-island case of [`steer_with`], which is what the animals call
+/// since the compounds — kept because it is the interface everything about
+/// the ground is tested through.
+#[allow(dead_code)]
 pub fn steer(
     field: &Heightfield,
     hazard: &LavaHazard,
@@ -121,11 +127,60 @@ pub fn steer(
     goal: Goal,
     wade: bool,
 ) -> f32 {
+    steer_with(field, hazard, params, from, heading, goal, wade, None)
+}
+
+/// The compounds' walls, as steering sees them: what is built, the body
+/// trying to get past it, and how hard to avoid walking into it.
+pub struct Walls<'a> {
+    pub compounds: &'a Compounds,
+    pub body: &'a Body,
+    /// The animal's feet, so it walks under what is above its head.
+    pub feet: f32,
+    /// How far ahead it looks for a wall.
+    pub probe: f32,
+    /// What a heading straight into a wall at arm's length costs.
+    pub penalty: f32,
+    pub clearance: f32,
+}
+
+/// [`steer`], with walls. A heading that runs into one within the probe
+/// costs more the sooner it does, so an animal slides along a palisade
+/// rather than into it; and the bearing straight at an `Approach` target is
+/// tried as well as the fan's twelve, because a gap in a wall is narrower
+/// than the space between two of them — a raptor lining up on a half-open
+/// gate needs the heading that goes through it, not the two either side.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "steer's inputs plus the walls; a struct for the first seven \
+              would only rename them"
+)]
+pub fn steer_with(
+    field: &Heightfield,
+    hazard: &LavaHazard,
+    params: &SteeringParams,
+    from: Vec2,
+    heading: f32,
+    goal: Goal,
+    wade: bool,
+    walls: Option<Walls>,
+) -> f32 {
     let candidates = params.candidates.max(3);
     let mut best = (f32::MIN, heading);
+    let direct = match (&walls, goal) {
+        (Some(_), Goal::Approach(target)) if target.distance(from) > 0.01 => {
+            let to = (target - from).normalize();
+            Some(to.x.atan2(to.y))
+        }
+        _ => None,
+    };
 
-    for candidate in 0..candidates {
-        let bearing = candidate as f32 / candidates as f32 * std::f32::consts::TAU;
+    for candidate in 0..candidates + usize::from(direct.is_some()) {
+        let bearing = if candidate < candidates {
+            candidate as f32 / candidates as f32 * std::f32::consts::TAU
+        } else {
+            direct.unwrap_or(heading)
+        };
         let direction = heading_vector(bearing);
         let ahead = from + direction * params.look_ahead;
 
@@ -159,6 +214,21 @@ pub fn steer(
         let steepness = 1.0 - field.normal_at(ahead.x, ahead.y).y;
         if steepness > params.max_steepness {
             score -= (steepness - params.max_steepness) * params.slope_penalty * 10.0;
+        }
+
+        // A wall in the way: the sooner, the worse. Built geometry is not in
+        // the heightfield, so nothing above sees it.
+        if let Some(walls) = &walls
+            && let Some(hit) = walls.compounds.walks_into(
+                from,
+                direction,
+                walls.probe,
+                walls.feet,
+                walls.body,
+                walls.clearance,
+            )
+        {
+            score -= walls.penalty * (1.0 - hit / walls.probe.max(0.1)).max(0.0);
         }
 
         // --- Whether it serves the goal ---
