@@ -630,6 +630,87 @@ mod tests {
         }
     }
 
+    /// Andrew, 2026-12-14: "when walking you continue walking in the same
+    /// direction and can not use the mouse to change the direction". This
+    /// drives the real `look` and `movement` systems through Bevy's own input
+    /// plugin — `W` held, mouse motion arriving as raw messages, every frame —
+    /// and checks the view turns *and* the walk follows it. If it passes, the
+    /// game is not what swallows the mouse: Windows' touchpad
+    /// "accidental activation prevention" suppresses touchpad input while a
+    /// key is held, and a held `W` is a key held for as long as you walk.
+    #[test]
+    fn the_mouse_turns_the_hunter_while_they_walk() {
+        use bevy::input::InputPlugin;
+        use bevy::input::mouse::MouseMotion;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InputPlugin))
+            .init_resource::<PlayerParams>()
+            .init_resource::<TerrainParams>()
+            .init_resource::<Heightfield>()
+            .init_resource::<UiFocus>()
+            .init_resource::<Climb>()
+            .add_systems(Update, (look, movement).chain());
+        app.world_mut().spawn((
+            CursorOptions {
+                grab_mode: CursorGrabMode::Locked,
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let hunter = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(0.0, 1.75, 0.0),
+                Player {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    vertical_velocity: 0.0,
+                    grounded: true,
+                    eye_height: 1.75,
+                    hurrying: false,
+                    shift_held_for: 0.0,
+                    gait: Gait::Walking,
+                    noclip: false,
+                    swimming: false,
+                },
+            ))
+            .id();
+
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+
+        let mut headings = Vec::new();
+        for _ in 0..60 {
+            app.world_mut().write_message(MouseMotion {
+                delta: Vec2::new(-12.0, 0.0),
+            });
+            let before = app.world().get::<Transform>(hunter).unwrap().translation;
+            std::thread::sleep(std::time::Duration::from_millis(2));
+            app.update();
+            let after = app.world().get::<Transform>(hunter).unwrap().translation;
+            let step = (after - before).xz();
+            if step.length() > 1e-5 {
+                headings.push(step.normalize());
+            }
+        }
+
+        let player = app.world().get::<Player>(hunter).unwrap();
+        let expected = 60.0 * 12.0 * PlayerParams::default().look_sensitivity;
+        assert!(
+            (player.yaw - expected).abs() < 1e-3,
+            "60 frames of mouse while walking turned {:.3} rad, wanted {expected:.3}",
+            player.yaw,
+        );
+        let (first, last) = (headings[0], *headings.last().unwrap());
+        assert!(
+            first.angle_to(last).abs() > 1.0,
+            "the walk did not follow the view: {first} then {last}",
+        );
+    }
+
     /// The four gaits have to be four speeds in the right order, or the noise
     /// tiers they feed are four names for the same thing.
     #[test]

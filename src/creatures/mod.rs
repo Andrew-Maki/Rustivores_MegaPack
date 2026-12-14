@@ -1341,7 +1341,11 @@ pub fn roll_roster(pool: &[Species], seed: u32) -> Vec<Population> {
         let target = low + (roll(salt + 50) * (high - low + 1) as f32) as usize;
         let target = target.min(high);
         // One group of each first, so every species picked is on the island,
-        // then more groups round-robin while there is room for a whole one.
+        // then more groups, each to a species drawn by `island_weight`, while
+        // there is room for a whole one. Weighted rather than round-robin
+        // (2026-12-14): taking turns gave a rare Spinosaurus as many extra
+        // animals as a common Allosaurus, so the rare one could end up with
+        // a large share of the island.
         let mut counts = vec![0usize; picked.len()];
         let mut placed = 0usize;
         let mut turn = 0u32;
@@ -1360,8 +1364,17 @@ pub fn roll_roster(pool: &[Species], seed: u32) -> Vec<Population> {
             turn += 1;
         }
         let mut stalled = 0;
-        while placed < target && stalled < picked.len() {
-            let i = turn as usize % picked.len();
+        while placed < target && stalled < picked.len() * 2 {
+            let total: f32 = picked.iter().map(|it| it.island_weight.max(0.0)).sum();
+            let mut aim = roll(salt + 3000 + turn) * total;
+            let mut i = picked.len() - 1;
+            for (k, it) in picked.iter().enumerate() {
+                aim -= it.island_weight.max(0.0);
+                if aim <= 0.0 {
+                    i = k;
+                    break;
+                }
+            }
             let size = group(picked[i], turn);
             turn += 1;
             if placed + size <= high {
@@ -1948,6 +1961,18 @@ fn maintain_herd(
         cull_mode: None,
         ..default()
     });
+    // Antler is bone, not horn: a weathered grey-brown, darker towards
+    // the base in life. Andrew, 2026-12-14: the ivory "may look too pale"
+    // on a deer, so antlers have their own. Not self-lit, because unlike
+    // teeth they stand up into the light.
+    let antler = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.42, 0.33, 0.24),
+        perceptual_roughness: 0.75,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let hard = Hard { ivory, antler };
 
     for (slot, population) in params.roster.iter().enumerate() {
         let species = &population.species;
@@ -2005,7 +2030,7 @@ fn maintain_herd(
                     &mut commands,
                     &parts,
                     &hide,
-                    &ivory,
+                    &hard,
                     species,
                     Vec3::new(spot.x, ground + species.leg_length, spot.y),
                     heading,
@@ -2358,6 +2383,13 @@ fn skeleton(species: &Species) -> Vec<Bone> {
     bones
 }
 
+/// The unpainted materials an animal's hard parts are made of, shared by the
+/// whole island: ivory for teeth, horns and tusks, and antler.
+struct Hard {
+    ivory: Handle<StandardMaterial>,
+    antler: Handle<StandardMaterial>,
+}
+
 /// Build one creature by walking its skeleton.
 ///
 /// Each bone is spawned as its own entity carrying `ChildOf` its parent, which
@@ -2367,11 +2399,12 @@ fn spawn_one(
     commands: &mut Commands,
     parts: &Parts,
     hide: &Handle<StandardMaterial>,
-    ivory: &Handle<StandardMaterial>,
+    hard: &Hard,
     species: &Species,
     position: Vec3,
     heading: f32,
 ) -> Entity {
+    let ivory = &hard.ivory;
     let bones = skeleton(species);
     let mut entities: Vec<Entity> = Vec::with_capacity(bones.len());
 
@@ -2453,6 +2486,7 @@ fn spawn_one(
             let material = match material {
                 body::OrnamentMaterial::Hide => hide.clone(),
                 body::OrnamentMaterial::Horn => ivory.clone(),
+                body::OrnamentMaterial::Antler => hard.antler.clone(),
             };
             commands.spawn((
                 ChildOf(entity),
@@ -3272,6 +3306,55 @@ mod tests {
                 "{} never turns up on an island",
                 species.name
             );
+        }
+    }
+
+    /// **A rare species gets a rare share.** Of two species with the same
+    /// group size on one island, the commoner (by `island_weight`) holds more
+    /// of it on average. Round-robin extras failed this: a Spinosaurus beside
+    /// an Allosaurus got as many animals as the Allosaurus.
+    #[test]
+    fn a_rare_species_gets_a_smaller_share_than_a_common_one() {
+        for pool in [Species::island_pool(), Species::glacier_pool()] {
+            let mut pairs = 0;
+            for a in &pool {
+                for b in &pool {
+                    if a.temperament != b.temperament
+                        || a.group != b.group
+                        || a.island_weight < b.island_weight + 0.3
+                    {
+                        continue;
+                    }
+                    let (mut common, mut rare, mut both) = (0usize, 0usize, 0usize);
+                    for seed in 0..600u32 {
+                        let roster = roll_roster(&pool, seed);
+                        let count = |name: &str| {
+                            roster
+                                .iter()
+                                .find(|it| it.species.name == name)
+                                .map(|it| it.count)
+                        };
+                        if let (Some(x), Some(y)) = (count(&a.name), count(&b.name)) {
+                            common += x;
+                            rare += y;
+                            both += 1;
+                        }
+                    }
+                    if both < 10 {
+                        continue;
+                    }
+                    pairs += 1;
+                    assert!(
+                        common > rare,
+                        "{} (weight {}) and {} (weight {}) on {both} islands together: {common} against {rare}",
+                        a.name,
+                        a.island_weight,
+                        b.name,
+                        b.island_weight,
+                    );
+                }
+            }
+            assert!(pairs > 0, "no pair to compare in this pool");
         }
     }
 

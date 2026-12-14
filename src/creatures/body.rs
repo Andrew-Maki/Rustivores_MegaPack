@@ -453,17 +453,19 @@ pub enum OrnamentOn {
     TailTip,
 }
 
-/// Which material: the animal's own hide (painted mesh), or the ivory used for
-/// teeth (unpainted mesh).
+/// Which material: the animal's own hide (painted mesh), the ivory used for
+/// teeth, or antler (both unpainted meshes).
 ///
 /// Horn is pale for the same reason teeth are: against a dark hide it is what
 /// reads at range. And it is unpainted because a mesh is either painted on
 /// every vertex or on none — the ivory material would multiply a hide colour
-/// into itself and turn a horn green.
+/// into itself and turn a horn green. Antler is bone, grey-brown, and its own
+/// material (Andrew, 2026-12-14: ivory antlers looked too pale).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OrnamentMaterial {
     Hide,
     Horn,
+    Antler,
 }
 
 /// The body dimensions an ornament is sized and placed against.
@@ -496,7 +498,7 @@ pub fn ornament_meshes(
     frame: &OrnamentFrame,
     skin: &Skin,
 ) -> Vec<(OrnamentOn, OrnamentMaterial, Mesh)> {
-    use OrnamentMaterial::{Hide, Horn};
+    use OrnamentMaterial::{Antler, Hide, Horn};
     let (on, material, builder) = match ornament {
         Ornament::Crest { length } => (OrnamentOn::Head, Hide, crest(frame, length, skin)),
         Ornament::NoseHorn { length } => (OrnamentOn::Head, Horn, nose_horn(frame, length)),
@@ -514,7 +516,7 @@ pub fn ornament_meshes(
         Ornament::Dome { radius } => (OrnamentOn::Head, Hide, dome(frame, radius, skin)),
         Ornament::Tusks { length } => (OrnamentOn::Head, Horn, tusks(frame, length)),
         Ornament::Trunk { length } => (OrnamentOn::Head, Hide, trunk(frame, length, skin)),
-        Ornament::Antlers { span } => (OrnamentOn::Head, Horn, antlers(frame, span)),
+        Ornament::Antlers { span } => (OrnamentOn::Head, Antler, antlers(frame, span)),
         Ornament::Hump { height } => (OrnamentOn::Torso, Hide, hump(frame, height, skin)),
         Ornament::SabreTeeth { length } => (OrnamentOn::Head, Horn, sabre_teeth(frame, length)),
         Ornament::CurvedHorns { length } => (OrnamentOn::Head, Horn, curved_horns(frame, length)),
@@ -524,7 +526,7 @@ pub fn ornament_meshes(
     };
     let mesh = match material {
         Hide => builder.build_welded(),
-        Horn => builder.build(),
+        Horn | Antler => builder.build(),
     };
     vec![(on, material, mesh)]
 }
@@ -1942,7 +1944,7 @@ mod tests {
 
     #[test]
     fn ornaments_report_their_bone_and_material() {
-        use OrnamentMaterial::{Hide, Horn};
+        use OrnamentMaterial::{Antler, Hide, Horn};
         use OrnamentOn::{Head, TailTip, Torso};
         let expected = [
             (Head, Hide),
@@ -1957,7 +1959,7 @@ mod tests {
             // Tusks, Trunk, Antlers, Hump, SabreTeeth.
             (Head, Horn),
             (Head, Hide),
-            (Head, Horn),
+            (Head, Antler),
             (Torso, Hide),
             (Head, Horn),
             // CurvedHorns, ForeheadHorn, Ears, Shag.

@@ -232,11 +232,25 @@ impl Trees {
     /// standing behind hides them. `except` is the tree the hunter is in,
     /// which never hides them — DESIGN.md: up a tree, they can see you.
     pub fn hides(&self, from: Vec3, to: Vec3, margin: f32, except: Option<Entity>) -> bool {
-        self.grid.near(from.xz(), to.xz()).any(|index| {
-            let tree = &self.spots[index];
-            Some(tree.entity) != except
-                && blocks(from, to, tree.base, margin, |up| tree.radius_at(up))
-        })
+        self.hiding(from, to, margin, except).is_some()
+    }
+
+    /// The tree that [`hides`](Self::hides) the line, if one does — for a
+    /// self-test to say *which* tree was in the way.
+    pub fn hiding(
+        &self,
+        from: Vec3,
+        to: Vec3,
+        margin: f32,
+        except: Option<Entity>,
+    ) -> Option<&TreeSpot> {
+        self.grid
+            .near(from.xz(), to.xz())
+            .map(|index| &self.spots[index])
+            .find(|tree| {
+                Some(tree.entity) != except
+                    && blocks(from, to, tree.base, margin, |up| tree.radius_at(up))
+            })
     }
 }
 

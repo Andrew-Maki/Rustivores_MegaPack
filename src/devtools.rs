@@ -135,7 +135,7 @@ struct PerceptionTest {
     /// is judged against the same one.
     target: Option<Entity>,
     /// The tree both tree placements use, chosen by the first.
-    tree: Option<Vec3>,
+    tree: Option<crate::world::foliage::TreeSpot>,
     /// The heading to turn the animal to next frame, facing that tree.
     turn: Option<f32>,
 }
@@ -2399,25 +2399,57 @@ fn perception_test(
             //
             // Both tree placements use the same tree: the control is only a
             // control if it is the other side of the one that hid the hunter.
+            //
+            // Behind: tucked in at the trunk. The control stands clear of the
+            // tree's widest point and a metre more — the first version stood
+            // 0.8 m from the trunk on both sides, which for a conifer is
+            // inside its own lowest skirt, so the "visible" hunter was hidden
+            // by the tree he was meant to be in front of. Which tree was
+            // nearest depended on where the rolled wind had walked the animal,
+            // which is why it failed one run in four (2026-12-14).
+            let spots = |tree: &crate::world::foliage::TreeSpot, from: Vec2| {
+                let away = (tree.base.xz() - from).normalize_or(Vec2::X);
+                let behind = tree.base.xz() + away * 0.8;
+                let before =
+                    tree.base.xz() - away * (tree.radius + perception.tree_cover_margin + 1.0);
+                (away, behind, before)
+            };
+            let eye_at = |at: Vec2| {
+                Vec3::new(
+                    at.x,
+                    field.height_at(at.x, at.y) + player_params.stand_eye_height,
+                    at.y,
+                )
+            };
+            let margin = perception.tree_cover_margin;
+            // And no *other* tree on either line, or the behind case passes
+            // on the wrong trunk (seen: a conifer 2.6 m from the animal) and
+            // the control fails on one.
             let found = state.tree.or_else(|| {
                 trees
                     .spots
                     .iter()
                     .filter(|tree| {
-                        let at_eye = tree.base + Vec3::Y * player_params.stand_eye_height;
-                        (12.0..200.0).contains(&tree.base.xz().distance(here))
-                            && crate::perception::line_of_sight_clear(
+                        let (_, behind, before) = spots(tree, here);
+                        let ground_clear = |to: Vec3| {
+                            crate::perception::line_of_sight_clear(
                                 &field,
                                 animal_eye,
-                                at_eye,
+                                to,
                                 perception.sight_step,
                             )
+                        };
+                        (12.0..200.0).contains(&tree.base.xz().distance(here))
+                            && ground_clear(eye_at(behind))
+                            && ground_clear(eye_at(before))
+                            && !trees.hides(animal_eye, eye_at(behind), margin, Some(tree.entity))
+                            && !trees.hides(animal_eye, eye_at(before), margin, None)
                     })
                     .min_by(|a, b| {
                         here.distance(a.base.xz())
                             .total_cmp(&here.distance(b.base.xz()))
                     })
-                    .map(|tree| tree.base)
+                    .copied()
             });
             let Some(tree) = found else {
                 warn!(
@@ -2430,14 +2462,13 @@ fn perception_test(
                 return;
             };
             state.tree = Some(tree);
-            let away = (tree.xz() - here).normalize_or(Vec2::X);
+            let (away, behind, before) = spots(&tree, here);
             turn_to = Some(away.x.atan2(away.y));
-            let side = if matches!(case.placement, PerceptionPlacement::BehindTree) {
-                1.0
+            if matches!(case.placement, PerceptionPlacement::BehindTree) {
+                behind
             } else {
-                -1.0
-            };
-            tree.xz() + away * side * 0.8
+                before
+            }
         }
         // Dead ahead, on a bearing the trees leave open: the animal is
         // turned to it, as for the tree placements. Herds standing in forest
@@ -2499,29 +2530,49 @@ fn perception_test(
         transform.translation,
         perception.sight_step,
     );
-    let tree_hides = trees.hides(
+    let blocker = trees.hiding(
         animal_eye,
         transform.translation,
         perception.tree_cover_margin,
         None,
     );
     let met = |actual: bool, expected: Option<bool>| expected.is_none_or(|want| actual == want);
-    let passed = met(senses.smells, case.expect_smell) && met(senses.sees, case.expect_see);
+    let chosen = state.tree.map(|tree| tree.entity);
+    let the_test_tree = |it: &crate::world::foliage::TreeSpot| chosen == Some(it.entity);
+    // Behind the tree means hidden by *that* tree: another trunk on the line
+    // would pass the case without testing it.
+    let right_tree = !matches!(case.placement, PerceptionPlacement::BehindTree)
+        || blocker.is_some_and(the_test_tree);
+    let passed =
+        met(senses.smells, case.expect_smell) && met(senses.sees, case.expect_see) && right_tree;
     state.all_passed &= passed;
 
     let stated = |actual: bool, expected: Option<bool>| match expected {
         Some(want) => format!("{actual} (want {want})"),
         None => format!("{actual} (not asserted)"),
     };
+    // Which tree, if any, and whether it is the one the placement chose: a
+    // trunk somewhere else on the line is a placement problem, not a rule one.
+    let trees_said = match blocker {
+        None => "clear".to_string(),
+        Some(it) => format!(
+            "in the way ({:?} {:.1} m wide, {:.1} m from the animal, {}the test's tree)",
+            it.kind,
+            it.radius,
+            it.base.xz().distance(here),
+            if the_test_tree(it) { "" } else { "not " },
+        ),
+    };
     info!(
-        "--perception-test: {} [{}] — smells {}, sees {}, hears {}; terrain {}, trees {}",
+        "--perception-test: {} [{}] — smells {}, sees {}, hears {}; terrain {}, trees {}; hunter {:.1} m off",
         case.what,
         if passed { "PASS" } else { "FAIL" },
         stated(senses.smells, case.expect_smell),
         stated(senses.sees, case.expect_see),
         senses.hears,
         if clear { "clear" } else { "blocked" },
-        if tree_hides { "in the way" } else { "clear" },
+        trees_said,
+        transform.translation.xz().distance(here),
     );
 
     state.phase += 1;
@@ -4840,6 +4891,15 @@ fn frame_creature(
         [across, -across]
     } else {
         [-across, across]
+    };
+    // `--from-front`: three-quarters on from ahead of the head, for what a
+    // side-on portrait hides behind the skull — a trunk, a pair of tusks, a
+    // frill seen face-on.
+    let sides = if has_flag("--from-front") {
+        let ahead = crate::world::wind::heading_vector(facing);
+        sides.map(|side| (side * 0.4 + ahead).normalize())
+    } else {
+        sides
     };
 
     // Just above the near foot: the feet rather than the body, because that is
