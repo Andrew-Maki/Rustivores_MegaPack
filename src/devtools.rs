@@ -1395,7 +1395,7 @@ fn broadside(offset: Vec2) -> f32 {
 /// clear line from a standing hunter's eye to an animal standing on each,
 /// and dry. The default island is ridged, and a stand picked without this put
 /// a 30 m shot twenty metres uphill and the head shot into a bank.
-fn flattest_near(field: &Heightfield, around: Vec2, spots: &[Vec2]) -> (Vec2, f32) {
+pub(crate) fn flattest_near(field: &Heightfield, around: Vec2, spots: &[Vec2]) -> (Vec2, f32) {
     let mut best = (f32::MAX, around);
     for gx in -16..=16 {
         for gz in -16..=16 {
@@ -2125,6 +2125,7 @@ pub fn is_automated() -> bool {
         "--track-test",
         "--miss-test",
         "--bow-test",
+        "--gun-shots",
         "--session-test",
         "--view-compound",
         "--compound-test",
@@ -2782,6 +2783,9 @@ impl Plugin for DevToolsPlugin {
             })
             .init_resource::<BowTest>()
             .add_systems(Update, bow_test.after(crate::creatures::Deciding));
+        }
+        if has("--gun-shots") {
+            app.add_plugins(crate::gun_shots::GunShotsPlugin);
         }
         if has("--shoot-test") {
             app.insert_resource(CreatureParams {
@@ -5753,10 +5757,12 @@ fn frame_creature(
 }
 
 /// `--demo`, with `--view-creature`: fire the hunt's weapon at the framed
-/// animal every couple of seconds — quicker with the bow — aimed at its
-/// middle with the holdover its range needs, so a reviewer sees the gun
-/// kick, the round land and the animal react without touching the mouse.
-/// A review aid, not a test: it checks nothing and does not exit.
+/// animal every couple of seconds — as often as a bow or a crossbow is
+/// ready again, if that is longer — aimed at its middle with the holdover
+/// its range needs, so a reviewer sees the gun kick, the round land and the
+/// animal react without touching the mouse. Every weapon: `--rifle lever`,
+/// `--rifle crossbow`, `--hunt trophy`. A review aid, not a test: it checks
+/// nothing and does not exit. `--gun-shots` is the photographed version.
 #[expect(
     clippy::too_many_arguments,
     reason = "a demo shot reads the clock, the framed subject, the gun and \
@@ -5784,13 +5790,16 @@ fn demo_fire(
         return;
     }
     let weapon = hunt.weapon();
+    let gun = params.gun(weapon);
+    // A magazine of one — the bow, the crossbow — is ready when it is
+    // reloaded; the bow's 0.3 s is quicker than anyone can watch, so a
+    // second.
     *next_at = now
-        + if weapon == crate::weapons::Weapon::Bow {
-            1.0
+        + if gun.magazine == 1 {
+            gun.reload_seconds.max(1.0) + 0.05
         } else {
             2.0
         };
-    let gun = params.gun(weapon);
     let from = player.translation;
     // The middle of the body, not the hips the root sits at.
     let middle = at.translation + at.rotation * Vec3::Z * species.body_length * 0.4;

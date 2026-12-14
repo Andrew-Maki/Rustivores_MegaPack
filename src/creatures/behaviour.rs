@@ -2061,6 +2061,13 @@ pub fn hear_gunfire(
         *fired = fired.wrapping_add(1);
         let mut pulled = 0;
         let mut pushed = 0;
+        // A louder gun is heard further off — the heavy semi-auto, the .600
+        // Nitro — and answered the same way by everything that hears it.
+        let heard = BehaviourParams {
+            gunfire_radius: params.gunfire_radius * shot.loudness.max(0.0),
+            ..params.clone()
+        };
+        let params = &heard;
         for (transform, mut behaviour, species) in &mut animals {
             let here = transform.translation.xz();
             if here.distance(shot.at.xz()) > params.gunfire_radius {
@@ -2072,7 +2079,7 @@ pub fn hear_gunfire(
                 behaviour.errand,
                 species.temperament,
                 shot.at.xz(),
-                &params,
+                params,
                 roll,
             );
             match species.temperament {

@@ -24,6 +24,11 @@
 //! Primitives, like everything else on the island: a wooden shaft, a steel
 //! head and three blaze-orange vanes, which are what make an arrow readable
 //! in grass at twenty metres.
+//!
+//! **The crossbow's bolts** (trophy-unlocked, 2026-12-14) are drawn the same
+//! way and live the same life — in flight, in the ground, in an animal,
+//! spent past the crossbow's 80 m — only shorter and stouter: a bright alloy shaft
+//! of [`BOLT_LENGTH`] with the same orange vanes.
 
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, TAU};
@@ -37,6 +42,8 @@ use crate::world::heightfield::{Heightfield, SEA_LEVEL};
 
 /// Tip to nock, metres: a hunting arrow.
 pub const ARROW_LENGTH: f32 = 0.8;
+/// And a crossbow bolt: half an arrow, as they are.
+pub const BOLT_LENGTH: f32 = 0.42;
 /// How far a tip goes into the ground.
 const BURIED: f32 = 0.22;
 /// The shallowest an arrow stands in the ground, radians below level.
@@ -67,15 +74,19 @@ pub struct Stuck {
     pub age: f32,
 }
 
-/// The shared meshes and materials every arrow is drawn with.
+/// The shared meshes and materials every arrow and bolt is drawn with.
 #[derive(Resource)]
 pub struct ArrowLook {
     shaft: Handle<Mesh>,
     head: Handle<Mesh>,
     vane: Handle<Mesh>,
+    bolt_shaft: Handle<Mesh>,
+    bolt_vane: Handle<Mesh>,
     wood: Handle<StandardMaterial>,
     steel: Handle<StandardMaterial>,
     fletch: Handle<StandardMaterial>,
+    /// A bolt's shaft: bright alloy, so it reads against shaded grass.
+    alloy: Handle<StandardMaterial>,
 }
 
 impl FromWorld for ArrowLook {
@@ -88,6 +99,12 @@ impl FromWorld for ArrowLook {
         );
         let head = meshes.add(Cone::new(0.011, 0.06).mesh().resolution(8));
         let vane = meshes.add(Cuboid::new(0.0018, 0.022, 0.11));
+        let bolt_shaft = meshes.add(
+            Cylinder::new(0.0065, BOLT_LENGTH - 0.05)
+                .mesh()
+                .resolution(6),
+        );
+        let bolt_vane = meshes.add(Cuboid::new(0.0018, 0.02, 0.07));
         let mut materials = world.resource_mut::<Assets<StandardMaterial>>();
         let mut add = |colour: Color, metallic: f32, roughness: f32| {
             materials.add(StandardMaterial {
@@ -99,6 +116,7 @@ impl FromWorld for ArrowLook {
         };
         let wood = add(Color::srgb(0.72, 0.58, 0.38), 0.0, 0.6);
         let steel = add(Color::srgb(0.55, 0.56, 0.58), 0.9, 0.35);
+        let alloy = add(Color::srgb(0.70, 0.71, 0.74), 0.5, 0.35);
         let fletch = materials.add(StandardMaterial {
             base_color: Color::srgb(1.0, 0.36, 0.02),
             // Fluorescent, as hunting vanes are, so they are found again:
@@ -111,9 +129,12 @@ impl FromWorld for ArrowLook {
             shaft,
             head,
             vane,
+            bolt_shaft,
+            bolt_vane,
             wood,
             steel,
             fletch,
+            alloy,
         }
     }
 }
@@ -184,15 +205,39 @@ pub fn standing_in_ground(field: &Heightfield, at: Vec3, dir: Vec3) -> Transform
     pose_along(surface + lie * BURIED, lie)
 }
 
-/// One arrow's meshes under a fresh root.
+/// One arrow's meshes under a fresh root — or a bolt's.
 fn spawn_arrow(
     commands: &mut Commands,
     look: &ArrowLook,
     pose: Transform,
     visibility: Visibility,
+    bolt: bool,
 ) -> Entity {
+    let (length, shaft, vane, body, vane_height, vane_out) = if bolt {
+        (
+            BOLT_LENGTH,
+            &look.bolt_shaft,
+            &look.bolt_vane,
+            &look.alloy,
+            0.02,
+            0.016,
+        )
+    } else {
+        (
+            ARROW_LENGTH,
+            &look.shaft,
+            &look.vane,
+            &look.wood,
+            0.022,
+            0.0155,
+        )
+    };
     commands
-        .spawn((pose, visibility, Name::new("Arrow")))
+        .spawn((
+            pose,
+            visibility,
+            Name::new(if bolt { "Bolt" } else { "Arrow" }),
+        ))
         .with_children(|arrow| {
             // A cone stands tip-up on Y; tip it forward onto −Z.
             arrow.spawn((
@@ -202,17 +247,18 @@ fn spawn_arrow(
                     .with_rotation(Quat::from_rotation_x(-FRAC_PI_2)),
             ));
             arrow.spawn((
-                Mesh3d(look.shaft.clone()),
-                MeshMaterial3d(look.wood.clone()),
-                Transform::from_xyz(0.0, 0.0, 0.05 + (ARROW_LENGTH - 0.05) * 0.5)
+                Mesh3d(shaft.clone()),
+                MeshMaterial3d(body.clone()),
+                Transform::from_xyz(0.0, 0.0, 0.05 + (length - 0.05) * 0.5)
                     .with_rotation(Quat::from_rotation_x(FRAC_PI_2)),
             ));
-            for vane in 0..3 {
-                let turn = Quat::from_rotation_z(vane as f32 * TAU / 3.0);
+            for vane_index in 0..3 {
+                let turn = Quat::from_rotation_z(vane_index as f32 * TAU / 3.0);
+                let back = length - vane_height * 3.5;
                 arrow.spawn((
-                    Mesh3d(look.vane.clone()),
+                    Mesh3d(vane.clone()),
                     MeshMaterial3d(look.fletch.clone()),
-                    Transform::from_translation(turn * Vec3::new(0.0, 0.0155, ARROW_LENGTH - 0.08))
+                    Transform::from_translation(turn * Vec3::new(0.0, vane_out, back))
                         .with_rotation(turn),
                 ));
             }
@@ -244,6 +290,7 @@ fn draw_arrows(
 
     for landing in landed.read() {
         let arrow = drawn.remove(&landing.id);
+        let bolt = landing.weapon == Weapon::Crossbow;
         match landing.into {
             Landing::Water => {
                 if let Some(arrow) = arrow {
@@ -262,7 +309,8 @@ fn draw_arrows(
                     }
                     // Landed before it was ever drawn: a shot at the feet.
                     None => {
-                        let arrow = spawn_arrow(&mut commands, &look, pose, Visibility::Inherited);
+                        let arrow =
+                            spawn_arrow(&mut commands, &look, pose, Visibility::Inherited, bolt);
                         commands
                             .entity(arrow)
                             .insert((Stuck::default(), WorldEntity));
@@ -285,9 +333,14 @@ fn draw_arrows(
                     continue;
                 };
                 // In past the hit allowance's margin, which is air, and a
-                // quarter of a metre into the hide.
-                let depth =
-                    (0.25 + species.body_radius * (params.hit_allowance - 1.0).max(0.0)).min(0.5);
+                // quarter of a metre into the hide — a bolt, half an arrow's
+                // length, a tenth, so its vanes still stand out of the hide.
+                let margin = species.body_radius * (params.hit_allowance - 1.0).max(0.0);
+                let depth = if bolt {
+                    (0.1 + margin).min(BOLT_LENGTH * 0.6)
+                } else {
+                    (0.25 + margin).min(0.5)
+                };
                 let world = pose_along(landing.at + landing.dir * depth, landing.dir);
                 // Into the animal's own frame, so it rides along with it.
                 let inverse = body.rotation.inverse();
@@ -297,7 +350,7 @@ fn draw_arrows(
                     rotation: inverse * world.rotation,
                     scale: Vec3::ONE / scale,
                 };
-                let arrow = spawn_arrow(&mut commands, &look, local, Visibility::Inherited);
+                let arrow = spawn_arrow(&mut commands, &look, local, Visibility::Inherited, bolt);
                 commands
                     .entity(arrow)
                     .insert((Stuck::default(), ChildOf(animal)));
@@ -305,7 +358,7 @@ fn draw_arrows(
         }
     }
 
-    for round in in_flight.0.iter().filter(|it| it.weapon == Weapon::Bow) {
+    for round in in_flight.0.iter().filter(|it| it.weapon.flies_visibly()) {
         let pose = pose_along(round.at, round.velocity);
         let shown = if round.travelled >= DRAWN_FROM {
             Visibility::Inherited
@@ -320,7 +373,13 @@ fn draw_arrows(
                 }
             }
             None => {
-                let arrow = spawn_arrow(&mut commands, &look, pose, shown);
+                let arrow = spawn_arrow(
+                    &mut commands,
+                    &look,
+                    pose,
+                    shown,
+                    round.weapon == Weapon::Crossbow,
+                );
                 commands
                     .entity(arrow)
                     .insert((Flying { id: round.id }, WorldEntity));

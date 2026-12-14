@@ -11,12 +11,34 @@
 //! | Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
 //! | Bow (2026-12-14) | 1 arrow, unlimited | 0.3 s | 0.6 of a round | survival |
 //!
+//! and the trophy count opens five more (Andrew, 2026-12-14; see
+//! [`crate::progression`] for when, and DESIGN.md for whose numbers):
+//!
+//! | Gun | Opens at | Holds | Reload | One hit | Heard |
+//! | --- | --- | --- | --- | --- | --- |
+//! | Lever-action rifle | 2 | 4 | 3.5 s | 2 rounds | 300 m |
+//! | Heavy semi-auto | 4 | 5 | 3.5 s | 2 rounds | 450 m |
+//! | .600 Nitro double | 4 | 2 | 6 s | 6 rounds | 750 m |
+//! | Crossbow | 4 | 1 bolt, unlimited | 2 s | 1.2 rounds, 80 m | silent |
+//! | Shotgun | 6 | 5 shells | 4 s | 9 pellets × 0.3, 40 m | 360 m |
+//!
+//! "Heard" is the gunfire rule's 300 m times the gun's [`Gun::report`],
+//! carried on each [`Gunshot`]. The crossbow is the bow's kind: [`Loosed`],
+//! never a [`Gunshot`], and its bolts drawn by [`crate::arrows`]. The
+//! shotgun's pellets are each a round of their own through the same flight
+//! and hit rules ([`pellet_dirs`] spreads them over a cone), each losing
+//! power to its range ([`power_at`]) — so close in a charge drops what a
+//! rifle round only wounds, and a pellet through the skull is still a head
+//! shot. The tranquiliser is upgraded in place by the count, never
+//! replaced: [`crate::progression::Unlocked::gun`] is what every system
+//! builds the hunt's gun from.
+//!
 //! **Every gun fires one round per click**, and a gun reloads by itself only
 //! when it is empty — a double with one barrel left keeps it until the second
 //! is fired or the player presses `R`. The tranquiliser *is* the double
 //! rifle firing darts, without the power. A survival hunter **picks one rifle
 //! before the hunt and keeps it** — there is no switching in the field.
-//! Faster, heavier guns are what the trophy-count armoury will unlock later.
+//! Faster, heavier guns are what the trophy count opens, above.
 //!
 //! **The bow** (Andrew's hub call, 2026-12-14) is the silent survival weapon:
 //! no [`Gunshot`], only [`Loosed`] for the hunter's own ears, so nothing on the
@@ -33,9 +55,10 @@
 //! and bleeds a trail ([`crate::tracking`]). Every rifle shot makes the noise
 //! the gunfire rule is built on.
 //!
-//! There is no lodge to choose a hunt in yet (M5), so `--hunt trophy` and
-//! `--rifle double` choose at launch, the dev panel can change either, and
-//! `Tab` swaps hunt type for development.
+//! There is no switching in the field, so `--hunt trophy` and
+//! `--rifle double|bow|lever|heavy|nitro|crossbow|shotgun` choose at launch
+//! (ignoring the trophy locks the hub keeps), the dev panel can change
+//! either, and `Tab` swaps hunt type for development.
 
 use bevy::prelude::*;
 use bevy::window::{CursorGrabMode, CursorOptions, PrimaryWindow};
@@ -73,7 +96,9 @@ impl HuntType {
 }
 
 /// The survival hunter's weapon, chosen before the hunt. Named for the rifles
-/// it started with; the bow (Andrew, 2026-12-14) is the third choice.
+/// it started with; the bow (Andrew, 2026-12-14) is the third choice, and the
+/// five after it are opened by the lifetime trophy count
+/// ([`crate::progression`]).
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default, Serialize, Deserialize)]
 pub enum Rifle {
     #[default]
@@ -81,18 +106,64 @@ pub enum Rifle {
     Double,
     /// Silent and lethal, survival hunts only. See [`Weapon::Bow`].
     Bow,
+    /// Trophy-unlocked, Andrew 2026-12-14. See [`Weapon::LeverAction`].
+    Lever,
+    /// See [`Weapon::HeavySemiAuto`].
+    HeavySemi,
+    /// See [`Weapon::Nitro`].
+    Nitro,
+    /// See [`Weapon::Crossbow`].
+    Crossbow,
+    /// See [`Weapon::Shotgun`].
+    Shotgun,
 }
 
 impl Rifle {
-    /// Every survival weapon, in the order the hub's armoury lists them.
-    pub const ALL: &[Rifle] = &[Rifle::SemiAuto, Rifle::Double, Rifle::Bow];
+    /// Every survival weapon, in the order the hub's armoury lists them: the
+    /// three every profile has, then the trophy-unlocked ones in the order
+    /// they open.
+    pub const ALL: &[Rifle] = &[
+        Rifle::SemiAuto,
+        Rifle::Double,
+        Rifle::Bow,
+        Rifle::Lever,
+        Rifle::HeavySemi,
+        Rifle::Nitro,
+        Rifle::Crossbow,
+        Rifle::Shotgun,
+    ];
 
     pub fn name(self) -> &'static str {
+        self.weapon().name()
+    }
+
+    /// The gun this choice is on a survival hunt.
+    pub fn weapon(self) -> Weapon {
         match self {
-            Rifle::SemiAuto => "semi-auto rifle",
-            Rifle::Double => "double rifle",
-            Rifle::Bow => "bow",
+            Rifle::SemiAuto => Weapon::SemiAuto,
+            Rifle::Double => Weapon::DoubleRifle,
+            Rifle::Bow => Weapon::Bow,
+            Rifle::Lever => Weapon::LeverAction,
+            Rifle::HeavySemi => Weapon::HeavySemiAuto,
+            Rifle::Nitro => Weapon::Nitro,
+            Rifle::Crossbow => Weapon::Crossbow,
+            Rifle::Shotgun => Weapon::Shotgun,
         }
+    }
+
+    /// `--rifle <name>`: the short names a launch flag uses.
+    pub fn parse(name: &str) -> Option<Rifle> {
+        Some(match name {
+            "semi" | "semi-auto" | "semiauto" => Rifle::SemiAuto,
+            "double" => Rifle::Double,
+            "bow" => Rifle::Bow,
+            "lever" | "lever-action" => Rifle::Lever,
+            "heavy" | "heavy-semi" => Rifle::HeavySemi,
+            "nitro" | "600" => Rifle::Nitro,
+            "crossbow" => Rifle::Crossbow,
+            "shotgun" => Rifle::Shotgun,
+            _ => return None,
+        })
     }
 }
 
@@ -105,15 +176,51 @@ pub enum Weapon {
     /// **silent and lethal**, survival hunts only. Each arrow is weak — see
     /// [`WeaponParams::bow_power`] — and flies visibly ([`crate::arrows`]).
     Bow,
+    /// Two trophies (Andrew, 2026-12-14): four rounds in a tube under the
+    /// barrel, twice a round each, quick to work.
+    LeverAction,
+    /// Four trophies: five rounds in a box, twice a round each, and a louder
+    /// report than the rifles' — [`WeaponParams::heavy_report`].
+    HeavySemiAuto,
+    /// Four trophies: a .600 Nitro Express double. Two barrels at six times a
+    /// round, a slow reload and an enormous report.
+    Nitro,
+    /// Four trophies: silent like the bow — [`Loosed`], never a [`Gunshot`]
+    /// — a bolt at 1.2× a round, 80 m, two seconds to span it again. Its
+    /// bolts fly visibly and drop, drawn by [`crate::arrows`].
+    Crossbow,
+    /// Six trophies (Andrew chose the gun, the count is mine): a cone of
+    /// weak pellets, each its own round, falling off in power to a short
+    /// range. Loud.
+    Shotgun,
 }
 
 impl Weapon {
+    /// Every weapon there is, survival and trophy: what the viewmodel builds
+    /// a model for.
+    pub const ALL: [Weapon; 9] = [
+        Weapon::SemiAuto,
+        Weapon::DoubleRifle,
+        Weapon::Tranquiliser,
+        Weapon::Bow,
+        Weapon::LeverAction,
+        Weapon::HeavySemiAuto,
+        Weapon::Nitro,
+        Weapon::Crossbow,
+        Weapon::Shotgun,
+    ];
+
     pub fn name(self) -> &'static str {
         match self {
             Weapon::SemiAuto => "semi-auto rifle",
             Weapon::DoubleRifle => "double rifle",
             Weapon::Tranquiliser => "tranquiliser",
             Weapon::Bow => "bow",
+            Weapon::LeverAction => "lever-action rifle",
+            Weapon::HeavySemiAuto => "heavy semi-auto",
+            Weapon::Nitro => ".600 Nitro double",
+            Weapon::Crossbow => "crossbow",
+            Weapon::Shotgun => "shotgun",
         }
     }
 
@@ -122,10 +229,17 @@ impl Weapon {
     }
 
     /// Whether firing it makes the report the gunfire rule hears — a
-    /// [`Gunshot`]. The rifles do; the tranquiliser and the bow are silent,
-    /// which is the whole of the bow's trade against the rifles.
+    /// [`Gunshot`]. The guns do; the tranquiliser, the bow and the crossbow
+    /// are silent, which is the whole of the bows' trade against the guns.
     pub fn is_loud(self) -> bool {
-        matches!(self, Weapon::SemiAuto | Weapon::DoubleRifle)
+        !matches!(self, Weapon::Tranquiliser | Weapon::Bow | Weapon::Crossbow)
+    }
+
+    /// Whether its rounds are drawn in the air and where they land — the
+    /// bow's arrows and the crossbow's bolts ([`crate::arrows`]). These are
+    /// also the ones that are *spent* past their range rather than gone.
+    pub fn flies_visibly(self) -> bool {
+        matches!(self, Weapon::Bow | Weapon::Crossbow)
     }
 }
 
@@ -142,6 +256,27 @@ pub struct Gun {
     pub speed: f32,
     /// The distance the sight is zeroed at, metres.
     pub zero: f32,
+    /// How many rounds one shot sends: one, but for the shotgun's pellets.
+    pub pellets: u32,
+    /// The half-angle of the cone the pellets fill, radians.
+    pub spread: f32,
+    /// The share of a round's power it has lost by the end of its range,
+    /// falling off in a straight line: the shotgun's pellets. Zero for the
+    /// rest — a rifle round does what it does at any range it reaches.
+    pub falloff: f32,
+    /// How far the report carries, as a multiple of the gunfire rule's
+    /// radius ([`crate::creatures::behaviour::BehaviourParams::gunfire_radius`]).
+    /// One for the rifles; nothing hears a silent weapon at all.
+    pub report: f32,
+}
+
+/// What one round of `power` does at `distance`, in rounds: its power, less
+/// the share `falloff` of it lost by the end of its `range`, in a straight
+/// line. Only the shotgun's pellets fall off; for every other gun this is
+/// its power.
+pub fn power_at(power: f32, falloff: f32, range: f32, distance: f32) -> f32 {
+    let through = (distance / range.max(1.0)).clamp(0.0, 1.0);
+    power * (1.0 - falloff.clamp(0.0, 1.0) * through)
 }
 
 /// This session's hunt and the gun it is carrying. Not saved: it is chosen per
@@ -159,13 +294,13 @@ pub struct Hunt {
 }
 
 impl Hunt {
-    /// The one gun this hunt carries.
+    /// The one gun this hunt carries. A trophy hunt carries the tranquiliser
+    /// whatever was chosen for survival, so no trophy count can ever put a
+    /// lethal weapon in a trophy hunter's hands.
     pub fn weapon(&self) -> Weapon {
-        match (self.kind, self.rifle) {
-            (HuntType::Trophy, _) => Weapon::Tranquiliser,
-            (HuntType::Survival, Rifle::SemiAuto) => Weapon::SemiAuto,
-            (HuntType::Survival, Rifle::Double) => Weapon::DoubleRifle,
-            (HuntType::Survival, Rifle::Bow) => Weapon::Bow,
+        match self.kind {
+            HuntType::Trophy => Weapon::Tranquiliser,
+            HuntType::Survival => self.rifle.weapon(),
         }
     }
 
@@ -312,6 +447,87 @@ pub struct WeaponParams {
     /// How fast a spent arrow loses its speed, per second, so it noses over
     /// and falls a few metres past its range rather than flying on.
     pub spent_arrow_drag: f32,
+
+    // --- Trophy-unlocked weapons (Andrew, 2026-12-14) ---
+    //
+    // Each opens at a lifetime count of named-quarry trophies
+    // (`crate::progression`). The counts and the headline numbers are
+    // Andrew's; the rest are mine, recorded in DESIGN.md. The rifles share
+    // `rifle_range`, `rifle_speed` and `rifle_zero`.
+    /// The lever-action: "4 rounds, heavy (2× a round), quick to cycle".
+    pub lever_unlock: u32,
+    pub lever_magazine: u32,
+    /// Four cartridges pushed into the tube one at a time.
+    pub lever_reload_seconds: f32,
+    /// Quick to work, but a lever is not a gas action: slower than the
+    /// semi-auto's 0.15 s and faster than a bolt.
+    pub lever_interval: f32,
+    pub lever_power: f32,
+    /// The heavy semi-auto: "5 rounds, 2× a round, louder".
+    pub heavy_unlock: u32,
+    pub heavy_magazine: u32,
+    pub heavy_reload_seconds: f32,
+    pub heavy_interval: f32,
+    pub heavy_power: f32,
+    /// Its report, as a multiple of the gunfire rule's 300 m: 1.5 is heard
+    /// 450 m off.
+    pub heavy_report: f32,
+    /// The .600 Nitro double: "2 barrels, 6× a round, slow reload, an
+    /// enormous report".
+    pub nitro_unlock: u32,
+    pub nitro_magazine: u32,
+    pub nitro_reload_seconds: f32,
+    pub nitro_interval: f32,
+    pub nitro_power: f32,
+    /// 2.5 × 300 m: everything within 750 m hears it.
+    pub nitro_report: f32,
+    /// The crossbow: "silent like the bow, 1.2× a round, 80 m, 2 s reload".
+    /// One bolt at a time and no end to them, like the bow's arrows.
+    pub crossbow_unlock: u32,
+    pub crossbow_reload_seconds: f32,
+    pub crossbow_power: f32,
+    pub crossbow_range: f32,
+    /// A hunting crossbow throws a bolt at 90–120 m/s. At 95 from a 30 m
+    /// sight a bolt is two metres low at 80 m: faster and flatter than an
+    /// arrow, and still a weapon that is held over.
+    pub bolt_speed: f32,
+    pub bolt_zero: f32,
+    /// The shotgun: "short range, a spread of pellets". Six trophies is mine.
+    pub shotgun_unlock: u32,
+    pub shotgun_magazine: u32,
+    pub shotgun_reload_seconds: f32,
+    /// A pump: a shell a click, but the slide has to be worked between.
+    pub shotgun_interval: f32,
+    /// Pellets a shot, each a round of its own through the same flight and
+    /// hit rules as any other — so a pellet through the skull is a head shot.
+    pub shotgun_pellets: u32,
+    /// What one pellet does in the body at the muzzle, in rounds.
+    pub pellet_power: f32,
+    /// The half-angle of the cone, degrees: at 2°, a metre and a half across
+    /// at 20 m, so most of a charge finds a big animal there and few at 40.
+    pub shotgun_spread_degrees: f32,
+    pub shotgun_range: f32,
+    /// The share of a pellet's power it has lost at the end of its range.
+    pub shotgun_falloff: f32,
+    pub shotgun_speed: f32,
+    pub shotgun_zero: f32,
+    pub shotgun_report: f32,
+    /// The dust each pellet of a miss throws, as a share of a round's
+    /// [`Self::puff_size`]: nine small puffs make a charge's pattern.
+    pub pellet_puff_share: f32,
+
+    // --- Tranquiliser upgrades (Andrew, 2026-12-14) ---
+    //
+    // Upgrades to the one gun a trophy hunt carries, not guns to switch
+    // between: a trophy hunter still carries no lethal weapon.
+    /// "A longer-range dart rifle": a faster dart that carries further.
+    pub long_dart_unlock: u32,
+    pub long_dart_speed: f32,
+    pub long_dart_range: f32,
+    pub long_dart_zero: f32,
+    /// "Then faster-acting darts": a shorter onset.
+    pub fast_dart_unlock: u32,
+    pub fast_dart_onset_seconds: f32,
 }
 
 impl Default for WeaponParams {
@@ -359,30 +575,86 @@ impl Default for WeaponParams {
             arrows_in_the_ground: 40,
             arrows_in_an_animal: 8,
             spent_arrow_drag: 5.0,
+            lever_unlock: 2,
+            lever_magazine: 4,
+            lever_reload_seconds: 3.5,
+            lever_interval: 0.35,
+            lever_power: 2.0,
+            heavy_unlock: 4,
+            heavy_magazine: 5,
+            heavy_reload_seconds: 3.5,
+            heavy_interval: 0.25,
+            heavy_power: 2.0,
+            heavy_report: 1.5,
+            nitro_unlock: 4,
+            nitro_magazine: 2,
+            nitro_reload_seconds: 6.0,
+            nitro_interval: 0.4,
+            nitro_power: 6.0,
+            nitro_report: 2.5,
+            crossbow_unlock: 4,
+            crossbow_reload_seconds: 2.0,
+            crossbow_power: 1.2,
+            crossbow_range: 80.0,
+            bolt_speed: 95.0,
+            bolt_zero: 30.0,
+            shotgun_unlock: 6,
+            shotgun_magazine: 5,
+            shotgun_reload_seconds: 4.0,
+            shotgun_interval: 0.7,
+            shotgun_pellets: 9,
+            pellet_power: 0.3,
+            shotgun_spread_degrees: 2.0,
+            shotgun_range: 40.0,
+            shotgun_falloff: 0.6,
+            shotgun_speed: 400.0,
+            shotgun_zero: 25.0,
+            shotgun_report: 1.2,
+            pellet_puff_share: 0.35,
+            long_dart_unlock: 5,
+            long_dart_speed: 170.0,
+            long_dart_range: 170.0,
+            long_dart_zero: 40.0,
+            fast_dart_unlock: 8,
+            fast_dart_onset_seconds: 2.0,
         }
     }
 }
 
 impl WeaponParams {
+    /// The gun as built, before any trophy upgrade: the tranquiliser here is
+    /// the one a new profile carries. What a hunt actually fires is
+    /// [`crate::progression::Unlocked::gun`], which applies the dart
+    /// upgrades the profile has earned.
     pub fn gun(&self, weapon: Weapon) -> Gun {
+        // Every gun is one round a shot, at full power to its range, heard
+        // as far as the rifles are — unless it says otherwise below.
+        let base = Gun {
+            magazine: 1,
+            reload_seconds: 1.0,
+            interval: 0.0,
+            power: 1.0,
+            range: self.rifle_range,
+            speed: self.rifle_speed,
+            zero: self.rifle_zero,
+            pellets: 1,
+            spread: 0.0,
+            falloff: 0.0,
+            report: if weapon.is_loud() { 1.0 } else { 0.0 },
+        };
         match weapon {
             Weapon::SemiAuto => Gun {
                 magazine: self.semi_magazine.max(1),
                 reload_seconds: self.semi_reload_seconds,
                 interval: self.semi_interval,
-                power: 1.0,
-                range: self.rifle_range,
-                speed: self.rifle_speed,
-                zero: self.rifle_zero,
+                ..base
             },
             Weapon::DoubleRifle => Gun {
                 magazine: self.double_magazine.max(1),
                 reload_seconds: self.double_reload_seconds,
                 interval: self.double_interval,
                 power: self.double_power,
-                range: self.rifle_range,
-                speed: self.rifle_speed,
-                zero: self.rifle_zero,
+                ..base
             },
             Weapon::Tranquiliser => Gun {
                 magazine: self.dart_magazine.max(1),
@@ -392,6 +664,7 @@ impl WeaponParams {
                 range: self.dart_range,
                 speed: self.dart_speed,
                 zero: self.dart_zero,
+                ..base
             },
             // One arrow on the string at a time, and another on it the
             // moment the last is gone: a magazine of one that refills itself,
@@ -404,6 +677,55 @@ impl WeaponParams {
                 range: self.bow_range,
                 speed: self.arrow_speed,
                 zero: self.arrow_zero,
+                ..base
+            },
+            Weapon::LeverAction => Gun {
+                magazine: self.lever_magazine.max(1),
+                reload_seconds: self.lever_reload_seconds,
+                interval: self.lever_interval,
+                power: self.lever_power,
+                ..base
+            },
+            Weapon::HeavySemiAuto => Gun {
+                magazine: self.heavy_magazine.max(1),
+                reload_seconds: self.heavy_reload_seconds,
+                interval: self.heavy_interval,
+                power: self.heavy_power,
+                report: self.heavy_report.max(0.0),
+                ..base
+            },
+            Weapon::Nitro => Gun {
+                magazine: self.nitro_magazine.max(1),
+                reload_seconds: self.nitro_reload_seconds,
+                interval: self.nitro_interval,
+                power: self.nitro_power,
+                report: self.nitro_report.max(0.0),
+                ..base
+            },
+            // The bow's pattern: one bolt spanned at a time, the next ready
+            // once the string is cocked again.
+            Weapon::Crossbow => Gun {
+                magazine: 1,
+                reload_seconds: self.crossbow_reload_seconds,
+                interval: self.crossbow_reload_seconds,
+                power: self.crossbow_power,
+                range: self.crossbow_range,
+                speed: self.bolt_speed,
+                zero: self.bolt_zero,
+                ..base
+            },
+            Weapon::Shotgun => Gun {
+                magazine: self.shotgun_magazine.max(1),
+                reload_seconds: self.shotgun_reload_seconds,
+                interval: self.shotgun_interval,
+                power: self.pellet_power,
+                range: self.shotgun_range,
+                speed: self.shotgun_speed,
+                zero: self.shotgun_zero,
+                pellets: self.shotgun_pellets.max(1),
+                spread: self.shotgun_spread_degrees.max(0.0).to_radians(),
+                falloff: self.shotgun_falloff,
+                report: self.shotgun_report.max(0.0),
             },
         }
     }
@@ -479,11 +801,14 @@ pub struct Fire {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Gunshot {
     pub at: Vec3,
+    /// How far it carries, as a multiple of the gunfire rule's radius: the
+    /// gun's [`Gun::report`]. One for the rifles, 2.5 for the .600 Nitro.
+    pub loudness: f32,
 }
 
-/// An arrow left the bow. **Nothing on the island hears it** — no
+/// An arrow or a bolt left the bow. **Nothing on the island hears it** — no
 /// creature system reads this; it is the hunter's own twang, for the audio,
-/// and a count for `--bow-test`. The bow's silence is that this is not a
+/// and a count for `--bow-test`. The bows' silence is that this is not a
 /// [`Gunshot`].
 #[derive(Message, Clone, Copy, Debug)]
 pub struct Loosed;
@@ -506,6 +831,8 @@ pub enum Landing {
 #[derive(Message, Clone, Copy, Debug)]
 pub struct ArrowLanded {
     pub id: u32,
+    /// The bow's arrow or the crossbow's bolt: which is drawn where it lies.
+    pub weapon: Weapon,
     pub at: Vec3,
     /// Its direction of travel at the end, unit length.
     pub dir: Vec3,
@@ -707,23 +1034,25 @@ impl Plugin for WeaponsPlugin {
             } else {
                 HuntType::Survival
             },
-            rifle: if flag("--rifle", "double") {
-                Rifle::Double
-            } else if flag("--rifle", "bow") {
-                Rifle::Bow
-            } else {
-                Rifle::SemiAuto
-            },
+            // `--rifle double|bow|lever|heavy|nitro|crossbow|shotgun`: a dev
+            // choice, so it ignores the trophy locks the hub keeps.
+            rifle: args
+                .windows(2)
+                .find(|pair| pair[0] == "--rifle")
+                .and_then(|pair| Rifle::parse(&pair[1]))
+                .unwrap_or_default(),
             any_animal: flag("--hunt", "any"),
         })
         .init_resource::<WeaponParams>()
         .init_resource::<Armoury>()
         .init_resource::<InFlight>()
+        .init_resource::<crate::progression::Unlocked>()
         .add_message::<Fire>()
         .add_message::<Gunshot>()
         .add_message::<Loosed>()
         .add_message::<ArrowLanded>()
         .add_plugins(crate::arrows::ArrowsPlugin)
+        .add_plugins(crate::progression::ProgressionPlugin)
         // After the senses, so "had it seen the hunter when the dart landed"
         // reads this frame; before the animals decide, so they hear the shot
         // the frame it is fired.
@@ -760,6 +1089,7 @@ fn pull_trigger(
     focus: Res<UiFocus>,
     mut hunt: ResMut<Hunt>,
     params: Res<WeaponParams>,
+    unlocked: Res<crate::progression::Unlocked>,
     mut armoury: ResMut<Armoury>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     player: Single<(&Transform, &Player)>,
@@ -781,7 +1111,7 @@ fn pull_trigger(
     {
         return;
     }
-    let gun = params.gun(hunt.weapon());
+    let gun = unlocked.gun(&params, hunt.weapon());
     if !focus.keyboard
         && keys.just_pressed(KeyCode::KeyR)
         && armoury.rounds < gun.magazine
@@ -812,6 +1142,8 @@ pub struct Round {
     pub velocity: Vec3,
     pub travelled: f32,
     pub range: f32,
+    /// The share of its power gone by the end of its range: [`Gun::falloff`].
+    pub falloff: f32,
 }
 
 /// Everything in the air.
@@ -845,19 +1177,42 @@ pub fn holdover(gun: Gun, gravity: f32, distance: f32) -> f32 {
     0.5 * gravity * t * t - rise * distance
 }
 
+/// Where each of a shotgun's `pellets` goes, aimed along `aim`: spread over a
+/// cone of half-angle `spread`, evenly by area — the square root keeps them
+/// from bunching at the centre — and the same pattern for the same `seed`.
+/// One pellet, or no spread, is the aim itself.
+pub fn pellet_dirs(aim: Vec3, pellets: u32, spread: f32, seed: u32) -> Vec<Vec3> {
+    let aim = aim.normalize_or(Vec3::NEG_Z);
+    if pellets <= 1 || spread <= 0.0 {
+        return vec![aim; pellets.max(1) as usize];
+    }
+    let right = aim.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = right.cross(aim);
+    (0..pellets)
+        .map(|pellet| {
+            let off = spread.min(1.2) * unit(hash3(seed, pellet, 0x5407)).sqrt();
+            let around = std::f32::consts::TAU * unit(hash3(seed, pellet, 0x5408));
+            (aim + (right * around.cos() + up * around.sin()) * off.tan()).normalize()
+        })
+        .collect()
+}
+
 /// Every trigger pull this frame: is the gun ready, and if so a round leaves
-/// the barrel — and, from a rifle, the noise the gunfire rule hears, hit or
-/// miss. A bow makes no such noise: only the hunter hears it go
+/// the barrel — a charge of pellets, from the shotgun — and, from a gun, the
+/// noise the gunfire rule hears, hit or miss, as loud as that gun's report.
+/// A bow or a crossbow makes no such noise: only the hunter hears it go
 /// ([`Loosed`]). Where it lands is [`fly_rounds`].
 #[expect(
     clippy::too_many_arguments,
-    reason = "a shot reads the hunt, the gun and the armoury, and tells the \
-              flight, the island (a rifle) or only the hunter (a bow)"
+    reason = "a shot reads the hunt, the gun, what the trophies have opened and \
+              the armoury, and tells the flight, the island (a gun) or only the \
+              hunter (a bow)"
 )]
 fn fire_rounds(
     time: Res<Time>,
     hunt: Res<Hunt>,
     params: Res<WeaponParams>,
+    unlocked: Res<crate::progression::Unlocked>,
     mut armoury: ResMut<Armoury>,
     mut in_flight: ResMut<InFlight>,
     mut fired: MessageReader<Fire>,
@@ -867,7 +1222,7 @@ fn fire_rounds(
 ) {
     let dt = time.delta_secs();
     let weapon = hunt.weapon();
-    let gun = params.gun(weapon);
+    let gun = unlocked.gun(&params, weapon);
     armoury.tick(weapon, gun, dt);
     if let Some((_, age)) = &mut armoury.last_result {
         *age += dt;
@@ -877,24 +1232,30 @@ fn fire_rounds(
         if !armoury.fire(gun) {
             continue;
         }
-        // The noise is the shot, hit or miss — that is the rule. A dart and
-        // an arrow make none.
+        // The noise is the shot, hit or miss — that is the rule. A dart, an
+        // arrow and a bolt make none.
         if weapon.is_loud() {
-            gunshots.write(Gunshot { at: shot.from });
-        } else if weapon == Weapon::Bow {
+            gunshots.write(Gunshot {
+                at: shot.from,
+                loudness: gun.report,
+            });
+        } else if weapon.flies_visibly() {
             loosed.write(Loosed);
         }
-        *next_id = next_id.wrapping_add(1);
-        in_flight.0.push(Round {
-            id: *next_id,
-            weapon,
-            power: gun.power,
-            from: shot.from,
-            at: shot.from,
-            velocity: launch(shot.dir, gun.speed, gun.zero, params.gravity),
-            travelled: 0.0,
-            range: gun.range,
-        });
+        for dir in pellet_dirs(shot.dir, gun.pellets, gun.spread, next_id.wrapping_add(1)) {
+            *next_id = next_id.wrapping_add(1);
+            in_flight.0.push(Round {
+                id: *next_id,
+                weapon,
+                power: gun.power,
+                from: shot.from,
+                at: shot.from,
+                velocity: launch(dir, gun.speed, gun.zero, params.gravity),
+                travelled: 0.0,
+                range: gun.range,
+                falloff: gun.falloff,
+            });
+        }
     }
 }
 
@@ -935,9 +1296,11 @@ fn fly_rounds(
     mut struck: MessageWriter<crate::impact::Struck>,
     compounds: Res<crate::world::compound::Compounds>,
     mut landed: MessageWriter<ArrowLanded>,
+    unlocked: Res<crate::progression::Unlocked>,
 ) {
     let dt = time.delta_secs();
     let gravity = Vec3::NEG_Y * params.gravity;
+    let onset = unlocked.dart_onset(&params);
 
     for mut round in std::mem::take(&mut in_flight.0) {
         // This frame's stretch of the arc, as a straight segment: at 800 m/s
@@ -955,13 +1318,19 @@ fn fly_rounds(
         // first. Rounds do not go through a palisade.
         let ground =
             terrain_stops(&field, start, dir, length).min(compounds.ray_stops(start, dir, length));
-        let arrow = round.weapon == Weapon::Bow;
+        let arrow = round.weapon.flies_visibly();
+        let pellet = round.weapon == Weapon::Shotgun;
 
         // The nearest animal the segment passes through before the ground,
-        // and where on it the round went in. See `Region::of`.
+        // and where on it the round went in. See `Region::of`. One already
+        // dead this frame — a charge's first pellets felled it — is a body
+        // being taken down, not a target.
         let hit = animals
             .iter()
-            .filter_map(|(entity, transform, creature, species, ..)| {
+            .filter_map(|(entity, transform, creature, species, health, ..)| {
+                if !health.alive() {
+                    return None;
+                }
                 let entries = body_capsules(
                     transform.translation,
                     creature.heading,
@@ -1004,17 +1373,25 @@ fn fly_rounds(
                 // Where it struck is what the hunter needs to see, to hold
                 // differently next time. A round that ran out of range in
                 // the air has nowhere to show. An arrow throws a smaller puff:
-                // the arrow left standing is most of its mark.
+                // the arrow left standing is most of its mark. A pellet's is
+                // one of a charge's worth, so each is smaller still.
                 if into_ground {
                     missed.write(crate::impact::Missed {
                         at: stopped,
                         from: round.from,
-                        size: if arrow { params.arrow_puff_share } else { 1.0 },
+                        size: if arrow {
+                            params.arrow_puff_share
+                        } else if pellet {
+                            params.pellet_puff_share
+                        } else {
+                            1.0
+                        },
                     });
                 }
                 if arrow {
                     landed.write(ArrowLanded {
                         id: round.id,
+                        weapon: round.weapon,
                         at: stopped,
                         dir,
                         into: match (into_ground, into_water) {
@@ -1024,7 +1401,15 @@ fn fly_rounds(
                         },
                     });
                 }
-                armoury.last_result = Some(("missed".into(), 0.0));
+                // The pellets of a charge that hit said so; the ones that
+                // missed beside them do not talk over it.
+                let hit_just_now = armoury
+                    .last_result
+                    .as_ref()
+                    .is_some_and(|(text, age)| text != "missed" && *age < 0.5);
+                if !(pellet && hit_just_now) {
+                    armoury.last_result = Some(("missed".into(), 0.0));
+                }
             } else {
                 in_flight.0.push(round);
             }
@@ -1039,17 +1424,29 @@ fn fly_rounds(
         if arrow {
             landed.write(ArrowLanded {
                 id: round.id,
+                weapon: round.weapon,
                 at: start + dir * along,
                 dir,
                 into: Landing::Animal(entity),
             });
         }
 
+        // What it still carries this far out: all of it, but for a pellet.
+        let power = power_at(round.power, round.falloff, round.range, distance);
+
         match round.weapon {
             // An arrow wounds as a rifle round does, only weaker: the same
             // regions, the same blood, the same run — and the head is still
-            // the head. What it does not do is tell the island.
-            Weapon::SemiAuto | Weapon::DoubleRifle | Weapon::Bow => {
+            // the head. What it does not do is tell the island. So does a
+            // bolt, and so does each pellet of a charge.
+            Weapon::SemiAuto
+            | Weapon::DoubleRifle
+            | Weapon::Bow
+            | Weapon::LeverAction
+            | Weapon::HeavySemiAuto
+            | Weapon::Nitro
+            | Weapon::Crossbow
+            | Weapon::Shotgun => {
                 // Seen and heard: a puff of blood where it went in, and the
                 // thump that comes back from a hit (`impact`, `audio`).
                 struck.write(crate::impact::Struck {
@@ -1064,9 +1461,9 @@ fn fly_rounds(
                 // a share of a round: the bad shot.
                 match region {
                     Region::Head => health.current = 0.0,
-                    Region::Body => health.current -= LETHAL_ROUND * round.power,
+                    Region::Body => health.current -= LETHAL_ROUND * power,
                     Region::Leg | Region::Tail => {
-                        health.current -= LETHAL_ROUND * round.power * params.limb_share.max(0.0)
+                        health.current -= LETHAL_ROUND * power * params.limb_share.max(0.0)
                     }
                 }
                 behaviour.wounded_for = behaviour_params.wounded_seconds;
@@ -1104,7 +1501,7 @@ fn fly_rounds(
                             ..default()
                         });
                     }
-                    let left = (health.current / (LETHAL_ROUND * round.power.max(0.01))).ceil();
+                    let left = (health.current / (LETHAL_ROUND * power.max(0.01))).ceil();
                     let text = format!(
                         "HIT {} in the {} at {distance:.0} m — bleeding, {left:.0} more to drop \
                          it{}",
@@ -1152,7 +1549,7 @@ fn fly_rounds(
                 // shooting well. A dart into an animal whose onset has already
                 // run out (one dart, not enough) starts a fresh one.
                 if behaviour.dart_onset_left <= 0.0 {
-                    behaviour.dart_onset_left = params.dart_onset_seconds;
+                    behaviour.dart_onset_left = onset;
                 }
                 let needed = darts_needed(species.total_length());
                 // DESIGN.md: "anything not dangerous flees scores of metres";
@@ -1160,7 +1557,7 @@ fn fly_rounds(
                 // seen the hunter before the dart landed".
                 let seen = senses.sees;
                 if species.temperament == Temperament::Dangerous && seen {
-                    behaviour.provoked_for = params.dart_onset_seconds;
+                    behaviour.provoked_for = onset;
                 } else {
                     let roll = unit(hash3(behaviour.id, behaviour.darts, 0xDA27));
                     behaviour.errand = Some(bolt(
@@ -1297,7 +1694,7 @@ mod tests {
     /// and the bow too: it is lethal, and survival only (Andrew, 2026-12-14).
     #[test]
     fn a_trophy_hunt_carries_no_lethal_weapon() {
-        assert_eq!(Rifle::ALL.len(), 3);
+        assert_eq!(Rifle::ALL.len(), 8);
         for &rifle in Rifle::ALL {
             for any_animal in [false, true] {
                 let trophy = Hunt {
@@ -1328,9 +1725,178 @@ mod tests {
         assert_eq!(bow.weapon(), Weapon::Bow);
         assert!(Weapon::Bow.is_lethal());
         assert_eq!(Rifle::Bow.name(), Weapon::Bow.name());
-        // Loud is the rifles and only the rifles.
-        assert!(Weapon::SemiAuto.is_loud() && Weapon::DoubleRifle.is_loud());
-        assert!(!Weapon::Bow.is_loud() && !Weapon::Tranquiliser.is_loud());
+        // Loud is the guns and only the guns: the bows and the dart are not.
+        for weapon in Weapon::ALL {
+            let silent = matches!(
+                weapon,
+                Weapon::Bow | Weapon::Crossbow | Weapon::Tranquiliser
+            );
+            assert_eq!(weapon.is_loud(), !silent, "{weapon:?}");
+            assert_eq!(
+                weapon.is_lethal(),
+                weapon != Weapon::Tranquiliser,
+                "{weapon:?}"
+            );
+        }
+        // Every survival choice is its own lethal weapon, named alike.
+        for &rifle in Rifle::ALL {
+            let hunt = Hunt {
+                kind: HuntType::Survival,
+                rifle,
+                ..default()
+            };
+            assert_eq!(hunt.weapon(), rifle.weapon());
+            assert!(hunt.weapon().is_lethal());
+            assert_eq!(rifle.name(), hunt.weapon().name());
+        }
+    }
+
+    /// `--rifle` takes a short name for every survival weapon.
+    #[test]
+    fn every_rifle_has_a_launch_flag() {
+        for (name, rifle) in [
+            ("semi", Rifle::SemiAuto),
+            ("double", Rifle::Double),
+            ("bow", Rifle::Bow),
+            ("lever", Rifle::Lever),
+            ("heavy", Rifle::HeavySemi),
+            ("nitro", Rifle::Nitro),
+            ("crossbow", Rifle::Crossbow),
+            ("shotgun", Rifle::Shotgun),
+        ] {
+            assert_eq!(Rifle::parse(name), Some(rifle), "{name}");
+        }
+        assert_eq!(Rifle::parse("bazooka"), None);
+    }
+
+    /// Andrew's numbers for the trophy-unlocked guns, 2026-12-14: the
+    /// lever-action holds four, the heavy semi-auto five, both at twice a
+    /// round; the .600 Nitro two at six times a round, slow to reload and
+    /// heard furthest of anything; the crossbow 1.2 of a round to 80 m in
+    /// silence, two seconds to span.
+    #[test]
+    fn the_unlocked_guns_have_andrews_numbers() {
+        let params = WeaponParams::default();
+        let lever = params.gun(Weapon::LeverAction);
+        assert_eq!((lever.magazine, lever.power), (4, 2.0));
+        assert!(lever.interval < params.gun(Weapon::DoubleRifle).interval * 2.0);
+        let heavy = params.gun(Weapon::HeavySemiAuto);
+        assert_eq!((heavy.magazine, heavy.power), (5, 2.0));
+        let rifle = params.gun(Weapon::SemiAuto);
+        assert!(heavy.report > rifle.report, "louder than the rifles");
+        let nitro = params.gun(Weapon::Nitro);
+        assert_eq!((nitro.magazine, nitro.power), (2, 6.0));
+        assert!(nitro.reload_seconds > params.gun(Weapon::DoubleRifle).reload_seconds);
+        for weapon in Weapon::ALL {
+            if weapon != Weapon::Nitro {
+                assert!(
+                    nitro.report > params.gun(weapon).report,
+                    "the Nitro is louder than the {weapon:?}"
+                );
+            }
+        }
+        let crossbow = params.gun(Weapon::Crossbow);
+        assert_eq!((crossbow.magazine, crossbow.power), (1, 1.2));
+        assert_eq!((crossbow.range, crossbow.reload_seconds), (80.0, 2.0));
+        assert_eq!(crossbow.report, 0.0);
+        // Its bolt drops: true at its sight, well over a metre low at 80 m.
+        let (at_zero, _) = height_at(crossbow, params.gravity, crossbow.zero);
+        assert!(at_zero.abs() < 0.03);
+        let (at_80, _) = height_at(crossbow, params.gravity, 80.0);
+        assert!(at_80 < -1.5, "a bolt only {at_80:.2} m low at 80 m");
+        // The shotgun: a charge of weak pellets, a short range, loud.
+        let shotgun = params.gun(Weapon::Shotgun);
+        assert!(shotgun.pellets >= 6 && shotgun.spread > 0.0);
+        assert!(shotgun.power < rifle.power * 0.5, "each pellet is weak");
+        assert!(shotgun.range <= 50.0);
+        assert!(shotgun.report >= rifle.report);
+        for weapon in Weapon::ALL {
+            if weapon != Weapon::Shotgun {
+                assert_eq!(params.gun(weapon).pellets, 1, "{weapon:?}");
+            }
+        }
+    }
+
+    /// A pellet loses power with distance, to its range; nothing else does.
+    #[test]
+    fn a_pellet_falls_off_and_a_rifle_round_does_not() {
+        let params = WeaponParams::default();
+        let shotgun = params.gun(Weapon::Shotgun);
+        let at = |gun: Gun, distance| power_at(gun.power, gun.falloff, gun.range, distance);
+        assert_eq!(at(shotgun, 0.0), shotgun.power);
+        assert!(at(shotgun, 20.0) < at(shotgun, 5.0));
+        assert!(
+            (at(shotgun, shotgun.range) - shotgun.power * (1.0 - params.shotgun_falloff)).abs()
+                < 1e-5
+        );
+        let rifle = params.gun(Weapon::SemiAuto);
+        assert_eq!(at(rifle, 390.0), rifle.power);
+    }
+
+    /// A charge fills its cone and no more: every pellet within the
+    /// half-angle of the aim, spread across it rather than stacked, the same
+    /// charge for the same seed and a different one for the next.
+    #[test]
+    fn a_shotgun_charge_fills_a_cone() {
+        let params = WeaponParams::default();
+        let gun = params.gun(Weapon::Shotgun);
+        let aim = Vec3::new(0.3, -0.1, -1.0).normalize();
+        let charge = pellet_dirs(aim, gun.pellets, gun.spread, 7);
+        assert_eq!(charge.len(), gun.pellets as usize);
+        let off: Vec<f32> = charge.iter().map(|dir| dir.angle_between(aim)).collect();
+        assert!(off.iter().all(|it| *it <= gun.spread + 1e-4), "{off:?}");
+        assert!(
+            off.iter().copied().fold(0.0, f32::max) > gun.spread * 0.5,
+            "spread out: {off:?}"
+        );
+        let mut seen = charge.clone();
+        seen.dedup_by(|a, b| a.distance(*b) < 1e-5);
+        assert_eq!(seen.len(), charge.len(), "no two pellets together");
+        assert_eq!(pellet_dirs(aim, gun.pellets, gun.spread, 7), charge);
+        assert_ne!(pellet_dirs(aim, gun.pellets, gun.spread, 8), charge);
+        assert_eq!(pellet_dirs(aim, 1, gun.spread, 7), vec![aim]);
+    }
+
+    /// The gunfire rule hears a gun as far as its report carries: a
+    /// herbivore 600 m off ignores a rifle and runs from the .600 Nitro.
+    #[test]
+    fn the_nitro_is_heard_where_a_rifle_is_not() {
+        let params = WeaponParams::default();
+        let behaviour_params = BehaviourParams::default();
+        let reaches = |weapon: Weapon| behaviour_params.gunfire_radius * params.gun(weapon).report;
+        assert!(reaches(Weapon::SemiAuto) < 600.0 && reaches(Weapon::Nitro) > 600.0);
+        assert!(reaches(Weapon::HeavySemiAuto) > reaches(Weapon::SemiAuto));
+
+        let runs = |loudness: f32| {
+            let mut app = App::new();
+            app.init_resource::<BehaviourParams>()
+                .add_message::<Gunshot>()
+                .add_systems(Update, crate::creatures::behaviour::hear_gunfire);
+            let species = Species::triceratops();
+            let at = Vec3::new(600.0, 0.0, 0.0);
+            let animal = app
+                .world_mut()
+                .spawn((
+                    Transform::from_translation(at),
+                    Behaviour::roll(&BehaviourParams::default(), at.xz(), 3),
+                    species,
+                ))
+                .id();
+            app.world_mut().write_message(Gunshot {
+                at: Vec3::ZERO,
+                loudness,
+            });
+            app.update();
+            app.world()
+                .get::<Behaviour>(animal)
+                .and_then(|it| it.errand)
+                .is_some_and(|it| it.act == Act::Flee)
+        };
+        assert!(
+            !runs(params.gun(Weapon::SemiAuto).report),
+            "a rifle at 600 m"
+        );
+        assert!(runs(params.gun(Weapon::Nitro).report), "the Nitro at 600 m");
     }
 
     /// Andrew, 2026-12-14: unlimited arrows, 0.3 s apart. One click is one
@@ -1428,6 +1994,7 @@ mod tests {
                 .init_resource::<BehaviourParams>()
                 .init_resource::<Armoury>()
                 .init_resource::<InFlight>()
+                .init_resource::<crate::progression::Unlocked>()
                 .init_resource::<crate::world::compound::Compounds>()
                 .add_message::<Fire>()
                 .add_message::<Gunshot>()
@@ -1518,6 +2085,146 @@ mod tests {
                 from,
                 dir: (held - from).normalize(),
             });
+        }
+
+        /// Fire the hunt's own weapon from `from` at `point`, held over for
+        /// that gun's drop.
+        pub fn shoot(app: &mut App, from: Vec3, point: Vec3) {
+            let params = app.world().resource::<WeaponParams>().clone();
+            let gun = params.gun(app.world().resource::<Hunt>().weapon());
+            let held = point + Vec3::Y * holdover(gun, params.gravity, point.distance(from));
+            app.world_mut().write_message(Fire {
+                from,
+                dir: (held - from).normalize(),
+            });
+        }
+
+        pub fn arm(app: &mut App, rifle: Rifle) {
+            app.world_mut().resource_mut::<Hunt>().rifle = rifle;
+        }
+    }
+
+    /// The crossbow is as silent as the bow: a bolt loosed and a hit made,
+    /// the hunter's own [`Loosed`], and not one [`Gunshot`]. Its bolt is
+    /// drawn as the bow's arrows are, and says it is a bolt when it lands.
+    #[test]
+    fn the_crossbow_is_silent_and_its_bolt_lands_visibly() {
+        let mut app = range::app();
+        range::arm(&mut app, Rifle::Crossbow);
+        let from = range::sky(&app);
+        let target = from + Vec3::X * 40.0;
+        let animal = range::animal(&mut app, target);
+        range::shoot(&mut app, from, target);
+        range::step(&mut app, 0.8);
+        let tally = range::tallied(&app);
+        assert_eq!(tally.gunshots, 0, "the crossbow went off loud");
+        assert_eq!(tally.loosed, 1);
+        assert_eq!(tally.struck, 1, "the bolt hit");
+        assert_eq!(tally.in_animals, 1, "and is left in it");
+        let health = app.world().get::<Health>(animal).expect("alive");
+        let took = health.max - health.current;
+        assert!(
+            (took - LETHAL_ROUND * 1.2).abs() < 1.0,
+            "a bolt took {took}, wanted 1.2 rounds"
+        );
+    }
+
+    /// One pull of the shotgun's trigger sends its whole charge, heard once:
+    /// nine pellets in the air, one report at the shotgun's loudness. Close
+    /// in, the charge drops a mid-sized animal that one rifle round only
+    /// wounds; at the edge of its range the same charge barely scratches it.
+    #[test]
+    fn the_shotgun_sends_a_charge_and_is_deadly_only_close() {
+        let params = WeaponParams::default();
+        let mut app = range::app();
+        range::arm(&mut app, Rifle::Shotgun);
+        let from = range::sky(&app);
+        let near = from + Vec3::X * 8.0;
+        let close = range::animal(&mut app, near);
+        range::shoot(&mut app, from, near);
+        // One frame: the charge is out and has not reached the animal.
+        range::step(&mut app, 1.0 / 60.0);
+        assert_eq!(
+            app.world().resource::<InFlight>().0.len(),
+            params.shotgun_pellets as usize
+        );
+        range::step(&mut app, 0.5);
+        let tally = range::tallied(&app);
+        assert_eq!(tally.gunshots, 1, "one report for the charge");
+        assert!(
+            tally.struck >= 6,
+            "most of a charge hits at 8 m: {}",
+            tally.struck
+        );
+        assert!(
+            app.world().get::<Creature>(close).is_none(),
+            "a charge at 8 m should drop a mid-sized animal"
+        );
+
+        let mut app = range::app();
+        range::arm(&mut app, Rifle::Shotgun);
+        let from = range::sky(&app);
+        let far = from + Vec3::X * 36.0;
+        let distant = range::animal(&mut app, far);
+        range::shoot(&mut app, from, far);
+        range::step(&mut app, 0.5);
+        let health = app.world().get::<Health>(distant).expect("still standing");
+        let took = health.max - health.current;
+        assert!(
+            took < LETHAL_ROUND,
+            "at 36 m the charge took {took}, more than a rifle round"
+        );
+    }
+
+    /// Andrew's absolute rule, for every lethal weapon there is: through the
+    /// skull is dead, whatever the gun does in the body.
+    #[test]
+    fn a_head_shot_kills_outright_with_every_lethal_weapon() {
+        for &rifle in Rifle::ALL {
+            let mut app = range::app();
+            range::arm(&mut app, rifle);
+            let from = range::sky(&app);
+            let at = from + Vec3::X * 10.0;
+            let species = Species::pachycephalosaurus();
+            let skull =
+                body_capsules(at, 0.0, &species, WeaponParams::default().hit_allowance)[HEAD];
+            let animal = range::animal(&mut app, at);
+            range::shoot(&mut app, from, (skull.0 + skull.1) * 0.5);
+            range::step(&mut app, 0.5);
+            assert!(
+                app.world().get::<Creature>(animal).is_none(),
+                "{rifle:?}: a head shot left it standing"
+            );
+        }
+    }
+
+    /// The dart upgrades reach the dart in flight: at eight trophies a dart
+    /// starts the faster-acting onset, before them the old one — and the
+    /// longer-range dart rifle's dart still finds the animal.
+    #[test]
+    fn an_upgraded_dart_starts_its_shorter_onset() {
+        let params = WeaponParams::default();
+        for (trophies, onset) in [
+            (0, params.dart_onset_seconds),
+            (8, params.fast_dart_onset_seconds),
+        ] {
+            let mut app = range::app();
+            app.world_mut().resource_mut::<Hunt>().kind = HuntType::Trophy;
+            app.world_mut()
+                .resource_mut::<crate::progression::Unlocked>()
+                .trophies = trophies;
+            let from = range::sky(&app);
+            let at = from + Vec3::X * 20.0;
+            let animal = range::animal(&mut app, at);
+            range::shoot(&mut app, from, at);
+            range::step(&mut app, 0.4);
+            let behaviour = app.world().get::<Behaviour>(animal).expect("there");
+            assert_eq!(behaviour.darts, 1, "{trophies} trophies: the dart missed");
+            assert!(
+                (behaviour.dart_onset_left - onset).abs() < 1e-4,
+                "{trophies} trophies: onset {} wanted {onset}",
+                behaviour.dart_onset_left
+            );
         }
     }
 
@@ -1774,6 +2481,10 @@ mod tests {
             (Weapon::SemiAuto, 20, 1.0, 3.0),
             (Weapon::DoubleRifle, 2, 3.0, 4.0),
             (Weapon::Tranquiliser, 2, 0.0, 4.0),
+            (Weapon::LeverAction, 4, 2.0, 3.5),
+            (Weapon::HeavySemiAuto, 5, 2.0, 3.5),
+            (Weapon::Nitro, 2, 6.0, 6.0),
+            (Weapon::Shotgun, 5, 0.3, 4.0),
         ] {
             let gun = params.gun(weapon);
             assert_eq!(gun.magazine, holds, "{}", weapon.name());

@@ -218,14 +218,14 @@ impl AudioParams {
 /// sounds with it. In step with the gun lowered for a reload on screen.
 pub fn reload_cues(weapon: Weapon) -> &'static [(f32, Mechanism)] {
     match weapon {
-        Weapon::SemiAuto => &[
+        Weapon::SemiAuto | Weapon::HeavySemiAuto => &[
             (0.10, Mechanism::MagOut),
             (0.55, Mechanism::MagIn),
             (0.85, Mechanism::Bolt),
         ],
-        // Break-actions, both: open, a cartridge or a dart into each barrel,
-        // and shut.
-        Weapon::DoubleRifle | Weapon::Tranquiliser => &[
+        // Break-actions, all three: open, a cartridge or a dart into each
+        // barrel, and shut.
+        Weapon::DoubleRifle | Weapon::Tranquiliser | Weapon::Nitro => &[
             (0.08, Mechanism::Open),
             (0.45, Mechanism::Shell),
             (0.62, Mechanism::Shell),
@@ -233,6 +233,26 @@ pub fn reload_cues(weapon: Weapon) -> &'static [(f32, Mechanism)] {
         ],
         // One arrow onto the string, and that is all: the bow's 0.3 s.
         Weapon::Bow => &[(0.6, Mechanism::Nock)],
+        // Four cartridges into the tube through the loading gate, then the
+        // lever worked to chamber the first.
+        Weapon::LeverAction => &[
+            (0.10, Mechanism::Shell),
+            (0.30, Mechanism::Shell),
+            (0.50, Mechanism::Shell),
+            (0.70, Mechanism::Shell),
+            (0.88, Mechanism::Bolt),
+        ],
+        // The string spanned back to the latch, and a bolt laid on the rail.
+        Weapon::Crossbow => &[(0.15, Mechanism::Span), (0.85, Mechanism::Nock)],
+        // Five shells into the tube, and the pump racked.
+        Weapon::Shotgun => &[
+            (0.08, Mechanism::Shell),
+            (0.24, Mechanism::Shell),
+            (0.40, Mechanism::Shell),
+            (0.56, Mechanism::Shell),
+            (0.72, Mechanism::Shell),
+            (0.90, Mechanism::Pump),
+        ],
     }
 }
 
@@ -284,8 +304,11 @@ pub struct Sounds {
     steps: Vec<Handle<Synth>>,
     call: Handle<Synth>,
     gunshot: Handle<Synth>,
+    /// The big-bore boom: the heavy semi-auto, the .600 Nitro, the shotgun.
+    heavy_gunshot: Handle<Synth>,
     hit: Handle<Synth>,
     bow: Handle<Synth>,
+    crossbow: Handle<Synth>,
     /// One per [`Mechanism`], in [`Mechanism::ALL`] order.
     mechanisms: Vec<Handle<Synth>>,
 }
@@ -425,8 +448,10 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         steps,
         call: sounds.add(call),
         gunshot: sounds.add(synth::gunshot()),
+        heavy_gunshot: sounds.add(synth::heavy_report()),
         hit: sounds.add(synth::hit_thump()),
         bow: sounds.add(synth::bow_release()),
+        crossbow: sounds.add(synth::crossbow_release()),
         mechanisms: Mechanism::ALL
             .iter()
             .map(|&kind| sounds.add(synth::mechanism(kind)))
@@ -538,35 +563,62 @@ fn play_reloads(
     }
 }
 
-/// The player's own rifle. Not spatial — it is in their hands — and not
+/// The player's own gun. Not spatial — it is in their hands — and not
 /// muffled by the wind: nothing on the island is louder, which is the rule.
+/// A gun heard further off sounds it: past [`HEAVY_REPORT`] the report is
+/// the big-bore boom, and every report is louder with its reach, up to the
+/// bus's ceiling.
 fn play_gunshots(
     mut commands: Commands,
     audio: Res<AudioParams>,
     sounds: Res<Sounds>,
     mut shots: MessageReader<crate::weapons::Gunshot>,
 ) {
-    for _ in shots.read() {
+    for shot in shots.read() {
+        let sound = if shot.loudness >= HEAVY_REPORT {
+            sounds.heavy_gunshot.clone()
+        } else {
+            sounds.gunshot.clone()
+        };
         commands.spawn((
-            AudioPlayer(sounds.gunshot.clone()),
-            PlaybackSettings::DESPAWN
-                .with_volume(Volume::Linear(audio.sfx() * audio.gunshot_volume)),
+            AudioPlayer(sound),
+            PlaybackSettings::DESPAWN.with_volume(Volume::Linear(
+                audio.sfx() * report_level(audio.gunshot_volume, shot.loudness),
+            )),
         ));
     }
 }
 
-/// The bow's string as an arrow goes: in the hunter's hands, so not spatial,
-/// and quiet. Read off [`crate::weapons::Loosed`], which nothing on the
-/// island listens to — this is the only thing that hears the bow.
+/// From this [`crate::weapons::Gunshot::loudness`] up, a report is the
+/// big-bore boom rather than the rifle's crack.
+pub const HEAVY_REPORT: f32 = 1.15;
+
+/// How loud a report is in the hunter's ears, before the bus: the gunshot
+/// level at a rifle's reach, rising with the square root of how much
+/// further a gun is heard, and never past full.
+pub fn report_level(gunshot_volume: f32, loudness: f32) -> f32 {
+    (gunshot_volume.clamp(0.0, 1.0) * loudness.max(0.0).sqrt()).min(1.0)
+}
+
+/// The bow's string as an arrow goes — or the crossbow's, as a bolt does: in
+/// the hunter's hands, so not spatial, and quiet. Read off
+/// [`crate::weapons::Loosed`], which nothing on the island listens to — this
+/// is the only thing that hears either.
 fn play_bow(
     mut commands: Commands,
     audio: Res<AudioParams>,
     sounds: Res<Sounds>,
+    hunt: Res<Hunt>,
     mut loosed: MessageReader<crate::weapons::Loosed>,
 ) {
+    let sound = if hunt.weapon() == Weapon::Crossbow {
+        &sounds.crossbow
+    } else {
+        &sounds.bow
+    };
     for _ in loosed.read() {
         commands.spawn((
-            AudioPlayer(sounds.bow.clone()),
+            AudioPlayer(sound.clone()),
             PlaybackSettings::DESPAWN.with_volume(Volume::Linear(audio.sfx() * audio.bow_volume)),
         ));
     }
@@ -1027,12 +1079,7 @@ mod tests {
     /// that finishes between two frames.
     #[test]
     fn each_part_of_a_reload_sounds_once() {
-        for weapon in [
-            Weapon::SemiAuto,
-            Weapon::DoubleRifle,
-            Weapon::Tranquiliser,
-            Weapon::Bow,
-        ] {
+        for weapon in Weapon::ALL {
             let cues = reload_cues(weapon);
             assert!(
                 cues.windows(2).all(|pair| pair[0].0 < pair[1].0),
@@ -1050,6 +1097,27 @@ mod tests {
                 let wanted: Vec<_> = cues.iter().map(|(_, kind)| *kind).collect();
                 assert_eq!(played, wanted, "{weapon:?} over {frames} frames");
             }
+        }
+    }
+
+    /// A gun heard further off is louder in the hunter's ears too, and the
+    /// big ones use the big-bore boom: the rifles crack, the heavy semi-auto,
+    /// the .600 Nitro and the shotgun boom. Nothing goes past full.
+    #[test]
+    fn a_louder_gun_sounds_louder() {
+        let audio = AudioParams::default();
+        let params = crate::weapons::WeaponParams::default();
+        let report = |weapon: Weapon| params.gun(weapon).report;
+        let rifle = report_level(audio.gunshot_volume, report(Weapon::SemiAuto));
+        let heavy = report_level(audio.gunshot_volume, report(Weapon::HeavySemiAuto));
+        let nitro = report_level(audio.gunshot_volume, report(Weapon::Nitro));
+        assert!(rifle < heavy && heavy <= nitro, "{rifle} {heavy} {nitro}");
+        assert!(nitro <= 1.0);
+        for weapon in [Weapon::SemiAuto, Weapon::DoubleRifle, Weapon::LeverAction] {
+            assert!(report(weapon) < HEAVY_REPORT, "{weapon:?} cracks");
+        }
+        for weapon in [Weapon::HeavySemiAuto, Weapon::Nitro, Weapon::Shotgun] {
+            assert!(report(weapon) >= HEAVY_REPORT, "{weapon:?} booms");
         }
     }
 }

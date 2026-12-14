@@ -1366,6 +1366,54 @@ numbers above in doing so:
 | Tranquiliser | 2 darts | 4 s for the pair | a dart | trophy |
 | Bow (2026-12-14) | 1 arrow, unlimited | 0.3 s | **0.6 of a round** | survival |
 
+**Trophy-unlocked, as built 2026-12-14** (branch `guns`; Andrew's calls for
+trophy progression, M5). Counts, magazines, powers, the crossbow's 80 m and
+2 s are Andrew's; everything else is mine. All are sliders
+(`WeaponParams`, the F1 panel's "trophy-unlocked weapons"):
+
+| Gun | Opens at | Holds | Reload | Between shots | One hit | Heard (gunfire rule) |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lever-action rifle | 2 trophies | 4 | 3.5 s | 0.35 s | 2 rounds | 300 m (1×) |
+| Heavy semi-auto | 4 | 5 | 3.5 s | 0.25 s | 2 rounds | **450 m** (1.5×) |
+| .600 Nitro double | 4 | 2 | **6 s** | 0.4 s | **6 rounds** | **750 m** (2.5×) |
+| Crossbow | 4 | 1 bolt, unlimited | 2 s | — | 1.2 rounds, 80 m | silent |
+| Shotgun | 6 | 5 shells | 4 s | 0.7 s (pump) | 9 pellets × 0.3, 40 m | 360 m (1.2×) |
+
+- **Louder guns are heard further.** Each `Gunshot` carries its gun's
+  `report`, and the gunfire rule's 300 m radius is multiplied by it — the
+  same pull and push, from further off. The audio plays a deeper,
+  longer boom (`synth::heavy_report`) from 1.15× up, a little louder with
+  the report's reach.
+- **The rifles share** the rifle's 400 m range, 760 m/s and 100 m zero.
+- **The crossbow is the bow's kind:** no `Gunshot`, a quieter, harder
+  twang for the hunter only (`Loosed`), and its bolts drawn by `arrows.rs`
+  — 0.42 m, a bright alloy shaft with the orange vanes — in the air, in the
+  ground, in an animal, and spent past 80 m. 95 m/s from a 30 m sight: two
+  metres low at 80 m.
+- **The shotgun's pellets are rounds.** Each goes through the same flight
+  and hit rules, spread evenly over a 2° half-angle cone, and loses power
+  in a straight line to 40% of it at its 40 m range. At 8 m a charge drops
+  a Pachycephalosaurus; at 36 m it does less than one rifle round. A pellet
+  through the skull is a head shot.
+- **A head shot still kills outright with every lethal weapon** (a test
+  fires each through a skull).
+- **Viewmodels** (`viewmodel.rs`, primitives): the lever-action has a brass
+  receiver, the tube magazine under the barrel and the lever's loop; the
+  heavy semi-auto is the semi-auto made chunky — fat barrel, muzzle brake,
+  steel handguard, deep box magazine, big scope; the .600 Nitro is the
+  coach gun's bigger brother — 0.62 m barrels of 23 mm against the double's
+  16.5, set wider, a raised rib with express leaves, a broad blacked action
+  with bright side plates and a top lever, a beavertail forend; the crossbow
+  has its prod across the front on a riser, a stirrup, a latch, and a string
+  that is back on the latch with a bolt on the rail while loaded and forward
+  against the prod once loosed; the shotgun is a pump with a short fat barrel,
+  a magazine tube and a ribbed fore-end. Kick scales with the gun (Nitro
+  1.7×, shotgun 1.35×, heavy 1.2×, lever 0.9×, crossbow 0.5×).
+- **Reloads sound like the action:** cartridges into the lever's tube and the
+  lever worked; the heavy semi-auto's magazine; the Nitro's break-action; the
+  crossbow spanned (`Mechanism::Span`) and a bolt laid on; five shells and a
+  pump (`Mechanism::Pump`).
+
 - **The double rifle looks like a coach gun** (Andrew, 2026-12-14): "two
   barrels side by side like an old stage coach shotgun but with longer
   barrels, 0.6m in length". It has two barrels set apart, exposed twin
@@ -1376,9 +1424,10 @@ numbers above in doing so:
   player presses `R`, and a pair — darts or rounds — takes four seconds.
 
 - **The survival hunter picks one rifle before the hunt and keeps it.** No
-  switching in the field. `--rifle double` until the lodge exists.
+  switching in the field. Chosen in the hub's armoury, or `--rifle
+  double|bow|lever|heavy|nitro|crossbow|shotgun` (which ignores the locks).
 - **One round per click, on every gun.** Faster-firing, heavier-calibre guns
-  are what the lifetime trophy count unlocks later.
+  are what the lifetime trophy count unlocks — the table above.
 - **The tranquiliser is the double rifle firing darts**, without the power:
   two loaded, one per click, four seconds to reload the pair. **This
   replaces the 4 s reload between darts above**, and with it the "eight
@@ -2541,6 +2590,49 @@ floor spec with budget to spare.
     and remembered hub choices, and is chosen in the hub.
   - **Gear waits for its own milestone:** binoculars, scent masking, a motion
     tracker, and minimap contacts that depend on gear.
+
+  **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
+  `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,
+  as built". How it was built:
+  - **The count is `Profile::trophies.len()`**, read every frame into the
+    `Unlocked { trophies }` resource. Nothing else reads the profile for
+    progression.
+  - **The rules are four functions:** `unlocks_at`, `rifle_unlocked`, the
+    dart upgrades (`DartUpgrade`), and `newly_unlocked(before, after)`.
+  - **The dart upgrades change the tranquiliser in place.** At 5 trophies
+    the longer-range dart rifle fires a 170 m/s dart to 170 m from a 40 m
+    sight (against 120 m/s, 120 m and 30 m). At 8 the faster-acting darts
+    take effect in 2 s (against 4). Every system that builds the hunt's gun
+    calls `Unlocked::gun`, and the onset is read through
+    `Unlocked::dart_onset`. There is still one gun on a trophy hunt, so a
+    trophy hunter never carries anything lethal; a test checks every count
+    against every choice.
+  - **The hub shows locked weapons but will not let them be chosen.** Each
+    is an outlined, dimmed box ("lever-action rifle - 2 trophies to
+    unlock") with nothing to click, and Left/Right skips it. The trophy
+    hunt's weapon line shows each dart upgrade as a badge once it is on, and
+    how far off it is until then; the card repeats both. The hub keeps an
+    `Opened` view of all this, refreshed with the count. A remembered or
+    chosen weapon the count does not cover (a profile with fewer trophies)
+    falls back to the semi-auto. `--rifle` and the F1 panel ignore locks.
+  - **Unlocks are announced.** When a capture on the island crosses a
+    threshold, the HUD shows "*** UNLOCKED: lever-action rifle ***" for ten
+    seconds and the summary gets an "unlocked:" line. This needs a rise in
+    the count while the hub is closed, with a paid trophy on this hunt, so
+    loading or switching a profile behind the hub announces nothing. The
+    hook is two `Session` fields (`unlocked`, `unlocked_at`) written by
+    `progression.rs`; `profile.rs` is untouched.
+  - **`--gun-shots`** is an unattended self-test. A Triceratops stands
+    broadside 16 m off on open ground, and each weapon in turn fires at it
+    through `Fire`. The gun on screen is photographed 0.05 s after each shot
+    (`userdata/screenshots/gun-<name>.png`). The crossbow is also
+    photographed loaded, then side-on with the bolt in flight, then with the
+    bolt in the animal. Each shot is judged: a gun is heard once at its own
+    report, the bows are not, the shotgun sends nine pellets, and every
+    lethal shot hits.
+  - **`--demo` now shows the gun.** Its camera flies in noclip, which hid
+    the viewmodel. `ViewmodelParams::in_flight` (on for `--demo`, with a
+    panel checkbox) keeps it in hand.
 
   **Built 2026-12-14 (branch `hub`): `src/hub.rs`, `src/profile.rs`,
   `src/creatures/mount.rs`.** How it was built:

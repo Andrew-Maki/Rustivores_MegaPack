@@ -2106,15 +2106,12 @@ fn panel_ui(
                         ui.checkbox(&mut movement.hunt.any_animal, "any animal");
                     }
                 });
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
+                    // Every weapon, trophy locks or not: this is development.
                     ui.label("rifle");
-                    for (rifle, name) in [
-                        (crate::weapons::Rifle::SemiAuto, "semi-auto"),
-                        (crate::weapons::Rifle::Double, "double"),
-                        (crate::weapons::Rifle::Bow, "bow"),
-                    ] {
+                    for &rifle in crate::weapons::Rifle::ALL {
                         if ui
-                            .selectable_label(movement.hunt.rifle == rifle, name)
+                            .selectable_label(movement.hunt.rifle == rifle, rifle.name())
                             .clicked()
                         {
                             movement.hunt.rifle = rifle;
@@ -2346,6 +2343,7 @@ fn panel_ui(
                     "a spent arrow slows by",
                     " /s",
                 );
+                trophy_armoury(ui, arms);
                 for (weapon, distance) in [
                     (crate::weapons::Weapon::SemiAuto, 200.0),
                     (crate::weapons::Weapon::SemiAuto, 400.0),
@@ -2365,6 +2363,7 @@ fn panel_ui(
                 ui.label("the gun in hand: drawn only, the shot still leaves from the eye.");
                 let held = &mut *movement.viewmodel;
                 ui.checkbox(&mut held.shown, "show the gun");
+                ui.checkbox(&mut held.in_flight, "and while flying (noclip)");
                 slide(ui, &mut held.offset.x, -0.5..=0.5, "held right", " m");
                 slide(ui, &mut held.offset.y, -0.5..=0.2, "held up", " m");
                 slide(ui, &mut held.offset.z, -0.8..=0.0, "held forward", " m");
@@ -2677,6 +2676,234 @@ fn slide<N: egui::emath::Numeric>(
 ) -> bool {
     ui.add(egui::Slider::new(value, range).text(label).suffix(suffix))
         .drag_stopped()
+}
+
+/// The trophy-unlocked weapons and the tranquiliser's upgrades (Andrew,
+/// 2026-12-14): when each opens, and how each handles. Every default sits
+/// inside its slider's range — egui clamps to the range on draw.
+fn trophy_armoury(ui: &mut egui::Ui, arms: &mut crate::weapons::WeaponParams) {
+    use crate::weapons::Weapon;
+    ui.label(
+        "trophy-unlocked weapons: each opens at a lifetime count of named-quarry trophies. \
+         The hub locks them; this panel and --rifle do not.",
+    );
+    ui.label("lever-action: four in a tube, twice a round, quick to work");
+    slide(ui, &mut arms.lever_unlock, 0..=50, "opens at", " trophies");
+    slide(ui, &mut arms.lever_magazine, 1..=20, "holds", "");
+    slide(
+        ui,
+        &mut arms.lever_reload_seconds,
+        0.2..=15.0,
+        "reload",
+        " s",
+    );
+    slide(
+        ui,
+        &mut arms.lever_interval,
+        0.05..=2.0,
+        "between shots",
+        " s",
+    );
+    slide(ui, &mut arms.lever_power, 0.1..=10.0, "power", "× round");
+    ui.label("heavy semi-auto: five in a box, twice a round, louder");
+    slide(ui, &mut arms.heavy_unlock, 0..=50, "opens at", " trophies");
+    slide(ui, &mut arms.heavy_magazine, 1..=30, "holds", "");
+    slide(
+        ui,
+        &mut arms.heavy_reload_seconds,
+        0.2..=15.0,
+        "reload",
+        " s",
+    );
+    slide(
+        ui,
+        &mut arms.heavy_interval,
+        0.05..=2.0,
+        "between shots",
+        " s",
+    );
+    slide(ui, &mut arms.heavy_power, 0.1..=10.0, "power", "× round");
+    slide(
+        ui,
+        &mut arms.heavy_report,
+        0.0..=5.0,
+        "heard",
+        "× the gunfire radius",
+    );
+    ui.label(".600 Nitro double: two barrels, six times a round, an enormous report");
+    slide(ui, &mut arms.nitro_unlock, 0..=50, "opens at", " trophies");
+    slide(ui, &mut arms.nitro_magazine, 1..=10, "holds", "");
+    slide(
+        ui,
+        &mut arms.nitro_reload_seconds,
+        0.2..=20.0,
+        "reload",
+        " s",
+    );
+    slide(
+        ui,
+        &mut arms.nitro_interval,
+        0.05..=2.0,
+        "between shots",
+        " s",
+    );
+    slide(ui, &mut arms.nitro_power, 0.1..=20.0, "power", "× round");
+    slide(
+        ui,
+        &mut arms.nitro_report,
+        0.0..=5.0,
+        "heard",
+        "× the gunfire radius",
+    );
+    ui.label("crossbow: silent like the bow; one bolt spanned at a time, and no end to them");
+    slide(
+        ui,
+        &mut arms.crossbow_unlock,
+        0..=50,
+        "opens at",
+        " trophies",
+    );
+    slide(
+        ui,
+        &mut arms.crossbow_reload_seconds,
+        0.1..=10.0,
+        "spanned again in",
+        " s",
+    );
+    slide(
+        ui,
+        &mut arms.crossbow_power,
+        0.05..=5.0,
+        "a bolt does",
+        "× round",
+    );
+    slide(ui, &mut arms.crossbow_range, 10.0..=300.0, "range", " m");
+    slide(ui, &mut arms.bolt_speed, 20.0..=250.0, "bolt speed", " m/s");
+    slide(ui, &mut arms.bolt_zero, 0.0..=100.0, "sighted at", " m");
+    ui.label("shotgun: a cone of weak pellets, each falling off to a short range");
+    slide(
+        ui,
+        &mut arms.shotgun_unlock,
+        0..=50,
+        "opens at",
+        " trophies",
+    );
+    slide(ui, &mut arms.shotgun_magazine, 1..=12, "holds", " shells");
+    slide(
+        ui,
+        &mut arms.shotgun_reload_seconds,
+        0.2..=15.0,
+        "reload",
+        " s",
+    );
+    slide(
+        ui,
+        &mut arms.shotgun_interval,
+        0.05..=3.0,
+        "pumped in",
+        " s",
+    );
+    slide(ui, &mut arms.shotgun_pellets, 1..=30, "pellets a shot", "");
+    slide(
+        ui,
+        &mut arms.pellet_power,
+        0.01..=3.0,
+        "a pellet does",
+        "× round",
+    );
+    slide(
+        ui,
+        &mut arms.shotgun_spread_degrees,
+        0.0..=15.0,
+        "spread, half-angle",
+        "°",
+    );
+    slide(ui, &mut arms.shotgun_range, 5.0..=200.0, "range", " m");
+    slide(
+        ui,
+        &mut arms.shotgun_falloff,
+        0.0..=1.0,
+        "power lost by full range",
+        "",
+    );
+    slide(
+        ui,
+        &mut arms.shotgun_speed,
+        50.0..=1000.0,
+        "pellet speed",
+        " m/s",
+    );
+    slide(ui, &mut arms.shotgun_zero, 0.0..=100.0, "sighted at", " m");
+    slide(
+        ui,
+        &mut arms.shotgun_report,
+        0.0..=5.0,
+        "heard",
+        "× the gunfire radius",
+    );
+    slide(
+        ui,
+        &mut arms.pellet_puff_share,
+        0.0..=1.0,
+        "a pellet's puff",
+        "× a round's",
+    );
+    ui.label("tranquiliser upgrades: the trophy hunt's one gun, improved — never a second gun");
+    slide(
+        ui,
+        &mut arms.long_dart_unlock,
+        0..=50,
+        "long-range darts at",
+        " trophies",
+    );
+    slide(
+        ui,
+        &mut arms.long_dart_speed,
+        20.0..=500.0,
+        "long-range dart speed",
+        " m/s",
+    );
+    slide(
+        ui,
+        &mut arms.long_dart_range,
+        10.0..=600.0,
+        "long-range dart range",
+        " m",
+    );
+    slide(
+        ui,
+        &mut arms.long_dart_zero,
+        0.0..=150.0,
+        "long-range dart sighted at",
+        " m",
+    );
+    slide(
+        ui,
+        &mut arms.fast_dart_unlock,
+        0..=50,
+        "fast darts at",
+        " trophies",
+    );
+    slide(
+        ui,
+        &mut arms.fast_dart_onset_seconds,
+        0.1..=15.0,
+        "fast darts take effect after",
+        " s",
+    );
+    for (weapon, distance) in [
+        (Weapon::Crossbow, 50.0),
+        (Weapon::Crossbow, 80.0),
+        (Weapon::Shotgun, 30.0),
+    ] {
+        let gun = arms.gun(weapon);
+        ui.label(format!(
+            "  {} at {distance:.0} m: hold {:.2} m high, {:.2} s in flight",
+            weapon.name(),
+            crate::weapons::holdover(gun, arms.gravity, distance),
+            distance / gun.speed.max(1.0),
+        ));
+    }
 }
 
 /// Logarithmic variant, for values spanning orders of magnitude: noise

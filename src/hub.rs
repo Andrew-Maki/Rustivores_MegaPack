@@ -6,8 +6,9 @@
 //! * **the island** — tropical or glacier;
 //! * **the hunt** — hunt and survive, a named trophy hunt, or a trophy hunt
 //!   for any animal;
-//! * **the weapon** — the survival rifles (and the bow, once it is in
-//!   [`Rifle::ALL`]), chosen here and only here; a trophy hunt carries the
+//! * **the weapon** — the survival weapons of [`Rifle::ALL`], those the
+//!   hunter's trophies have not opened shown locked ([`crate::progression`]),
+//!   chosen here and only here; a trophy hunt carries the
 //!   tranquiliser and nothing else, shown fixed;
 //! * **the quarry** — for a named hunt, a species that can live on that
 //!   island, guaranteed to be on it ([`crate::creatures::roll_roster_with`]),
@@ -356,6 +357,9 @@ pub struct Hub {
     pub typing: Option<String>,
     /// Whether this run has a hub at all.
     pub enabled: bool,
+    /// What the hunter's trophies have opened in the armoury, kept up to
+    /// date by [`crate::progression`].
+    pub opened: crate::progression::Opened,
 }
 
 impl Hub {
@@ -593,6 +597,7 @@ impl Plugin for HubPlugin {
             trophy: 0,
             typing: None,
             enabled,
+            opened: default(),
         };
         if crate::devtools::has_flag("--trophy-shot") {
             hub.page = Page::Trophies;
@@ -901,7 +906,10 @@ fn act(
                 focus(&mut hub, Row::Hunt);
             }
             HubAction::Rifle(rifle) => {
-                hub.choices.rifle = rifle;
+                // A locked weapon is shown, not chosen.
+                if hub.opened.open(rifle) {
+                    hub.choices.rifle = rifle;
+                }
                 focus(&mut hub, Row::Weapon);
             }
             HubAction::Quarry(quarry) => {
@@ -1020,8 +1028,10 @@ fn resolve(hub: &Hub, action: HubAction, quality: Option<Quality>) -> HubAction 
             HubAction::Hunt(HuntChoice::ALL[cycle(at.unwrap_or(0), HuntChoice::ALL.len())])
         }
         (Row::Weapon, _) => {
-            let at = Rifle::ALL.iter().position(|it| *it == choices.rifle);
-            HubAction::Rifle(Rifle::ALL[cycle(at.unwrap_or(0), Rifle::ALL.len())])
+            // Only what the hunter's trophies have opened.
+            let open = hub.opened.open_rifles();
+            let at = open.iter().position(|it| *it == choices.rifle);
+            HubAction::Rifle(open[cycle(at.unwrap_or(0), open.len())])
         }
         (Row::Quarry, _) => {
             // "Random" first, then the island's species.
@@ -1604,6 +1614,23 @@ fn badge(parent: &mut ChildSpawnerCommands, label: &str, size: f32) {
         .with_children(|chip| text(chip, label, size, DARK));
 }
 
+/// What a choice looks like that the hunter's trophies have not opened yet:
+/// a chip's shape, dimmed, outlined, and with nothing to click.
+fn locked(parent: &mut ChildSpawnerCommands, label: &str, size: f32) {
+    parent
+        .spawn((
+            Node {
+                padding: UiRect::axes(Val::Px(size * 0.7), Val::Px(size * 0.35)),
+                border: UiRect::all(Val::Px(1.0)),
+                border_radius: BorderRadius::all(Val::Px(5.0)),
+                ..default()
+            },
+            BorderColor::all(Color::srgba(1.0, 1.0, 1.0, 0.12)),
+            Pickable::IGNORE,
+        ))
+        .with_children(|chip| text(chip, label, size, DIM));
+}
+
 fn top_bar(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: f32) {
     root.spawn(Node {
         flex_direction: FlexDirection::Row,
@@ -1720,6 +1747,12 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: 
                     match choices.armoury() {
                         Armoury::Choose(rifles) => {
                             for &rifle in rifles {
+                                // Locked: shown, with how far off it is, and
+                                // not clickable.
+                                if let Some(label) = hub.opened.lock_label(rifle) {
+                                    locked(it, &label, font * 0.75);
+                                    continue;
+                                }
                                 chip(
                                     it,
                                     rifle.name(),
@@ -1738,6 +1771,16 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: 
                                 font * 0.8,
                                 DIM,
                             );
+                            // Its upgrades: the ones on as badges, the rest
+                            // as how far off they are.
+                            let lines = hub.opened.dart_lines();
+                            for (line, (upgrade, _, on)) in lines.iter().zip(&hub.opened.darts) {
+                                if *on {
+                                    badge(it, upgrade.name(), font * 0.75);
+                                } else {
+                                    locked(it, line, font * 0.75);
+                                }
+                            }
                         }
                     }
                 });
@@ -1809,7 +1852,9 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: 
                     card,
                     &format!(
                         "Trophies taken: {trophies}\nEvery capture of a named quarry is one \
-                         mount in the trophy room."
+                         mount in the trophy room, and the count opens the armoury.\n\
+                         Tranquiliser: {}",
+                        hub.opened.dart_lines().join("; ")
                     ),
                     font * 0.85,
                     DIM,
@@ -2359,6 +2404,7 @@ mod tests {
             trophy: 0,
             typing: None,
             enabled: true,
+            opened: default(),
         };
         assert_eq!(
             rows(Page::Hunt, &hub.choices),
@@ -2378,6 +2424,25 @@ mod tests {
         hub.choices.hunt = HuntChoice::Survive;
         assert!(rows(Page::Hunt, &hub.choices).contains(&Row::Weapon));
         assert!(!rows(Page::Hunt, &hub.choices).contains(&Row::Quarry));
+        // The weapon line walks only what the trophies have opened: with
+        // none, the three every hunter has, and round again.
+        focus(&mut hub, Row::Weapon);
+        let mut walked = Vec::new();
+        for _ in 0..3 {
+            let HubAction::Rifle(rifle) = resolve(&hub, HubAction::Right, None) else {
+                panic!("Right on the weapon line picks a weapon");
+            };
+            walked.push(rifle);
+            hub.choices.rifle = rifle;
+        }
+        assert_eq!(walked, [Rifle::Double, Rifle::Bow, Rifle::SemiAuto]);
+        hub.opened = crate::progression::Opened::of(2, &crate::weapons::WeaponParams::default());
+        hub.choices.rifle = Rifle::Bow;
+        assert_eq!(
+            resolve(&hub, HubAction::Right, None),
+            HubAction::Rifle(Rifle::Lever),
+            "two trophies open the lever-action"
+        );
         hub.choices.hunt = HuntChoice::AnyAnimal;
         assert!(!rows(Page::Hunt, &hub.choices).contains(&Row::Weapon));
     }

@@ -29,6 +29,11 @@ pub struct ViewmodelParams {
     pub recoil: f32,
     /// How much it bobs with the hunter's stride.
     pub sway: f32,
+    /// Hold the gun even in flight mode. Off in play — a hunter flying the
+    /// dev camera has no hands — but on for `--demo`, whose camera hovers
+    /// on its animal in flight mode and exists to show the gun in use: the
+    /// first `--demo` hid it there.
+    pub in_flight: bool,
 }
 
 impl Default for ViewmodelParams {
@@ -51,6 +56,7 @@ impl Default for ViewmodelParams {
             offset: Vec3::new(0.20, -0.19, -0.33),
             recoil: 1.0,
             sway: 1.0,
+            in_flight: crate::devtools::has_flag("--demo"),
         }
     }
 }
@@ -324,8 +330,39 @@ pub const DOUBLE_BARREL: f32 = 0.60;
 const DOUBLE_BORE: f32 = 0.0165;
 /// Centre to centre: just apart, so a line of shade runs down between them.
 const DOUBLE_SPACING: f32 = 0.036;
+/// The .600 Nitro's: a touch longer than the double's, and fatter — a bore
+/// you could put a thumb in — set wider apart, so it reads as the same kind
+/// of gun and plainly the heavier of the two.
+pub const NITRO_BARREL: f32 = 0.62;
+pub const NITRO_BORE: f32 = 0.023;
+const NITRO_SPACING: f32 = 0.05;
 
-/// The three guns. Only the front two-thirds of each is ever on screen — the
+/// The crossbow, in the gun's frame: where the prod crosses the stock and
+/// how far out its tips reach, where the string latches when it is spanned,
+/// and where it rests when it is not.
+pub mod crossbow {
+    use bevy::prelude::Vec3;
+
+    /// The right-hand limb tip; the left is its mirror. Swept back from the
+    /// riser, as a recurve prod is.
+    pub const TIP: Vec3 = Vec3::new(0.30, 0.012, -0.60);
+    /// The middle of the prod, where it is bolted to the front of the rail.
+    pub const RISER: Vec3 = Vec3::new(0.0, 0.0, -0.70);
+    /// The latch, which holds the spanned string and the bolt's nock.
+    pub const LATCH: Vec3 = Vec3::new(0.0, 0.018, -0.17);
+
+    /// Where the middle of the string is: at the latch when spanned, and
+    /// straight across between the tips when it has been loosed.
+    pub fn nock(spanned: bool) -> Vec3 {
+        if spanned {
+            LATCH
+        } else {
+            Vec3::new(0.0, TIP.y, TIP.z)
+        }
+    }
+}
+
+/// The guns. Only the front two-thirds of each is ever on screen — the
 /// stock runs back past the camera — so that is where the detail is.
 fn parts(weapon: Weapon) -> Vec<Part> {
     use Finish::*;
@@ -418,8 +455,244 @@ fn parts(weapon: Weapon) -> Vec<Part> {
             block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.50), Steel),
         ],
         Weapon::Bow => bow_parts(),
+        Weapon::LeverAction => lever_parts(),
+        Weapon::HeavySemiAuto => heavy_parts(),
+        Weapon::Nitro => nitro_parts(),
+        Weapon::Crossbow => crossbow_parts(),
+        Weapon::Shotgun => shotgun_parts(),
     }
 }
+
+/// A lever-action, the Winchester's silhouette: a brass receiver, a round
+/// barrel with the **tube magazine** slung under it the whole way to a band
+/// at the muzzle, a short forend, and the **lever's loop** hanging under the
+/// action behind a trigger.
+fn lever_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    vec![
+        block(v(0.046, 0.08, 0.34), v(0.0, -0.035, 0.13), Wood),
+        block(v(0.046, 0.072, 0.19), v(0.0, -0.004, -0.115), Brass),
+        // A hammer, cocked, at the back of the receiver.
+        block(v(0.010, 0.032, 0.014), v(0.0, 0.040, -0.03), Steel)
+            .turned(Quat::from_rotation_x(0.45)),
+        tube(0.0125, 0.57, v(0.0, 0.016, -0.495), Blued),
+        tube(0.0085, 0.50, v(0.0, -0.014, -0.46), Blued),
+        // The magazine's cap, bright, so the tube reads as its own part.
+        tube(0.0092, 0.014, v(0.0, -0.014, -0.715), Bright),
+        block(v(0.040, 0.036, 0.20), v(0.0, -0.014, -0.31), Wood),
+        // The band holding barrel and tube at the muzzle, and the bead.
+        block(v(0.030, 0.052, 0.016), v(0.0, 0.001, -0.70), Steel),
+        block(v(0.005, 0.012, 0.010), v(0.0, 0.034, -0.765), Brass),
+        // The lever: a loop of steel under the action, and the trigger in it.
+        block(v(0.008, 0.056, 0.008), v(0.0, -0.068, -0.125), Steel),
+        block(v(0.008, 0.050, 0.008), v(0.0, -0.075, -0.005), Steel),
+        block(v(0.008, 0.008, 0.128), v(0.0, -0.098, -0.065), Steel),
+        block(v(0.006, 0.026, 0.006), v(0.0, -0.052, -0.075), Steel),
+    ]
+}
+
+/// A heavy semi-auto: the semi-auto's layout, but everything thicker — a
+/// fat fluted barrel ending in a muzzle brake, a steel handguard where the
+/// rifle has wood, a long box magazine well proud of the receiver, and a
+/// bigger scope.
+fn heavy_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    vec![
+        block(v(0.058, 0.095, 0.36), v(0.0, -0.035, 0.12), Wood),
+        block(v(0.064, 0.080, 0.26), v(0.0, -0.002, -0.17), Steel),
+        block(v(0.046, 0.150, 0.095), v(0.0, -0.105, -0.16), Steel),
+        // The handguard, dark and squared off.
+        block(v(0.058, 0.060, 0.30), v(0.0, -0.022, -0.43), Steel),
+        tube(0.0155, 0.60, v(0.0, 0.010, -0.57), Blued),
+        // The brake: a fat can at the muzzle with a bright port either side.
+        tube(0.023, 0.075, v(0.0, 0.010, -0.895), Steel),
+        block(v(0.050, 0.010, 0.022), v(0.0, 0.010, -0.895), Bright),
+        // Scope, on a rail.
+        block(v(0.024, 0.012, 0.26), v(0.0, 0.044, -0.17), Steel),
+        tube(0.021, 0.32, v(0.0, 0.080, -0.17), Steel),
+        tube(0.028, 0.05, v(0.0, 0.080, -0.35), Steel),
+        block(v(0.020, 0.030, 0.020), v(0.0, 0.058, -0.08), Steel),
+        block(v(0.020, 0.030, 0.020), v(0.0, 0.058, -0.25), Steel),
+    ]
+}
+
+/// The .600 Nitro Express: the double's side-by-side, built for elephants.
+/// Fatter barrels set wider apart under a raised rib with express sights, a
+/// broad blacked action with bright side plates and a top lever but no
+/// hammers, a full beavertail forend, a wide band at the muzzles and a
+/// recoil pad.
+fn nitro_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    let breech = -0.19;
+    let middle = breech - NITRO_BARREL * 0.5;
+    let muzzle = breech - NITRO_BARREL;
+    let axis = 0.012;
+    let mut parts = vec![
+        block(v(0.060, 0.095, 0.34), v(0.0, -0.045, 0.13), Wood),
+        block(v(0.064, 0.100, 0.04), v(0.0, -0.045, 0.31), Leather),
+        // The action: broader than the double's, blacked, with bright
+        // engraved side plates.
+        block(v(0.084, 0.074, 0.13), v(0.0, -0.010, -0.12), Steel),
+        block(v(0.004, 0.050, 0.09), v(0.043, -0.012, -0.12), Bright),
+        block(v(0.004, 0.050, 0.09), v(-0.043, -0.012, -0.12), Bright),
+        // The top lever over the action.
+        block(v(0.012, 0.010, 0.05), v(0.018, 0.034, -0.07), Steel)
+            .turned(Quat::from_rotation_y(0.35)),
+        // The beavertail forend, wide under both barrels.
+        block(v(0.092, 0.036, 0.24), v(0.0, -0.022, breech - 0.13), Wood),
+        block(v(0.010, 0.034, 0.08), v(0.0, -0.065, -0.10), Steel),
+    ];
+    for side in [-1.0, 1.0] {
+        let x = side * NITRO_SPACING * 0.5;
+        parts.push(tube(NITRO_BORE, NITRO_BARREL, v(x, axis, middle), Blued));
+        parts.push(tube(
+            NITRO_BORE * 1.07,
+            0.014,
+            v(x, axis, muzzle + 0.007),
+            Bright,
+        ));
+    }
+    parts.extend([
+        // The raised quarter rib and its standing express leaves.
+        block(
+            v(0.012, 0.010, NITRO_BARREL),
+            v(0.0, axis + NITRO_BORE * 0.85, middle),
+            Steel,
+        ),
+        block(
+            v(0.030, 0.016, 0.006),
+            v(0.0, axis + NITRO_BORE * 0.85 + 0.012, breech - 0.10),
+            Steel,
+        ),
+        block(
+            v(0.030, 0.012, 0.006),
+            v(0.0, axis + NITRO_BORE * 0.85 + 0.010, breech - 0.14),
+            Steel,
+        ),
+        // The band at the muzzles, and a brass bead.
+        block(
+            v(NITRO_SPACING + NITRO_BORE * 2.2, NITRO_BORE * 2.3, 0.03),
+            v(0.0, axis, muzzle + 0.06),
+            Steel,
+        ),
+        block(
+            v(0.007, 0.008, 0.007),
+            v(0.0, axis + NITRO_BORE * 0.85 + 0.009, muzzle + 0.012),
+            Brass,
+        ),
+    ]);
+    parts
+}
+
+/// The crossbow's fixed parts: a stock and a long rail, the latch box, the
+/// prod across the front — two limbs swept back to their tips — on a
+/// riser, and the foot stirrup in front of it. The string and the bolt move,
+/// and are built apart.
+fn crossbow_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    let mut parts = vec![
+        block(v(0.046, 0.080, 0.40), v(0.0, -0.045, 0.10), Wood),
+        block(v(0.030, 0.034, 0.56), v(0.0, -0.004, -0.42), Steel),
+        block(v(0.044, 0.044, 0.08), v(0.0, 0.004, -0.15), Steel),
+        block(v(0.008, 0.030, 0.008), v(0.0, -0.040, -0.14), Steel),
+        block(
+            v(0.076, 0.050, 0.05),
+            v(0.0, -0.002, crossbow::RISER.z),
+            Steel,
+        ),
+        // The stirrup: a hoop for the foot when spanning it.
+        block(v(0.064, 0.008, 0.010), v(0.0, -0.070, -0.775), Steel),
+        block(v(0.008, 0.070, 0.010), v(0.032, -0.035, -0.765), Steel),
+        block(v(0.008, 0.070, 0.010), v(-0.032, -0.035, -0.765), Steel),
+        // A red-dot sight on the latch box.
+        tube(0.012, 0.07, v(0.0, 0.050, -0.15), Steel),
+    ];
+    for side in [1.0f32, -1.0] {
+        let root = crossbow::RISER + Vec3::new(side * 0.035, 0.0, 0.0);
+        let tip = crossbow::TIP * Vec3::new(side, 1.0, 1.0);
+        let along = tip - root;
+        parts.push(
+            block(
+                v(along.length() + 0.01, 0.022, 0.028),
+                (root + tip) * 0.5,
+                Limb,
+            )
+            .turned(Quat::from_rotation_arc(Vec3::X, along.normalize())),
+        );
+        // A tip cap where the string is tied.
+        parts.push(block(v(0.012, 0.030, 0.030), tip, Steel));
+    }
+    parts
+}
+
+/// The bolt on the rail while one is loaded: its nock in the latch, its
+/// head out past the prod's middle.
+fn loaded_bolt() -> Vec<Part> {
+    use Finish::*;
+    let length = crate::arrows::BOLT_LENGTH;
+    let nock = crossbow::LATCH + Vec3::Y * 0.006;
+    let tip = nock - Vec3::Z * length;
+    let mut parts = vec![
+        tube(
+            0.0055,
+            length - 0.05,
+            nock - Vec3::Z * ((length - 0.05) * 0.5),
+            // Bright alloy, as the bolts in flight are (`arrows`).
+            Bright,
+        ),
+        tube(0.0075, 0.05, tip + Vec3::Z * 0.025, Steel),
+    ];
+    for vane in 0..3 {
+        let turn = Quat::from_rotation_z(vane as f32 * std::f32::consts::TAU / 3.0 + 0.5);
+        parts.push(
+            block(
+                Vec3::new(0.0015, 0.014, 0.06),
+                nock + turn * Vec3::new(0.0, 0.010, 0.0) - Vec3::Z * 0.045,
+                Dart,
+            )
+            .turned(turn),
+        );
+    }
+    parts
+}
+
+/// A pump shotgun: a short, fat barrel with a bright muzzle and a brass
+/// bead, the magazine tube under it, the ribbed pump fore-end riding on the
+/// tube, and a squared receiver with its ejection port.
+fn shotgun_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    let mut parts = vec![
+        block(v(0.048, 0.088, 0.34), v(0.0, -0.040, 0.12), Wood),
+        block(v(0.052, 0.072, 0.21), v(0.0, -0.006, -0.13), Steel),
+        block(v(0.003, 0.022, 0.055), v(0.027, 0.006, -0.12), Bright),
+        block(v(0.008, 0.030, 0.07), v(0.0, -0.055, -0.07), Steel),
+        tube(0.0155, 0.50, v(0.0, 0.016, -0.48), Blued),
+        tube(0.0165, 0.012, v(0.0, 0.016, -0.724), Bright),
+        block(v(0.006, 0.008, 0.006), v(0.0, 0.036, -0.715), Brass),
+        tube(0.011, 0.40, v(0.0, -0.020, -0.43), Blued),
+        tube(0.012, 0.012, v(0.0, -0.020, -0.632), Bright),
+        // The pump, and the grooves round it that the hand finds.
+        block(v(0.046, 0.044, 0.17), v(0.0, -0.022, -0.40), Wood),
+    ];
+    for groove in 0..4 {
+        parts.push(block(
+            v(0.048, 0.046, 0.006),
+            v(0.0, -0.022, -0.35 - groove as f32 * 0.03),
+            Leather,
+        ));
+    }
+    parts
+}
+
+/// The crossbow's string: two halves, from a limb tip to the nock. ±1 for
+/// the right and the left.
+#[derive(Component)]
+struct CrossbowString(f32);
 
 /// The dart sitting in the open breech, for the tranquiliser.
 fn dart_in_the_breech() -> [Part; 2] {
@@ -495,12 +768,7 @@ fn build_guns(
         ))
         .id();
     commands.entity(*player).add_child(root);
-    for weapon in [
-        Weapon::SemiAuto,
-        Weapon::DoubleRifle,
-        Weapon::Tranquiliser,
-        Weapon::Bow,
-    ] {
+    for weapon in Weapon::ALL {
         let model = commands
             .spawn((
                 GunModel(weapon),
@@ -521,6 +789,27 @@ fn build_guns(
                 .id();
             commands.entity(model).add_child(dart);
             pieces(&mut commands, dart, dart_in_the_breech().into());
+        }
+        if weapon == Weapon::Crossbow {
+            // The bolt is "loaded" exactly as the dart is — there while the
+            // magazine of one is full — so it shares the dart's marker.
+            let bolt = commands
+                .spawn((LoadedDart, Transform::default(), Visibility::default()))
+                .id();
+            commands.entity(model).add_child(bolt);
+            pieces(&mut commands, bolt, loaded_bolt());
+            for side in [1.0, -1.0] {
+                let strand = commands
+                    .spawn((
+                        CrossbowString(side),
+                        Mesh3d(cord.clone()),
+                        MeshMaterial3d(material(Finish::Cord)),
+                        Transform::default(),
+                        NotShadowCaster,
+                    ))
+                    .id();
+                commands.entity(model).add_child(strand);
+            }
         }
         if weapon == Weapon::Bow {
             let arrow = commands
@@ -543,6 +832,20 @@ fn build_guns(
                 commands.entity(model).add_child(strand);
             }
         }
+    }
+}
+
+/// How hard a shot kicks the gun back, a rifle's being 1.
+pub fn kick_of(weapon: Weapon) -> f32 {
+    match weapon {
+        Weapon::SemiAuto | Weapon::DoubleRifle => 1.0,
+        Weapon::LeverAction => 0.9,
+        Weapon::HeavySemiAuto => 1.2,
+        Weapon::Shotgun => 1.35,
+        Weapon::Nitro => 1.7,
+        Weapon::Crossbow => 0.5,
+        Weapon::Tranquiliser => 0.45,
+        Weapon::Bow => 0.3,
     }
 }
 
@@ -618,7 +921,7 @@ fn hold_the_gun(
     // Hands full or nothing to hold it for: swimming (no shooting, Andrew),
     // on the trunk or lying stunned, flying the dev camera, or the hunt over.
     let holding = params.shown
-        && !hunter.noclip
+        && (!hunter.noclip || params.in_flight)
         && !hunter.swimming
         && !climb.on_the_trunk()
         && climb.stunned_for <= 0.0
@@ -651,12 +954,8 @@ fn hold_the_gun(
         && now.1 < was_rounds
     {
         // A dart is a cough next to a rifle's kick, and an arrow leaving the
-        // string is barely a jolt.
-        state.kick = match weapon {
-            Weapon::SemiAuto | Weapon::DoubleRifle => 1.0,
-            Weapon::Tranquiliser => 0.45,
-            Weapon::Bow => 0.3,
-        };
+        // string is barely a jolt. The big bores kick hardest.
+        state.kick = kick_of(weapon);
     }
     state.last = Some(now);
     state.kick *= (-12.0 * dt).exp();
@@ -704,8 +1003,17 @@ type OnTheString<'w, 's> = Query<
     (With<NockedArrow>, Without<BowString>),
 >;
 
+/// The crossbow's string.
+type CrossbowStrings<'w, 's> = Query<
+    'w,
+    's,
+    (&'static CrossbowString, &'static mut Transform),
+    (Without<BowString>, Without<NockedArrow>),
+>;
+
 /// The bow's moving parts: the arrow on the string while one is nocked, and
-/// the string drawn back with it.
+/// the string drawn back with it — and the crossbow's string, back on the
+/// latch while a bolt is loaded and forward against the prod once loosed.
 fn draw_the_bow(
     time: Res<Time>,
     hunt: Res<Hunt>,
@@ -713,8 +1021,15 @@ fn draw_the_bow(
     mut state: ResMut<Hold>,
     mut strings: Query<(&BowString, &mut Transform), Without<NockedArrow>>,
     mut arrow: OnTheString,
+    mut crossbow_strings: CrossbowStrings,
 ) {
-    let nocked = hunt.weapon() == Weapon::Bow && armoury.rounds > 0 && armoury.reloading_for <= 0.0;
+    let loaded = armoury.rounds > 0 && armoury.reloading_for <= 0.0;
+    let spanned = crossbow::nock(hunt.weapon() == Weapon::Crossbow && loaded);
+    for (side, mut transform) in &mut crossbow_strings {
+        let tip = crossbow::TIP * Vec3::new(side.0, 1.0, 1.0);
+        *transform = strand(tip, spanned);
+    }
+    let nocked = hunt.weapon() == Weapon::Bow && loaded;
     state.draw = draw_towards(state.draw, nocked, time.delta_secs());
     let nock = bow::nock(state.draw);
     for (side, mut transform) in &mut strings {
@@ -768,22 +1083,137 @@ mod tests {
         assert_eq!(hold(&still, 1.0, 0.0, 0.0, 0.0), rest, "recoil off");
     }
 
+    /// How far forward a model reaches: the front face of its furthest part.
+    fn front(parts: &[Part]) -> f32 {
+        parts
+            .iter()
+            .map(|part| match part.shape {
+                Shape::Block(size) => part.at.z - size.z * 0.5,
+                Shape::Tube(_, length) => part.at.z - length * 0.5,
+            })
+            .fold(0.0, f32::min)
+    }
+
     /// Every gun has a barrel reaching well out in front of the eye, so it
-    /// reads as a gun at all, and nothing reaching back further than a
-    /// stock does.
+    /// reads as a gun at all — the trophy-unlocked ones included, and the
+    /// crossbow's prod and stirrup — and nothing reaching back further than
+    /// a stock does.
     #[test]
     fn every_gun_has_a_barrel_out_in_front() {
-        for weapon in [Weapon::SemiAuto, Weapon::DoubleRifle, Weapon::Tranquiliser] {
+        for weapon in Weapon::ALL {
+            if weapon == Weapon::Bow {
+                continue;
+            }
             let parts = parts(weapon);
-            let front = parts
+            let front = front(&parts);
+            assert!(front < -0.7, "{}: muzzle at {front}", weapon.name());
+            let back = parts.iter().map(|part| part.at.z).fold(f32::MIN, f32::max);
+            assert!(back < 0.4, "{}: reaches back to {back}", weapon.name());
+        }
+        // Kicks: the heaviest the hardest.
+        assert!(kick_of(Weapon::Nitro) > kick_of(Weapon::DoubleRifle));
+        assert!(kick_of(Weapon::HeavySemiAuto) > kick_of(Weapon::SemiAuto));
+        assert!(kick_of(Weapon::Crossbow) < kick_of(Weapon::SemiAuto));
+    }
+
+    /// The long tubes of a model, as (radius, length, where).
+    fn tubes(weapon: Weapon, longer_than: f32) -> Vec<(f32, f32, Vec3)> {
+        parts(weapon)
+            .iter()
+            .filter_map(|part| match part.shape {
+                Shape::Tube(radius, length) if length > longer_than => {
+                    Some((radius, length, part.at))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The lever-action carries its magazine in a tube under the barrel,
+    /// most of the barrel's length, and the lever's loop hangs under the
+    /// action.
+    #[test]
+    fn the_lever_action_has_a_tube_under_its_barrel_and_a_lever() {
+        let long = tubes(Weapon::LeverAction, 0.3);
+        assert_eq!(long.len(), 2, "a barrel and a magazine tube: {long:?}");
+        let (barrel, magazine) = if long[0].2.y > long[1].2.y {
+            (long[0], long[1])
+        } else {
+            (long[1], long[0])
+        };
+        assert!(magazine.0 < barrel.0, "the tube is thinner than the barrel");
+        assert!(barrel.2.y - magazine.2.y > barrel.0 + magazine.0 - 1e-3);
+        assert!(magazine.1 > barrel.1 * 0.75, "and runs most of its length");
+        let lowest = parts(Weapon::LeverAction)
+            .iter()
+            .map(|part| part.at.y)
+            .fold(f32::MAX, f32::min);
+        assert!(lowest < -0.09, "the lever's loop hangs under: {lowest}");
+    }
+
+    /// The .600 Nitro reads as the double's bigger brother: two barrels
+    /// side by side, fatter and further apart than the double's.
+    #[test]
+    fn the_nitro_is_a_bigger_bored_side_by_side() {
+        let barrels = tubes(Weapon::Nitro, 0.3);
+        assert_eq!(barrels.len(), 2, "two barrels: {barrels:?}");
+        let ((radius, length, a), (_, _, b)) = (barrels[0], barrels[1]);
+        assert!((a.y - b.y).abs() < 1e-4 && (a.z - b.z).abs() < 1e-4);
+        assert!((a.x - b.x).abs() > radius * 2.0, "apart");
+        assert!(radius > DOUBLE_BORE * 1.25, "fatter than the double's");
+        assert!(length >= DOUBLE_BARREL);
+    }
+
+    /// The heavy semi-auto is the semi-auto made chunky: a fatter barrel and
+    /// a deeper magazine.
+    #[test]
+    fn the_heavy_semi_auto_is_chunkier_than_the_semi_auto() {
+        let fattest = |weapon| tubes(weapon, 0.3).iter().map(|it| it.0).fold(0.0, f32::max);
+        assert!(fattest(Weapon::HeavySemiAuto) > fattest(Weapon::SemiAuto) * 1.3);
+        let deepest = |weapon| {
+            parts(weapon)
                 .iter()
                 .map(|part| match part.shape {
-                    Shape::Block(size) => part.at.z - size.z * 0.5,
-                    Shape::Tube(_, length) => part.at.z - length * 0.5,
+                    Shape::Block(size) => part.at.y - size.y * 0.5,
+                    Shape::Tube(radius, _) => part.at.y - radius,
                 })
-                .fold(0.0, f32::min);
-            assert!(front < -0.7, "{}: muzzle at {front}", weapon.name());
-        }
+                .fold(f32::MAX, f32::min)
+        };
+        assert!(deepest(Weapon::HeavySemiAuto) < deepest(Weapon::SemiAuto) - 0.02);
+    }
+
+    /// The crossbow's prod runs across the front, wider than any gun is;
+    /// its string reaches back to the latch when spanned, and the loaded
+    /// bolt lies along the rail with its head out in front of the latch.
+    #[test]
+    fn the_crossbow_has_a_prod_a_string_and_a_bolt() {
+        let wide = parts(Weapon::Crossbow)
+            .iter()
+            .map(|part| part.at.x.abs())
+            .fold(0.0, f32::max);
+        assert!(wide > 0.25, "the prod's tips at {wide}");
+        const { assert!(crossbow::TIP.z > crossbow::RISER.z, "swept back") };
+        assert!(crossbow::nock(true).z > crossbow::nock(false).z + 0.3);
+        let bolt = loaded_bolt();
+        let head = front(&bolt);
+        assert!(head < crossbow::LATCH.z - 0.3, "the bolt's head at {head}");
+        assert!(head > crossbow::RISER.z - 0.05, "and not past the prod");
+    }
+
+    /// The shotgun's barrel is short and fat, with the magazine tube under
+    /// it.
+    #[test]
+    fn the_shotgun_has_a_short_fat_barrel_and_a_tube() {
+        let long = tubes(Weapon::Shotgun, 0.3);
+        assert_eq!(long.len(), 2, "{long:?}");
+        let barrel = long
+            .iter()
+            .copied()
+            .max_by(|a, b| a.2.y.total_cmp(&b.2.y))
+            .expect("two");
+        let rifle = tubes(Weapon::SemiAuto, 0.3)[0];
+        assert!(barrel.0 > rifle.0 * 1.3, "fatter than a rifle's");
+        assert!(barrel.1 < rifle.1, "and shorter");
     }
 
     /// Andrew, 2026-12-14: the double has "two barrels side by side like an

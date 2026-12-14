@@ -136,6 +136,11 @@ pub struct Session {
     /// named-species trophy hunt pays"; an "any animal" capture is a capture
     /// and nothing more.
     pub trophies: usize,
+    /// What this hunt's trophies opened — weapons and dart upgrades, by
+    /// name — and when, by [`Self::elapsed`], the last of them did. Written
+    /// by [`crate::progression`]; shown on the HUD and the summary.
+    pub unlocked: Vec<String>,
+    pub unlocked_at: f32,
 }
 
 /// One species on the island, as the hunter's survey has it.
@@ -804,6 +809,11 @@ fn show_the_summary(
         }
         _ => String::new(),
     };
+    let unlocked = if session.unlocked.is_empty() {
+        String::new()
+    } else {
+        format!("unlocked: {}\n", session.unlocked.join(", "))
+    };
     // With the hub, `Enter` goes back to it and `N` lands again with the
     // same choices; without it (`--no-hub`, every self-test) `Enter` is the
     // new hunt it always was.
@@ -813,7 +823,7 @@ fn show_the_summary(
         "Enter — a new hunt on a new island"
     };
     let text = format!(
-        "{}\n\n{}   ·   {:.1} minutes\n{quarry}kills {}   captures {}\n\n{next}",
+        "{}\n\n{}   ·   {:.1} minutes\n{quarry}{unlocked}kills {}   captures {}\n\n{next}",
         ending.title(),
         hunt.name(),
         minutes,

@@ -345,6 +345,53 @@ pub fn gunshot() -> Synth {
     Synth::new(samples)
 }
 
+/// A big-bore report: the heavy semi-auto, the .600 Nitro, the shotgun. The
+/// rifle's crack with a deeper, longer boom under it and a tail that rolls
+/// on — so the hunter hears, without being told, that the island heard it
+/// from further off.
+pub fn heavy_report() -> Synth {
+    let seconds = 1.5;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut crack: Vec<f32> = (0..length).map(|index| noise(index, 0x6005_0002)).collect();
+    low_pass(&mut crack, 0.4);
+    let mut samples: Vec<f32> = crack
+        .iter()
+        .enumerate()
+        .map(|(index, &noise)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            let crack = noise * (-t * 30.0).exp();
+            let hz = 48.0 - t * 18.0;
+            let boom = (t * hz * std::f32::consts::TAU).sin() * (-t * 4.0).exp() * 1.1;
+            let tail = noise * 0.12 * (-t * 2.6).exp();
+            crack + boom + tail
+        })
+        .collect();
+    normalise(&mut samples, 0.95);
+    Synth::new(samples)
+}
+
+/// A crossbow loosing: a short, hard *thwack* of the prod slamming forward
+/// and the string stopping, higher and drier than the bow's thrum. Quiet,
+/// and like the bow's heard by nothing on the island.
+pub fn crossbow_release() -> Synth {
+    let seconds = 0.3;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut slap: Vec<f32> = (0..length).map(|index| noise(index, 0xC805_0001)).collect();
+    low_pass(&mut slap, 0.3);
+    let mut samples: Vec<f32> = slap
+        .iter()
+        .enumerate()
+        .map(|(index, &slap)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            let phase = t * 150.0 * std::f32::consts::TAU;
+            let string = (phase.sin() + 0.5 * (phase * 2.3).sin()) * (-t * 22.0).exp();
+            string + slap * 0.9 * (-t * 70.0).exp()
+        })
+        .collect();
+    normalise(&mut samples, 0.7);
+    Synth::new(samples)
+}
+
 /// A round going into an animal: a dull, heavy *thwop* with no crack in it.
 ///
 /// Hunters know the sound — it comes back a beat after the shot from a hit,
@@ -387,10 +434,15 @@ pub enum Mechanism {
     Close,
     /// An arrow's nock clicked onto the bowstring: the bow's whole "reload".
     Nock,
+    /// A crossbow spanned: the string dragged back along the stock against
+    /// the prod, and the latch catching it.
+    Span,
+    /// A pump worked: the fore-end racked back and slammed home.
+    Pump,
 }
 
 impl Mechanism {
-    pub const ALL: [Mechanism; 7] = [
+    pub const ALL: [Mechanism; 9] = [
         Mechanism::MagOut,
         Mechanism::MagIn,
         Mechanism::Bolt,
@@ -398,6 +450,8 @@ impl Mechanism {
         Mechanism::Shell,
         Mechanism::Close,
         Mechanism::Nock,
+        Mechanism::Span,
+        Mechanism::Pump,
     ];
 
     pub fn index(self) -> usize {
@@ -456,6 +510,8 @@ pub fn mechanism(kind: Mechanism) -> Synth {
         Mechanism::Bolt => 0.42,
         Mechanism::MagOut | Mechanism::Shell => 0.26,
         Mechanism::Nock => 0.12,
+        Mechanism::Span => 0.48,
+        Mechanism::Pump => 0.36,
         _ => 0.24,
     };
     let mut samples = vec![0.0; (seconds * SAMPLE_RATE as f32) as usize];
@@ -485,6 +541,18 @@ pub fn mechanism(kind: Mechanism) -> Synth {
         }
         // Plastic onto string: one small, high tick and no weight behind it.
         Mechanism::Nock => strike(&mut samples, 0.0, 0.05, 3600.0, salt),
+        // A long, rough drag — the string over the stock — and the latch.
+        Mechanism::Span => {
+            scrape(&mut samples, 0.0, 0.34, 0.7, salt + 1);
+            strike(&mut samples, 0.34, 0.7, 2400.0, salt);
+        }
+        // Back and forward: two heavy clacks a short slide apart, lower and
+        // fuller than a bolt.
+        Mechanism::Pump => {
+            strike(&mut samples, 0.0, 0.8, 1500.0, salt);
+            scrape(&mut samples, 0.02, 0.12, 0.5, salt + 1);
+            strike(&mut samples, 0.13, 1.0, 1300.0, salt + 2);
+        }
     }
     // The nock is the lightest thing the hunter's hands do.
     let peak = if kind == Mechanism::Nock { 0.45 } else { 0.85 };
@@ -541,6 +609,8 @@ mod tests {
             ("call", creature_call(70.0, 1.6)),
             ("hit", hit_thump()),
             ("bow", bow_release()),
+            ("heavy report", heavy_report()),
+            ("crossbow", crossbow_release()),
         ];
 
         let mechanisms = Mechanism::ALL.map(|kind| ("mechanism", mechanism(kind)));

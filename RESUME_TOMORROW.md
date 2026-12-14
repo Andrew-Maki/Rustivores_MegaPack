@@ -61,6 +61,43 @@ The session's work, in order:
 - **Reviewed by eye:** Andrew watched the `--demo` windows (each weapon),
   both compounds, the hub and the trophy room. "looks good to me."
 
+**Trophy-unlocked weapons (branch `guns`, 2026-12-14, not merged, not
+pushed).** Built in `C:\tools\rustivores-guns` alongside the profiles and
+perks branches. DESIGN.md has the numbers ("Weapons, as built") and how it
+was built (M5, after "Andrew's calls for trophy progression").
+- **What it adds:** five survival weapons that the lifetime trophy count
+  opens. Lever-action at 2; heavy semi-auto, .600 Nitro and crossbow at 4;
+  shotgun at 6. Two tranquiliser upgrades: longer-range darts at 5,
+  faster-acting at 8. The rules are in `src/progression.rs`, and every count
+  is a slider.
+- **Where it shows:** the hub shows locked weapons as outlined boxes that
+  cannot be clicked, plus the state of the dart upgrades. When a capture
+  crosses a threshold, the HUD and the summary say "Unlocked: …".
+- **Testing:** 223 tests. Clippy and fmt are clean. `--gun-shots`,
+  `--bow-test`, `--shoot-test`, `--miss-test`, `--track-test`,
+  `--session-test` and `--hub-shot` all exit 0. `--gun-shots` writes a
+  `gun-*.png` screenshot for each weapon.
+- **Fixed on the way:** `--demo` hid the gun, because its noclip camera
+  hides the viewmodel. On this tree, a `--shot --view-creature triceratops
+  --demo` screenshot showed no gun before the fix. `ViewmodelParams::in_flight`
+  keeps it in hand.
+- **Merge notes:**
+  - `Hub` gains an `opened` field.
+  - `Session` gains `unlocked` and `unlocked_at`.
+  - `Gunshot` gains `loudness`, and `ArrowLanded` gains `weapon`.
+  - `WeaponParams::gun` is now built from a shared base. A reload perk
+    multiplier would go there or in `progression::Unlocked::gun`.
+  - `profile.rs` is untouched. Progression reads `Profile::trophies.len()`
+    in one place, `follow_the_trophies`.
+- **Open questions for Andrew:**
+  - The shotgun's count (6) and every number marked "mine" in DESIGN.md.
+  - Dart upgrades take effect the moment a capture earns them, mid-hunt.
+    Should they wait for the next hunt instead?
+  - Aiming at an animal's root (`Transform.translation`, the middle of the
+    hit capsules) puts the crosshair over the Triceratops's hips. A bolt
+    called "in the body" was seen in its tail base. The hit capsules may sit
+    behind the drawn torso. Worth a look with `--gun-shots`.
+
 **Open questions for Andrew**, gathered from the three branches below
 (since answered, above):
 

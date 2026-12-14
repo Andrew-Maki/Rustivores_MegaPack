@@ -85,12 +85,17 @@ fn update_hud(
     signals: Res<HunterSignals>,
     climb: Res<Climb>,
     climb_params: Res<ClimbParams>,
-    weapons: (Res<Hunt>, Res<Armoury>, Res<WeaponParams>),
+    weapons: (
+        Res<Hunt>,
+        Res<Armoury>,
+        Res<WeaponParams>,
+        Res<crate::progression::Unlocked>,
+    ),
     session: Res<Session>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
-    let (hunt, armoury, weapon_params) = weapons;
+    let (hunt, armoury, weapon_params, unlocked) = weapons;
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())
@@ -211,16 +216,21 @@ fn update_hud(
     // trophy hunter needs to know the dart is back in before they show
     // themselves; a survival hunter needs to know they are about to run dry.
     let weapon = hunt.weapon();
-    let gun = weapon_params.gun(weapon);
-    let ready = if weapon == crate::weapons::Weapon::Bow {
+    let gun = unlocked.gun(&weapon_params, weapon);
+    let ready = if weapon.flies_visibly() {
         // One on the string at a time and no end to them: what matters is
         // only whether the next is on yet.
+        let (them, readying, ready) = if weapon == crate::weapons::Weapon::Crossbow {
+            ("bolts", "spanning", "spanned")
+        } else {
+            ("arrows", "nocking", "nocked")
+        };
         format!(
-            "arrows unlimited, {}",
+            "{them} unlimited, {}",
             if armoury.reloading_for > 0.0 {
-                "nocking"
+                readying
             } else {
-                "nocked"
+                ready
             }
         )
     } else if armoury.reloading_for > 0.0 {
@@ -240,7 +250,7 @@ fn update_hud(
     out.push_str(&format!(
         "{}   {:<16} {ready}   kills {}   captures {}\n",
         hunt.name(),
-        weapon.name(),
+        unlocked.label(&weapon_params, weapon),
         armoury.kills,
         armoury.captures,
     ));
@@ -249,6 +259,13 @@ fn update_hud(
     {
         out.push_str(text);
         out.push('\n');
+    }
+    // What a capture just opened, for long enough to read.
+    if !session.unlocked.is_empty() && session.elapsed - session.unlocked_at < 10.0 {
+        out.push_str(&format!(
+            "*** UNLOCKED: {} ***\n",
+            session.unlocked.join(", ")
+        ));
     }
 
     // The hunt itself: what is on the island that matters to this hunt, how
