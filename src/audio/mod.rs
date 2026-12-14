@@ -719,9 +719,12 @@ fn voice_the_animals(
     for (entity, transform, creature, species, voice) in &mut animals {
         let Some(mut voice) = voice else {
             // First sight of this animal: roll its first call so the herd does
-            // not chorus on the frame it spawned.
+            // not chorus on the frame it spawned. `try_insert`, because an
+            // island rebuild can despawn this animal in the same frame — the
+            // herd respawned for a new roll and then swept with the old world
+            // — and an insert on it would panic `--regen-test`.
             let offset = unit(hash3(entity.index().index(), 0xCA11_0001, 7)) * audio.call_interval;
-            commands.entity(entity).insert(CreatureVoice {
+            commands.entity(entity).try_insert(CreatureVoice {
                 call_in: offset,
                 last_half_stride: (creature.phase * 2.0) as i64,
             });
