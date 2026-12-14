@@ -2519,6 +2519,29 @@ floor spec with budget to spare.
     and replaces the random pick. Only species that can live on the chosen
     island are offered, and at least one is guaranteed to spawn.
 
+  **Andrew's calls for trophy progression, 2026-12-14** (finishing M5). The
+  lifetime count of named-quarry trophies, and nothing else, opens:
+  - **New survival weapons.** The semi-auto, the double rifle and the bow
+    are open to a new profile. Trophies unlock, at these default counts (all
+    sliders):
+
+    | Weapon | Unlocks at | Notes |
+    | --- | --- | --- |
+    | Lever-action rifle | 2 trophies | 4 rounds, heavy (2× a round), quick to cycle |
+    | Heavy semi-auto | 4 | 5 rounds, 2× a round, louder |
+    | .600 Nitro double | 4 | 2 barrels, 6× a round, slow reload, an enormous report |
+    | Crossbow | 4 | silent like the bow, 1.2× a round, 80 m, 2 s reload |
+    | Shotgun | 6 (Andrew chose it but gave no count; mine) | short range, a spread of pellets |
+  - **Tranquiliser upgrades**, because trophy hunts are the only way to earn
+    unlocks and the dart is their only weapon: a longer-range dart rifle,
+    then faster-acting darts.
+  - **Skills: a few permanent perks by count.** Quieter footsteps, a slower
+    scent spread, a steadier aim, faster reloads.
+  - **Several named profiles.** Each hunter has their own trophies, unlocks
+    and remembered hub choices, and is chosen in the hub.
+  - **Gear waits for its own milestone:** binoculars, scent masking, a motion
+    tracker, and minimap contacts that depend on gear.
+
   **Built 2026-12-14 (branch `hub`): `src/hub.rs`, `src/profile.rs`,
   `src/creatures/mount.rs`.** How it was built:
   - **A resource, not a Bevy State.** `Hub { open, .. }`. While it is open,
