@@ -66,6 +66,11 @@ pub struct GearParams {
     /// How long one spray lasts, and what it leaves the scent's reach at.
     pub scent_mask_seconds: f32,
     pub scent_mask_scale: f32,
+    /// The thermal scope's view ([`crate::thermal`]): how far the world is
+    /// darkened, in stops, and how hot an animal glows, in post-exposure
+    /// units (1 is white).
+    pub thermal_exposure: f32,
+    pub thermal_heat: f32,
 }
 
 impl Default for GearParams {
@@ -82,6 +87,8 @@ impl Default for GearParams {
             scent_mask_uses: 20,
             scent_mask_seconds: 30.0,
             scent_mask_scale: 0.25,
+            thermal_exposure: -2.5,
+            thermal_heat: 2.5,
         }
     }
 }
@@ -816,6 +823,21 @@ pub fn panel_section(
             0.0..=1.0,
             "scent carries, masked",
             "× as far",
+        );
+        ui.label("thermal scope (a perk at 10 trophies; T)");
+        slide(
+            ui,
+            &mut params.thermal_exposure,
+            -6.0..=0.0,
+            "the world darkened by",
+            " stops",
+        );
+        slide(
+            ui,
+            &mut params.thermal_heat,
+            0.2..=20.0,
+            "an animal glows at",
+            "",
         );
         if ui.button("reset gear").clicked() {
             *params = GearParams::default();

@@ -345,6 +345,36 @@ pub fn gunshot() -> Synth {
     Synth::new(samples)
 }
 
+/// The MP5's burst: `rounds` sharp, lighter cracks `gap` seconds apart — a
+/// pistol round's snap rather than a rifle's boom — over one shared tail.
+pub fn burst(rounds: usize, gap: f32) -> Synth {
+    let seconds = gap * rounds as f32 + 0.6;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut snap: Vec<f32> = (0..length).map(|index| noise(index, 0x6005_0004)).collect();
+    low_pass(&mut snap, 0.7);
+    let samples: Vec<f32> = snap
+        .iter()
+        .enumerate()
+        .map(|(index, &noise)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            let mut sound = noise * 0.06 * (-(t - gap * rounds as f32).max(0.0) * 5.0).exp();
+            for round in 0..rounds {
+                let since = t - round as f32 * gap;
+                if since < 0.0 {
+                    continue;
+                }
+                let hz = 110.0 - since * 60.0;
+                sound += noise * (-since * 60.0).exp()
+                    + (since * hz * std::f32::consts::TAU).sin() * (-since * 14.0).exp() * 0.35;
+            }
+            sound
+        })
+        .collect();
+    let mut samples = samples;
+    normalise(&mut samples, 0.9);
+    Synth::new(samples)
+}
+
 /// A big-bore report: the heavy semi-auto, the .600 Nitro, the shotgun. The
 /// rifle's crack with a deeper, longer boom under it and a tail that rolls
 /// on — so the hunter hears, without being told, that the island heard it

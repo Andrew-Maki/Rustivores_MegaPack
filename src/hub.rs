@@ -153,13 +153,18 @@ pub enum HuntChoice {
     /// A trophy hunt for whatever turns up: every capture pays (Andrew,
     /// 2026-12-15).
     AnyAnimal,
+    /// Remove every one of a species from the island (Andrew, 2026-12-15),
+    /// with a survival weapon or the tranquiliser. A completed cull is a
+    /// trophy.
+    Cull,
 }
 
 impl HuntChoice {
-    pub const ALL: [HuntChoice; 3] = [
+    pub const ALL: [HuntChoice; 4] = [
         HuntChoice::Survive,
         HuntChoice::Named,
         HuntChoice::AnyAnimal,
+        HuntChoice::Cull,
     ];
 
     pub fn name(self) -> &'static str {
@@ -167,6 +172,7 @@ impl HuntChoice {
             HuntChoice::Survive => "hunt and survive",
             HuntChoice::Named => "named trophy hunt",
             HuntChoice::AnyAnimal => "any animal",
+            HuntChoice::Cull => "cull",
         }
     }
 
@@ -175,6 +181,7 @@ impl HuntChoice {
             (HuntType::Survival, _) => HuntChoice::Survive,
             (HuntType::Trophy, false) => HuntChoice::Named,
             (HuntType::Trophy, true) => HuntChoice::AnyAnimal,
+            (HuntType::Cull, _) => HuntChoice::Cull,
         }
     }
 }
@@ -187,6 +194,8 @@ pub enum Armoury {
     /// A trophy hunt: this and nothing else. DESIGN.md: "trophy hunters
     /// carry no lethal weapon".
     Fixed(Weapon),
+    /// A cull: the tranquiliser, or one of these.
+    Either(&'static [Rifle]),
 }
 
 /// Everything the hub chooses, and nothing else.
@@ -197,6 +206,8 @@ pub struct Choices {
     /// The survival weapon. Kept while a trophy hunt is chosen, so switching
     /// back finds the rifle that was picked.
     pub rifle: Rifle,
+    /// A cull with the tranquiliser rather than [`Self::rifle`].
+    pub darts: bool,
     /// The named quarry, by species name; `None` is "random".
     pub quarry: Option<String>,
     pub seed: u32,
@@ -208,6 +219,7 @@ impl Default for Choices {
             biome: Biome::default(),
             hunt: HuntChoice::default(),
             rifle: Rifle::default(),
+            darts: false,
             quarry: None,
             seed: fresh_seed(),
         }
@@ -215,27 +227,34 @@ impl Default for Choices {
 }
 
 impl Choices {
-    /// Write the choices into the hunt. Only the three fields the hub owns
-    /// are touched, so anything else a [`Hunt`] grows is left as it was.
+    /// Write the choices into the hunt. Only the fields the hub owns are
+    /// touched, so anything else a [`Hunt`] grows is left as it was.
     pub fn apply(&self, hunt: &mut Hunt) {
-        (hunt.kind, hunt.rifle, hunt.any_animal) = self.hunt_fields();
+        (hunt.kind, hunt.rifle, hunt.any_animal, hunt.darts) = self.hunt_fields();
     }
 
-    /// The hunt's kind, the survival weapon, and whether it is for any
-    /// animal: what [`apply`](Self::apply) writes, as [`NextHunt`] carries it.
-    pub fn hunt_fields(&self) -> (HuntType, Rifle, bool) {
+    /// The hunt's kind, the survival weapon, whether it is for any animal,
+    /// and whether a cull carries the tranquiliser: what
+    /// [`apply`](Self::apply) writes, as [`NextHunt`] carries it.
+    pub fn hunt_fields(&self) -> (HuntType, Rifle, bool, bool) {
         let kind = match self.hunt {
             HuntChoice::Survive => HuntType::Survival,
             HuntChoice::Named | HuntChoice::AnyAnimal => HuntType::Trophy,
+            HuntChoice::Cull => HuntType::Cull,
         };
-        (kind, self.rifle, self.hunt == HuntChoice::AnyAnimal)
+        (
+            kind,
+            self.rifle,
+            self.hunt == HuntChoice::AnyAnimal,
+            self.hunt == HuntChoice::Cull && self.darts,
+        )
     }
 
-    /// The species the island must hold: only on a named hunt with one
+    /// The species the island must hold: on a named hunt or a cull with one
     /// picked.
     pub fn chosen_quarry(&self) -> Option<String> {
         match self.hunt {
-            HuntChoice::Named => self.quarry.clone(),
+            HuntChoice::Named | HuntChoice::Cull => self.quarry.clone(),
             _ => None,
         }
     }
@@ -265,6 +284,7 @@ impl Choices {
         match self.hunt {
             HuntChoice::Survive => Armoury::Choose(Rifle::ALL),
             HuntChoice::Named | HuntChoice::AnyAnimal => Armoury::Fixed(Weapon::Tranquiliser),
+            HuntChoice::Cull => Armoury::Either(Rifle::ALL),
         }
     }
 
@@ -291,6 +311,15 @@ impl Choices {
                                       whatever you like:\neach one you bring back alive is a \
                                       trophy and a mount."
                 .to_string(),
+            HuntChoice::Cull => format!(
+                "A cull of {}.\nRemove every one from the island, with the {}.\nWhen the last \
+                 is gone, the cull is a trophy and a mount.",
+                match &self.quarry {
+                    Some(name) => format!("the {name}, which will be on the island"),
+                    None => "a species named when you land".to_string(),
+                },
+                hunt.weapon().name()
+            ),
         };
         format!("{island}\n\n{what}")
     }
@@ -329,10 +358,10 @@ pub fn rows(page: Page, choices: &Choices) -> Vec<Row> {
     match page {
         Page::Hunt => {
             let mut rows = vec![Row::Island, Row::Hunt];
-            if choices.hunt == HuntChoice::Survive {
+            if matches!(choices.hunt, HuntChoice::Survive | HuntChoice::Cull) {
                 rows.push(Row::Weapon);
             }
-            if choices.hunt == HuntChoice::Named {
+            if matches!(choices.hunt, HuntChoice::Named | HuntChoice::Cull) {
                 rows.push(Row::Quarry);
             }
             rows.extend([Row::Seed, Row::Land]);
@@ -413,6 +442,8 @@ pub enum HubAction {
     Biome(Biome),
     Hunt(HuntChoice),
     Rifle(Rifle),
+    /// A cull with the tranquiliser.
+    Darts,
     Quarry(Option<String>),
     NewSeed,
     SeedStep(i64),
@@ -685,6 +716,7 @@ fn take_the_island_as_found(
     hub.choices.biome = terrain.biome;
     hub.choices.hunt = HuntChoice::of(&hunt);
     hub.choices.rifle = hunt.rifle;
+    hub.choices.darts = hunt.darts;
     if hub.enabled
         && let Some(last) = &profile.last_hunt
     {
@@ -701,6 +733,9 @@ pub struct Remembered {
     pub hunt: HuntChoice,
     pub rifle: Rifle,
     pub quarry: Option<String>,
+    /// A cull with the tranquiliser.
+    #[serde(default)]
+    pub darts: bool,
 }
 
 impl Remembered {
@@ -710,6 +745,7 @@ impl Remembered {
             hunt: choices.hunt,
             rifle: choices.rifle,
             quarry: choices.quarry.clone(),
+            darts: choices.darts,
         }
     }
 
@@ -718,6 +754,7 @@ impl Remembered {
     pub fn restore(&self, choices: &mut Choices) {
         choices.hunt = self.hunt;
         choices.rifle = self.rifle;
+        choices.darts = self.darts;
         choices.quarry = self.quarry.clone();
         choices.set_biome(self.biome);
     }
@@ -940,7 +977,12 @@ fn act(
                 // A locked weapon is shown, not chosen.
                 if hub.opened.open(rifle) {
                     hub.choices.rifle = rifle;
+                    hub.choices.darts = false;
                 }
+                focus(&mut hub, Row::Weapon);
+            }
+            HubAction::Darts => {
+                hub.choices.darts = true;
                 focus(&mut hub, Row::Weapon);
             }
             HubAction::Quarry(quarry) => {
@@ -1061,10 +1103,23 @@ fn resolve(hub: &Hub, action: HubAction, quality: Option<Quality>) -> HubAction 
             HubAction::Hunt(HuntChoice::ALL[cycle(at.unwrap_or(0), HuntChoice::ALL.len())])
         }
         (Row::Weapon, _) => {
-            // Only what the hunter's trophies have opened.
-            let open = hub.opened.open_rifles();
-            let at = open.iter().position(|it| *it == choices.rifle);
-            HubAction::Rifle(open[cycle(at.unwrap_or(0), open.len())])
+            // Only what the hunter's trophies have opened — and on a cull,
+            // the tranquiliser first.
+            let mut open: Vec<Option<Rifle>> =
+                hub.opened.open_rifles().into_iter().map(Some).collect();
+            if choices.hunt == HuntChoice::Cull {
+                open.insert(0, None);
+            }
+            let now = if choices.hunt == HuntChoice::Cull && choices.darts {
+                None
+            } else {
+                Some(choices.rifle)
+            };
+            let at = open.iter().position(|it| *it == now);
+            match open[cycle(at.unwrap_or(0), open.len())] {
+                Some(rifle) => HubAction::Rifle(rifle),
+                None => HubAction::Darts,
+            }
         }
         (Row::Quarry, _) => {
             // "Random" first, then the island's species.
@@ -1487,6 +1542,8 @@ struct MenuInputs<'w> {
     hunters_page: Res<'w, hunters_page::HuntersPage>,
     perks: Res<'w, crate::perks::PerkParams>,
     gear: Res<'w, crate::gear::GearParams>,
+    /// The trophies' photographs, as they are read from disk.
+    album: Res<'w, crate::photos::Album>,
 }
 
 impl MenuInputs<'_> {
@@ -1500,6 +1557,7 @@ impl MenuInputs<'_> {
             || self.hunters_page.is_changed()
             || self.perks.is_changed()
             || self.gear.is_changed()
+            || self.album.is_changed()
     }
 
     /// What the menu shows of the settings. Compared rather than
@@ -1576,6 +1634,7 @@ fn draw_the_menu(
                     &inputs.profile,
                     &inputs.scene,
                     &inputs.params,
+                    &inputs.album,
                     font,
                 ),
                 Page::Settings => settings_page(
@@ -1809,7 +1868,17 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, kit: &
                 });
                 line(list, "Weapon", on(Row::Weapon), font, |it| {
                     match choices.armoury() {
-                        Armoury::Choose(rifles) => {
+                        Armoury::Choose(rifles) | Armoury::Either(rifles) => {
+                            let cull = matches!(choices.armoury(), Armoury::Either(_));
+                            if cull {
+                                chip(
+                                    it,
+                                    Weapon::Tranquiliser.name(),
+                                    HubAction::Darts,
+                                    choices.darts,
+                                    font,
+                                );
+                            }
                             for &rifle in rifles {
                                 // Locked: shown, with how far off it is, and
                                 // not clickable.
@@ -1821,7 +1890,7 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, kit: &
                                     it,
                                     rifle.name(),
                                     HubAction::Rifle(rifle),
-                                    choices.rifle == rifle,
+                                    choices.rifle == rifle && !(cull && choices.darts),
                                     font,
                                 );
                             }
@@ -1849,7 +1918,7 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, kit: &
                     }
                 });
                 line(list, "Quarry", on(Row::Quarry), font, |it| {
-                    if choices.hunt == HuntChoice::Named {
+                    if matches!(choices.hunt, HuntChoice::Named | HuntChoice::Cull) {
                         chip(
                             it,
                             "random",
@@ -2004,6 +2073,7 @@ fn trophy_page(
     profile: &Profile,
     scene: &HubScene,
     params: &HubParams,
+    album: &crate::photos::Album,
     font: f32,
 ) {
     // A label under every plinth, placed on screen by `place_the_labels`.
@@ -2069,6 +2139,21 @@ fn trophy_page(
         }
         let at = hub.trophy.min(count - 1);
         chip(card, "<", HubAction::TrophyStep(-1), false, font * 1.3);
+        // The photograph of its taking, where it fell (`crate::photos`).
+        if let Some(photo) = profile.trophies[at]
+            .photo
+            .as_ref()
+            .and_then(|file| album.loaded.get(file))
+        {
+            card.spawn((
+                ImageNode::new(photo.clone()),
+                Node {
+                    width: Val::Px(font * 13.0),
+                    height: Val::Px(font * 13.0 * 9.0 / 16.0),
+                    ..default()
+                },
+            ));
+        }
         card.spawn(Node {
             flex_direction: FlexDirection::Column,
             min_width: Val::Px(font * 26.0),
@@ -2510,6 +2595,7 @@ mod tests {
                     biome: Biome::Tropical,
                     hunt: hunt_choice,
                     rifle,
+                    darts: false,
                     quarry: Some("Triceratops".into()),
                     seed: 7,
                 };
@@ -2535,6 +2621,21 @@ mod tests {
                             hunt_choice == HuntChoice::Named
                         );
                     }
+                    // A cull: the survival weapon, or the dart if chosen, and
+                    // the species guaranteed on the island like a quarry.
+                    HuntChoice::Cull => {
+                        assert_eq!(hunt.kind, HuntType::Cull);
+                        assert_eq!(hunt.weapon(), rifle.weapon());
+                        assert_eq!(choices.armoury(), Armoury::Either(Rifle::ALL));
+                        assert_eq!(choices.chosen_quarry().as_deref(), Some("Triceratops"));
+                        let mut darted = Hunt::default();
+                        Choices {
+                            darts: true,
+                            ..choices.clone()
+                        }
+                        .apply(&mut darted);
+                        assert_eq!(darted.weapon(), Weapon::Tranquiliser);
+                    }
                 }
             }
         }
@@ -2554,6 +2655,7 @@ mod tests {
             biome: Biome::Tropical,
             hunt: HuntChoice::Named,
             rifle: Rifle::default(),
+            darts: false,
             quarry: Some("Triceratops".into()),
             seed: 1,
         };

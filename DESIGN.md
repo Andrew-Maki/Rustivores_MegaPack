@@ -1390,6 +1390,17 @@ trophy progression, M5). Counts, magazines, powers, the crossbow's 80 m and
 | .600 Nitro double | 4 | 2 | **6 s** | 0.4 s | **6 rounds** | **750 m** (2.5×) |
 | Crossbow | 4 | 1 bolt, unlimited | 2 s | — | 1.2 rounds, 80 m | silent |
 | Shotgun | 6 | 5 shells | 4 s | 0.7 s (pump) | 9 pellets × 0.3, 40 m | 360 m (1.2×) |
+| MP5 (2026-12-15) | 6 | 50 | 3 s | 0.45 s per burst | **5-round burst** × 0.4, 150 m | 240 m (0.8×) |
+
+- **The MP5** (Andrew, 2026-12-15: "an MP5 with 50 rounds available after 6
+  trophies", "5 round burst"). One pull fires a burst of five, the first at
+  once and the rest 0.075 s apart, each climbing 0.15° above the last. It is
+  **one report per pull**, because the gunfire rule moves animals one step
+  "each time the trigger is pulled". The rest of the numbers are mine: 400
+  m/s from a 50 m zero, 0.4 of a round each (so a burst in the body is two
+  rounds), and a pistol round's quieter report. The model is a black receiver
+  with a cocking tube, a curved magazine, a drum rear sight and a hooded front
+  post.
 
 - **Louder guns are heard further.** Each `Gunshot` carries its gun's
   `report`, and the gunfire rule's 300 m radius is multiplied by it — the
@@ -2691,6 +2702,45 @@ floor spec with budget to spare.
     hunt"). The hunt carries on with the count it landed with
     (`Session::carried`, `progression::Unlocked`). The hub shows the count as
     it stands.
+
+  **Andrew's calls, later on 2026-12-15, all built:**
+  - **A thermal scope, a perk at 10 trophies** (`src/thermal.rs`). **`T`
+    toggles a heat view anytime** (his choice over "only through the
+    sights"). The view is "white hot": the island camera's colour grading
+    takes the colour out and the light down 2.5 stops, and every animal's
+    hide, standing or down, is lit from within to come out white. Ground and
+    trees still hide an animal, and horn, ivory and antler stay dark. Like
+    every perk it is the hunt's carried count, so one earned mid-hunt arrives
+    next hunt.
+  - **The MP5** at 6 trophies: see "Weapons, as built".
+  - **The minimap stays as it is: it is the motion tracker.** It shows every
+    animal, and no gear-earned contacts are coming. This supersedes "the line
+    that changes" under the minimap and the gear plan for a motion tracker.
+    The radar stays the assist it is.
+  - **Glacier climate has no effect on play.** No cold and no whiteout rule;
+    this drops those from M7.
+
+  **M6 objectives, as Andrew defined them on 2026-12-15:**
+  - **Cull: "remove a species from the island".** A fourth hunt in the hub
+    (`HuntType::Cull`, `--hunt cull`). Pick the species, or let it be
+    random; the island is guaranteed to hold it. Carry a survival weapon
+    **or** the tranquiliser, chosen in the hub (his choice). When the last of
+    the species is gone — by bullet, by dart, or in a predator's jaws — the
+    cull is complete, and **pays one trophy**, a mount of the species. The
+    HUD shows "cull: X — n left", and F offers to finish. Other species
+    darted on a cull go on the cull list, as on a named hunt.
+  - **Photograph: taken on every capture and kill** (`src/photos.rs`).
+    Andrew: "photograph is captured upon the trophy capture or kill", and
+    "photo is screen shot of the kill/capture site". When the hunter takes an
+    animal, a camera is set side-on to where it fell, at a hunter's eye
+    height, and a picture of the site is drawn into an image of its own, so
+    it has no HUD in it. It is saved to `userdata/photos/<hunter>/`. The
+    hunt's summary shows the latest four. Each trophy keeps the photograph of
+    its taking (a cull's is the last of the species), which the trophy room
+    shows beside the mount. A small camera draws for the first seconds of a
+    run, so the first photograph is not taken before its pipelines are built:
+    the first try photographed an empty sky.
+  - **Recovery** is still to define.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,

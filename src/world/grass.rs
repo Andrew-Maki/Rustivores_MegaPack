@@ -131,7 +131,7 @@ fn update_patch(
     generation: Res<GrassGeneration>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    camera: Option<Single<&Transform, With<Camera3d>>>,
+    camera: Option<Single<&Transform, (With<Camera3d>, Without<crate::photos::PhotoCamera>)>>,
 ) {
     let Some(camera) = camera else {
         return;

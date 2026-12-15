@@ -145,6 +145,12 @@ pub struct Session {
     /// can show up in list of culls". Listed on the HUD and the summary, and
     /// kept in the profile's cull list.
     pub culled: Vec<String>,
+    /// A cull hunt's species is gone from the island: the objective is met,
+    /// and its trophy paid.
+    pub cull_done: bool,
+    /// The photographs this hunt took, one per capture and kill, in order
+    /// ([`crate::photos`]): what the summary shows.
+    pub photos: Vec<crate::photos::Photo>,
     /// What this hunt's trophies opened — weapons and dart upgrades, by
     /// name — and when, by [`Self::elapsed`], the last of them did. Written
     /// by [`crate::progression`]; shown on the HUD and the summary. They are
@@ -266,6 +272,22 @@ pub fn island_lines(session: &Session, kind: HuntType, open: bool) -> Vec<String
             lines.push(danger_line);
         }
         (HuntType::Survival, _) => lines.push(danger_line),
+        (HuntType::Cull, _) => {
+            match &session.quarry {
+                Some(name) if session.cull_done => {
+                    lines.push(format!("cull complete: no {name} left on the island"))
+                }
+                Some(name) => lines.push(format!(
+                    "cull: {name} — {} left on the island",
+                    session.quarry_alive.unwrap_or(0)
+                )),
+                None => {}
+            }
+            if !session.culled.is_empty() {
+                lines.push(format!("culled, no trophy: {}", tallied(&session.culled)));
+            }
+            lines.push(danger_line);
+        }
     }
     lines
 }
@@ -300,9 +322,10 @@ pub struct NextHunt {
     pub biome: Option<crate::world::heightfield::Biome>,
     /// `Some` sets [`ChosenQuarry`]: to a species, or to none.
     pub quarry: Option<Option<String>>,
-    /// The hunt's kind, the survival weapon, and whether it is for any
-    /// animal — the three fields of [`Hunt`] the hub chooses.
-    pub hunt: Option<(HuntType, crate::weapons::Rifle, bool)>,
+    /// The hunt's kind, the survival weapon, whether it is for any animal,
+    /// and whether a cull carries the tranquiliser — the four fields of
+    /// [`Hunt`] the hub chooses.
+    pub hunt: Option<(HuntType, crate::weapons::Rifle, bool, bool)>,
 }
 
 /// The obelisk at the drop zone: where the hunt starts and where it ends.
@@ -449,7 +472,7 @@ fn follow_the_quarry(
         .collect();
     let before = std::mem::replace(&mut session.census, census);
 
-    if hunt.kind != HuntType::Trophy {
+    if hunt.kind == HuntType::Survival {
         // A survival hunt has no quarry — including one switched to from a
         // trophy hunt, which the first version left showing a stale one.
         session.quarry = None;
@@ -458,7 +481,12 @@ fn follow_the_quarry(
     }
 
     let risen = rises(&before, &session.census);
-    if hunt.open() {
+    if hunt.kind == HuntType::Cull {
+        // Other species taken are culls, as on a named hunt; the species
+        // being culled is counted by what is left of it.
+        note_culls(&mut session, risen);
+        cull_quarry(&mut session, &living, chosen.0.as_deref());
+    } else if hunt.open() {
         // "Any animal": no quarry to name, lose or reassign — DESIGN.md, so
         // neither reassignment message applies — and every capture of
         // anything is a trophy (Andrew, 2026-12-15).
@@ -486,26 +514,94 @@ fn follow_the_quarry(
     } else {
         // A named hunt: another species taken is a cull, listed and never
         // paid (Andrew, 2026-12-15). The quarry's captures are counted below.
-        let quarry = session.quarry.clone();
-        let culls: Vec<(String, usize)> = risen
-            .into_iter()
-            .filter(|(name, _)| quarry.as_ref() != Some(name))
-            .collect();
-        for (name, rise) in &culls {
-            session
-                .culled
-                .extend(std::iter::repeat_n(name.clone(), *rise));
-        }
-        if let Some((name, _)) = culls.last() {
-            session.say(format!(
-                "CULLED — a {name}. Not your quarry: no trophy, but it goes on your cull list."
-            ));
-        }
+        note_culls(&mut session, risen);
         named_quarry(&mut session, &living, &bodies, chosen.0.as_deref());
     }
 
     if session.prompt_for > 0.0 && !focus.keyboard && keys.just_pressed(KeyCode::KeyF) {
         session.ending = Some(Ending::Finished);
+    }
+}
+
+/// Captures of anything but the quarry — on a named hunt or a cull — onto
+/// the cull list, announced. `risen` is what the census says was captured
+/// this frame.
+fn note_culls(session: &mut Session, risen: Vec<(String, usize)>) {
+    let quarry = session.quarry.clone();
+    let culls: Vec<(String, usize)> = risen
+        .into_iter()
+        .filter(|(name, _)| quarry.as_ref() != Some(name))
+        .collect();
+    for (name, rise) in &culls {
+        session
+            .culled
+            .extend(std::iter::repeat_n(name.clone(), *rise));
+    }
+    if let Some((name, _)) = culls.last() {
+        session.say(format!(
+            "CULLED — a {name}. Not your quarry: no trophy, but it goes on your cull list."
+        ));
+    }
+}
+
+/// The species for a hunt to be after: the one the hub picked if it is on
+/// the island, otherwise one at random from those that are.
+fn choose_species(present: &[String], chosen: Option<&str>) -> Option<String> {
+    if present.is_empty() {
+        return None;
+    }
+    Some(match chosen {
+        Some(name) if present.iter().any(|it| it == name) => name.to_string(),
+        _ => {
+            if let Some(name) = chosen {
+                warn!("The chosen quarry, {name}, is not on the island; choosing at random");
+            }
+            let pick = (unit(hash3(clock_seed(), 0x0A44_7777, 1)) * present.len() as f32) as usize;
+            present[pick.min(present.len() - 1)].clone()
+        }
+    })
+}
+
+/// A cull: choose the species, announce it, and watch it go. When the last
+/// of it is gone from the island — by bullet, by dart, or in a predator's
+/// jaws — the cull is complete, and pays one trophy (Andrew, 2026-12-15).
+fn cull_quarry(
+    session: &mut Session,
+    living: &Query<&Species, With<Creature>>,
+    chosen: Option<&str>,
+) {
+    let Some(name) = session.quarry.clone() else {
+        if session.cull_done {
+            return;
+        }
+        let present: Vec<String> = session
+            .census
+            .iter()
+            .filter(|it| it.alive > 0)
+            .map(|it| it.name.clone())
+            .collect();
+        let Some(name) = choose_species(&present, chosen) else {
+            return;
+        };
+        let count = living.iter().filter(|it| it.name == name).count();
+        session.say(format!(
+            "Cull the {name}: {count} on the island. Remove every one, by dart or by bullet."
+        ));
+        session.quarry = Some(name);
+        session.quarry_alive = Some(count);
+        return;
+    };
+    let alive = living.iter().filter(|it| it.name == name).count();
+    session.quarry_alive = Some(alive);
+    if alive == 0 && !session.cull_done {
+        session.cull_done = true;
+        session.trophies += 1;
+        session.paid.push(name.clone());
+        session.say(format!(
+            "CULL COMPLETE — no {name} left on the island. A trophy. F to finish the hunt here, \
+             or walk to the obelisk."
+        ));
+        session.prompt_for = 12.0;
     }
 }
 
@@ -877,6 +973,13 @@ fn show_the_summary(
         (Some(name), HuntType::Trophy) => {
             format!("quarry: {name}   trophies {}\n", session.trophies)
         }
+        (Some(name), HuntType::Cull) if session.cull_done => {
+            format!("cull: {name} - complete, a trophy\n")
+        }
+        (Some(name), HuntType::Cull) => format!(
+            "cull: {name} - {} left on the island, no trophy\n",
+            session.quarry_alive.unwrap_or(0)
+        ),
         (None, HuntType::Trophy) if session.survival_run => {
             "quarry: none left — it became a survival run\n".into()
         }
@@ -917,22 +1020,71 @@ fn show_the_summary(
                 position_type: PositionType::Absolute,
                 width: Val::Percent(100.0),
                 height: Val::Percent(100.0),
+                flex_direction: FlexDirection::Column,
                 justify_content: JustifyContent::Center,
                 align_items: AlignItems::Center,
+                row_gap: Val::Px(18.0),
                 ..default()
             },
             BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.6)),
             Summary,
         ))
-        .with_child((
-            Text::new(crate::hud::glyph_safe(&text)),
-            TextFont {
-                font_size: FontSize::Px(28.0),
-                ..default()
-            },
-            TextColor(Color::srgb(0.95, 0.97, 1.0)),
-            TextLayout::justify(Justify::Center),
-        ));
+        .with_children(|summary| {
+            summary.spawn((
+                Text::new(crate::hud::glyph_safe(&text)),
+                TextFont {
+                    font_size: FontSize::Px(28.0),
+                    ..default()
+                },
+                TextColor(Color::srgb(0.95, 0.97, 1.0)),
+                TextLayout::justify(Justify::Center),
+            ));
+            // The hunt's photographs, the latest four: each the site of a
+            // capture or a kill (`crate::photos`).
+            let shown = session.photos.len().saturating_sub(4);
+            if session.photos.is_empty() {
+                return;
+            }
+            summary
+                .spawn(Node {
+                    flex_direction: FlexDirection::Row,
+                    column_gap: Val::Px(14.0),
+                    ..default()
+                })
+                .with_children(|row| {
+                    for photo in &session.photos[shown..] {
+                        row.spawn(Node {
+                            flex_direction: FlexDirection::Column,
+                            align_items: AlignItems::Center,
+                            row_gap: Val::Px(4.0),
+                            ..default()
+                        })
+                        .with_children(|it| {
+                            it.spawn((
+                                ImageNode::new(photo.image.clone()),
+                                Node {
+                                    width: Val::Px(288.0),
+                                    height: Val::Px(162.0),
+                                    ..default()
+                                },
+                            ));
+                            it.spawn((
+                                Text::new(format!(
+                                    "a {}, {} at {:.0} min",
+                                    photo.species,
+                                    photo.taken.name(),
+                                    photo.hunt_seconds / 60.0
+                                )),
+                                TextFont {
+                                    font_size: FontSize::Px(16.0),
+                                    ..default()
+                                },
+                                TextColor(Color::srgb(0.85, 0.87, 0.9)),
+                            ));
+                        });
+                    }
+                });
+        });
 }
 
 /// `Enter` after a hunt: a new island, everything reset. The island is the
@@ -975,10 +1127,11 @@ fn start_a_new_hunt(
     if let Some(quarry) = next.quarry {
         chosen.0 = quarry;
     }
-    if let Some((kind, rifle, any_animal)) = next.hunt {
+    if let Some((kind, rifle, any_animal, darts)) = next.hunt {
         hunt.kind = kind;
         hunt.rifle = rifle;
         hunt.any_animal = any_animal;
+        hunt.darts = darts;
     }
     rebuild.requested = true;
     *vitals = PlayerVitals {

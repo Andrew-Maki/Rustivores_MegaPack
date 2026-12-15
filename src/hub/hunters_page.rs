@@ -737,6 +737,15 @@ fn last_hunt(profile: &Profile) -> String {
             None => ", for a species named on landing".to_string(),
         },
         HuntChoice::AnyAnimal => String::new(),
+        HuntChoice::Cull => format!(
+            " of the {}, with the {}",
+            last.quarry.as_deref().unwrap_or("species named on landing"),
+            if last.darts {
+                "tranquiliser"
+            } else {
+                last.rifle.name()
+            }
+        ),
     };
     format!(
         "Last chosen: {} on a {} island{detail}.",

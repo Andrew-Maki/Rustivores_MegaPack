@@ -300,7 +300,7 @@ fn patch_tint(gi: usize, gj: usize) -> f32 {
 
 fn update_chunk_lod(
     params: Res<TerrainRenderParams>,
-    camera: Single<&Transform, With<Camera3d>>,
+    camera: Single<&Transform, (With<Camera3d>, Without<crate::photos::PhotoCamera>)>,
     mut chunks: Query<(&mut TerrainChunk, &mut Mesh3d)>,
 ) {
     let eye = camera.translation;

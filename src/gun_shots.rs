@@ -55,7 +55,7 @@ enum View {
 /// The order they are fired in: the open three, the unlocked five, the
 /// crossbow again side-on, and the tranquiliser last, since a trophy hunt
 /// changes the session's quarry.
-const ORDER: [(Weapon, &str, View); 10] = [
+const ORDER: [(Weapon, &str, View); 11] = [
     (Weapon::SemiAuto, "semi-auto", View::Hunter),
     (Weapon::DoubleRifle, "double", View::Hunter),
     (Weapon::Bow, "bow", View::Hunter),
@@ -65,6 +65,7 @@ const ORDER: [(Weapon, &str, View); 10] = [
     (Weapon::Crossbow, "crossbow", View::Hunter),
     (Weapon::Crossbow, "crossbow-flight", View::Side),
     (Weapon::Shotgun, "shotgun", View::Hunter),
+    (Weapon::Mp5, "mp5", View::Hunter),
     (Weapon::Tranquiliser, "tranquiliser", View::Hunter),
 ];
 
@@ -84,7 +85,7 @@ impl Plugin for GunShotsPlugin {
             .insert_resource(CreatureParams {
                 roster: vec![Population {
                     species: Species::triceratops(),
-                    count: 6,
+                    count: 8,
                 }],
                 enabled: true,
                 roll: false,
@@ -122,6 +123,9 @@ struct GunShots {
     struck_at: Option<Vec3>,
     /// Bodies already dragged out of the frame.
     moved: Vec<Entity>,
+    /// After the last gun: 1 the hunt ended for its summary, 2 that
+    /// photographed — with the photographs of the kills on it.
+    summary: u8,
 }
 
 /// The dead, which are dragged out of the frame so the next animal does not
@@ -190,6 +194,7 @@ fn gun_shots(
     player: Single<(&mut Transform, &mut Player), Without<Creature>>,
     mut fire: MessageWriter<Fire>,
     mut exit: MessageWriter<AppExit>,
+    mut session: ResMut<crate::session::Session>,
 ) {
     let (armoury, in_flight, mut vitals) = shot;
     // The hunter is not what is under test: an animal the camera flies up
@@ -321,9 +326,34 @@ fn gun_shots(
         Quat::from_rotation_y(hunter_state.yaw) * Quat::from_rotation_x(hunter_state.pitch);
 
     if state.next >= ORDER.len() {
-        if now - state.started >= 1.5 {
+        // The hunt ended, so its summary shows the photographs of the kills
+        // (`crate::photos`), photographed in turn.
+        match state.summary {
+            0 => {
+                session.ending = Some(crate::session::Ending::Finished);
+                state.summary = 1;
+                state.started = now;
+                return;
+            }
+            1 if now - state.started >= 1.5 => {
+                photograph(&mut commands, "gun-summary");
+                state.summary = 2;
+                state.started = now;
+                return;
+            }
+            1 => return,
+            _ => {}
+        }
+        if now - state.started >= 1.0 {
+            if session.photos.is_empty() {
+                state.failures.push("no photographs of the kills".into());
+            }
             if state.failures.is_empty() {
-                info!("--gun-shots: PASS — every weapon fired, photographed and judged");
+                info!(
+                    "--gun-shots: PASS — every weapon fired, photographed and judged; {} kill \
+                     photographs",
+                    session.photos.len()
+                );
                 exit.write(AppExit::Success);
             } else {
                 warn!("--gun-shots: FAIL — {}", state.failures.join("; "));

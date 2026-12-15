@@ -46,6 +46,7 @@ pub fn unlocks_at(rifle: Rifle, params: &WeaponParams) -> Option<usize> {
         Rifle::Nitro => params.nitro_unlock,
         Rifle::Crossbow => params.crossbow_unlock,
         Rifle::Shotgun => params.shotgun_unlock,
+        Rifle::Mp5 => params.mp5_unlock,
     };
     Some(at as usize)
 }
@@ -398,7 +399,7 @@ mod tests {
         assert_eq!(open_at(4), four);
         assert_eq!(open_at(5), four);
         let mut six = four.clone();
-        six.push(Rifle::Shotgun);
+        six.extend([Rifle::Shotgun, Rifle::Mp5]);
         assert_eq!(open_at(6), six);
         assert_eq!(open_at(60), Rifle::ALL.to_vec());
 
@@ -491,6 +492,7 @@ mod tests {
                     kind: HuntType::Trophy,
                     rifle,
                     any_animal: false,
+                    darts: false,
                 };
                 let weapon = hunt.weapon();
                 assert_eq!(weapon, Weapon::Tranquiliser);
@@ -516,7 +518,7 @@ mod tests {
             newly_unlocked(4, 5, &params),
             vec!["longer-range dart rifle"]
         );
-        assert_eq!(newly_unlocked(5, 6, &params), vec!["shotgun"]);
+        assert_eq!(newly_unlocked(5, 6, &params), vec!["shotgun", "MP5"]);
         assert_eq!(newly_unlocked(7, 8, &params), vec!["faster-acting darts"]);
         // Several at once — a profile that jumped — in threshold order.
         assert_eq!(
@@ -528,6 +530,7 @@ mod tests {
                 "crossbow",
                 "longer-range dart rifle",
                 "shotgun",
+                "MP5",
                 "faster-acting darts",
             ]
         );

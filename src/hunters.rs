@@ -814,6 +814,7 @@ pub fn sample_hunters() -> Vec<Profile> {
                 hunt: HuntChoice::Named,
                 rifle: Rifle::default(),
                 quarry: Some("Yeti".into()),
+                darts: false,
             }),
             ..full
         },
@@ -825,6 +826,7 @@ pub fn sample_hunters() -> Vec<Profile> {
                 hunt: HuntChoice::Survive,
                 rifle: *Rifle::ALL.last().unwrap_or(&Rifle::default()),
                 quarry: None,
+                darts: false,
             }),
             ..default()
         },
@@ -993,6 +995,7 @@ mod tests {
             hunt: HuntChoice::Named,
             rifle: Default::default(),
             quarry: Some("Yeti".into()),
+            darts: false,
         });
         old.write(&root.join(LEGACY_FILE)).expect("write");
         let (hunters, profile) =

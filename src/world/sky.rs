@@ -419,8 +419,18 @@ fn dome_mesh(params: &SkyParams, radius: f32) -> Mesh {
 }
 
 /// The camera the sky is centred on, and the dome itself.
-type SkyCamera<'w, 's> =
-    Option<Single<'w, 's, &'static Transform, (With<Camera3d>, Without<SkyDome>)>>;
+type SkyCamera<'w, 's> = Option<
+    Single<
+        'w,
+        's,
+        &'static Transform,
+        (
+            With<Camera3d>,
+            Without<SkyDome>,
+            Without<crate::photos::PhotoCamera>,
+        ),
+    >,
+>;
 type Dome<'w, 's> = Option<Single<'w, 's, &'static mut Transform, With<SkyDome>>>;
 
 /// The sky is infinitely far: it moves with the camera, never past it.

@@ -5125,7 +5125,73 @@ fn session_test(
             if !pass {
                 fail(&mut state, "the any-animal rules did not hold".into());
             }
+            // Andrew, 2026-12-15: a cull — remove every one of a species.
             hunt.any_animal = false;
+            hunt.kind = HuntType::Cull;
+            session.message = None;
+            session.prompt_for = 0.0;
+            state.step = 8;
+            state.started = now;
+            info!("--session-test: 2c — a cull; every one of the species taken off the island");
+        }
+        (1, 8) => {
+            let Some(name) = session.quarry.clone() else {
+                if elapsed > SESSION_TEST_TIMEOUT {
+                    fail(&mut state, "the cull named no species".into());
+                    hunt.kind = HuntType::Trophy;
+                    state.phase = 2;
+                    state.step = 0;
+                }
+                return;
+            };
+            // Every one of it down, however it went: the cull is that they
+            // are gone.
+            let of_it: Vec<Entity> = animals
+                .iter()
+                .filter(|(_, species, _)| species.name == name)
+                .map(|(entity, ..)| entity)
+                .collect();
+            info!(
+                "--session-test: 2c — culling the {name}, {} on the island",
+                of_it.len()
+            );
+            for entity in of_it {
+                fell(
+                    &mut commands,
+                    entity,
+                    Body {
+                        captured: false,
+                        claimed: true,
+                    },
+                );
+            }
+            state.step = 9;
+            state.started = now;
+        }
+        (1, 9) => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let said = session
+                .message
+                .as_ref()
+                .is_some_and(|(text, _)| text.contains("CULL COMPLETE"));
+            let pass = said
+                && session.cull_done
+                && session.trophies == 3
+                && session.prompt_for > 0.0
+                && session.paid.last() == session.quarry.as_ref();
+            info!(
+                "--session-test: 2c — {} — the cull complete: {}, a trophy for it: trophies {} \
+                 (wanted 3)",
+                if pass { "PASS" } else { "FAIL" },
+                session.cull_done,
+                session.trophies,
+            );
+            if !pass {
+                fail(&mut state, "the cull".into());
+            }
+            hunt.kind = HuntType::Trophy;
             state.phase = 2;
             state.step = 0;
             state.started = now;

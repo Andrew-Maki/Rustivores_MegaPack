@@ -5,6 +5,36 @@ Working notes for picking this up cold. Design rationale lives in
 
 ## 2026-12-15 — pick up here
 
+**Latest, the same evening — built, committed locally, not pushed.** The
+details are in DESIGN.md under M5, "Andrew's calls, later on 2026-12-15", and
+"M6 objectives":
+- **MP5** at 6 trophies: 50 rounds, a 5-round burst per pull, one report per
+  pull (`Gun::burst`, `Armoury::burst`, `weapons::burst_dir`). `--rifle mp5`.
+- **Thermal scope perk** at 10 trophies: `T` toggles a white-hot heat view
+  anytime (`src/thermal.rs`). `--thermal` pins it on for a `--shot`.
+- **Cull hunt** (`HuntType::Cull`, hub choice "cull", `--hunt cull` or
+  `--hunt cull-darts`). Remove every one of a species, with a survival weapon
+  or the tranquiliser. A completed cull pays one trophy.
+- **Photographs** of every capture and hunter kill, a camera at the site
+  (`src/photos.rs`). Shown on the summary and in the trophy room.
+- **Decisions recorded:** the minimap *is* the motion tracker, and stays as it
+  is. Glacier climate has no gameplay effect.
+
+**Tested for these (Andrew: "tests for items created today"):**
+- 37 unit tests pass.
+- `--gun-shots` passes with the MP5 added. It now ends on a summary and
+  photographs it as `gun-summary.png`, showing three kill photographs.
+- `--session-test` passes with a new cull leg (2c).
+- Looked at: the heat view, the MP5 in hand, a kill photograph, and the
+  summary.
+
+**Found on the way:** the first photograph of a run was an empty sky,
+because the camera's pipelines were still compiling. A small warm-up camera
+now draws for the first six seconds (`photos::warm_up`).
+
+**Earlier the same day:** Andrew's six asks, then swimming washing the
+scent mask off, and culls on named hunts. The notes below cover those.
+
 **State:** Andrew's six asks are built and committed locally. Not pushed.
 The details are in DESIGN.md under M5, "Andrew's calls, 2026-12-15":
 - any-animal captures pay trophies;
@@ -61,7 +91,12 @@ call that region (over the rump, not up the tail).
   `masked_for`.
 - `--binoculars` pins them up for a `--shot`.
 
-**Open for Andrew:** nothing from today's work.
+**Open for Andrew:**
+- The MP5's numbers are mine: each round is 0.4 of a rifle round (a burst in
+  the body is two), 150 m range, and heard at 240 m.
+- Should a predator wiping out the cull species count as a completed cull?
+  As built it does: the species is gone, whoever took it.
+- Recovery, the third M6 objective, still needs defining.
 
 ## 2026-12-14 — earlier state
 

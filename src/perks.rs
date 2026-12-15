@@ -41,21 +41,25 @@ use crate::profile::Profile;
 use crate::session::Session;
 use crate::weapons::Armoury;
 
-/// The four perks.
+/// The five perks.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Perk {
     QuietFeet,
     FaintScent,
     SteadyAim,
     QuickHands,
+    /// Andrew, 2026-12-15: "thermal scope as a perk earned after 10
+    /// trophies" — `T` switches the view to heat, anywhere ([`crate::thermal`]).
+    Thermal,
 }
 
 impl Perk {
-    pub const ALL: [Perk; 4] = [
+    pub const ALL: [Perk; 5] = [
         Perk::QuietFeet,
         Perk::FaintScent,
         Perk::SteadyAim,
         Perk::QuickHands,
+        Perk::Thermal,
     ];
 
     /// Andrew's words for them.
@@ -65,6 +69,7 @@ impl Perk {
             Perk::FaintScent => "slower scent spread",
             Perk::SteadyAim => "steadier aim",
             Perk::QuickHands => "faster reloads",
+            Perk::Thermal => "thermal scope",
         }
     }
 
@@ -76,7 +81,14 @@ impl Perk {
             Perk::FaintScent => format!("scent carries {share:.0}% as far downwind"),
             Perk::SteadyAim => format!("the aim sways {share:.0}% as much"),
             Perk::QuickHands => format!("reloads take {share:.0}% of the time"),
+            Perk::Thermal => "T switches to a heat view: animals glow white-hot".to_string(),
         }
+    }
+
+    /// Whether it scales a mechanic — every perk but the thermal scope,
+    /// which is a view to switch to, not a multiplier.
+    pub fn scales(self) -> bool {
+        self != Perk::Thermal
     }
 }
 
@@ -103,6 +115,8 @@ pub struct PerkParams {
     pub steady_aim: PerkTerms,
     /// How long a reload takes.
     pub quick_hands: PerkTerms,
+    /// The thermal scope: only its count means anything.
+    pub thermal: PerkTerms,
     /// How long the HUD announces a perk the capture just earned.
     pub announce_seconds: f32,
 }
@@ -124,6 +138,8 @@ impl Default for PerkParams {
             // A fifth off every reload: the dart rifle's 4 s becomes 3.2 s,
             // the semi-auto's 3 s 2.4 s, the bow's 0.3 s 0.24 s.
             quick_hands: PerkTerms { at: 7, scale: 0.8 },
+            // Andrew, 2026-12-15: "earned after 10 trophies".
+            thermal: PerkTerms { at: 10, scale: 1.0 },
             announce_seconds: 8.0,
         }
     }
@@ -136,6 +152,7 @@ impl PerkParams {
             Perk::FaintScent => self.faint_scent,
             Perk::SteadyAim => self.steady_aim,
             Perk::QuickHands => self.quick_hands,
+            Perk::Thermal => self.thermal,
         }
     }
 
@@ -145,6 +162,7 @@ impl PerkParams {
             Perk::FaintScent => &mut self.faint_scent,
             Perk::SteadyAim => &mut self.steady_aim,
             Perk::QuickHands => &mut self.quick_hands,
+            Perk::Thermal => &mut self.thermal,
         }
     }
 }
@@ -462,7 +480,9 @@ pub fn panel_section(
                     .text(format!("{} at", perk.name()))
                     .suffix(" trophies"),
             );
-            slide(ui, &mut terms.scale, 0.25..=1.0, "  multiplier", "×");
+            if perk.scales() {
+                slide(ui, &mut terms.scale, 0.25..=1.0, "  multiplier", "×");
+            }
         }
         slide(
             ui,
@@ -549,13 +569,17 @@ mod tests {
         assert_eq!(held(3), vec![Perk::QuietFeet, Perk::FaintScent]);
         assert_eq!(held(5).len(), 3);
         assert_eq!(held(6).len(), 3);
-        assert_eq!(held(7), Perk::ALL.to_vec());
+        assert_eq!(held(7), Perk::ALL[..4].to_vec());
+        assert_eq!(held(9).len(), 4);
+        // Andrew, 2026-12-15: the thermal scope at ten.
+        assert_eq!(held(10), Perk::ALL.to_vec());
         assert_eq!(held(40), Perk::ALL.to_vec());
 
         assert_eq!(next(0, &params), Some((Perk::QuietFeet, 1)));
         assert_eq!(next(1, &params), Some((Perk::FaintScent, 2)));
         assert_eq!(next(5, &params), Some((Perk::QuickHands, 2)));
-        assert_eq!(next(7, &params), None);
+        assert_eq!(next(7, &params), Some((Perk::Thermal, 3)));
+        assert_eq!(next(10, &params), None);
 
         assert_eq!(newly_unlocked(0, 1, &params), vec![Perk::QuietFeet]);
         assert_eq!(newly_unlocked(3, 4, &params), vec![]);
@@ -757,7 +781,11 @@ mod tests {
             next.as_deref(),
             Some("next: faster reloads in 2 more trophies")
         );
-        assert_eq!(hub_lines(9, &params).1, None);
+        assert_eq!(
+            hub_lines(9, &params).1.as_deref(),
+            Some("next: thermal scope in 1 more trophy")
+        );
+        assert_eq!(hub_lines(10, &params).1, None);
         assert_eq!(
             banner_text(&[Perk::SteadyAim], &params),
             "NEW PERK, from your next hunt: steadier aim - the aim sways 70% as much"

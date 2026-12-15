@@ -61,6 +61,10 @@ pub struct Trophy {
     pub island: Island,
     /// How far into the hunt it was taken, in seconds.
     pub hunt_seconds: f32,
+    /// The photograph of the site where it was taken, a file under
+    /// `userdata/photos` ([`crate::photos`]). `None` for a trophy from
+    /// before there were photographs, or one whose photograph failed.
+    pub photo: Option<String>,
 }
 
 impl Default for Trophy {
@@ -71,6 +75,7 @@ impl Default for Trophy {
             taken_at: 0,
             island: Island::default(),
             hunt_seconds: 0.0,
+            photo: None,
         }
     }
 }
@@ -88,6 +93,7 @@ impl Trophy {
             taken_at,
             island,
             hunt_seconds,
+            photo: None,
         }
     }
 }
@@ -225,6 +231,7 @@ pub fn sample_profile() -> Profile {
         taken_at: days as u64 * 86_400,
         island,
         hunt_seconds: minutes * 60.0,
+        photo: None,
     };
     Profile {
         name: "Muldoon".into(),
@@ -505,6 +512,7 @@ mod tests {
             biome: Biome::Glacier,
             hunt: HuntChoice::Named,
             rifle: Rifle::Bow,
+            darts: false,
             quarry: Some("Yeti".into()),
             seed: 7,
         };

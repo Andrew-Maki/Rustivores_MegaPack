@@ -443,9 +443,21 @@ pub fn sight_picture(weapon: Weapon) -> Option<(Vec3, Vec3)> {
             v(0.0, SHOTGUN_BEAD_TOP, -0.715),
         ),
         Weapon::Crossbow => (crossbow::DOT + Vec3::Z * 0.025, crossbow::DOT),
+        // Through the drum's notch to the hooded post.
+        Weapon::Mp5 => (
+            v(0.0, MP5_SIGHT_TOP + MP5_DROP, MP5_REAR),
+            v(0.0, MP5_SIGHT_TOP, MP5_FRONT),
+        ),
         Weapon::Bow => return None,
     })
 }
+
+/// The MP5's sights: the rear drum over the back of the receiver, the
+/// hooded post over the cocking tube, and how high the post's top stands.
+const MP5_REAR: f32 = -0.06;
+const MP5_FRONT: f32 = -0.50;
+const MP5_SIGHT_TOP: f32 = 0.056;
+const MP5_DROP: f32 = 0.004;
 
 /// The rear sights' places along the guns.
 const NITRO_LEAF: f32 = -0.29;
@@ -524,7 +536,56 @@ fn parts(weapon: Weapon) -> Vec<Part> {
         Weapon::Nitro => nitro_parts(),
         Weapon::Crossbow => crossbow_parts(),
         Weapon::Shotgun => shotgun_parts(),
+        Weapon::Mp5 => mp5_parts(),
     }
+}
+
+/// An MP5: a long black receiver with the cocking tube along its top, a fat
+/// handguard, a short barrel with its three-lug muzzle, the curved magazine
+/// raked forward, a pistol grip, a fixed stock — and the drum rear sight and
+/// hooded front post that make the silhouette.
+fn mp5_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    let mut parts = vec![
+        block(v(0.036, 0.055, 0.24), v(0.0, -0.015, 0.13), Steel),
+        wrist(0.026, -0.02, 0.030, Steel),
+        block(v(0.042, 0.052, 0.40), v(0.0, 0.0, -0.22), Steel),
+        tube(0.010, 0.26, v(0.0, 0.030, -0.40), Steel),
+        block(v(0.052, 0.050, 0.18), v(0.0, -0.010, -0.47), Steel),
+        tube(0.009, 0.16, v(0.0, 0.0, -0.62), Blued),
+        tube(0.0125, 0.03, v(0.0, 0.0, -0.71), Steel),
+        // The magazine, curved: two straight lengths, the lower raked on.
+        block(v(0.026, 0.10, 0.040), v(0.0, -0.075, -0.25), Steel)
+            .turned(Quat::from_rotation_x(-0.20)),
+        block(v(0.026, 0.09, 0.040), v(0.0, -0.155, -0.225), Steel)
+            .turned(Quat::from_rotation_x(-0.42)),
+        // Pistol grip and trigger guard.
+        block(v(0.030, 0.09, 0.036), v(0.0, -0.07, -0.06), Steel)
+            .turned(Quat::from_rotation_x(0.30)),
+        block(v(0.008, 0.03, 0.06), v(0.0, -0.042, -0.11), Steel),
+        // The front post, standing on the cocking tube between the hood's
+        // two ears.
+        block(
+            v(0.004, MP5_SIGHT_TOP - 0.040, 0.006),
+            v(0.0, (MP5_SIGHT_TOP + 0.040) * 0.5, MP5_FRONT),
+            Steel,
+        ),
+        block(
+            v(0.004, 0.030, 0.020),
+            v(0.012, MP5_SIGHT_TOP - 0.010, MP5_FRONT),
+            Steel,
+        ),
+        block(
+            v(0.004, 0.030, 0.020),
+            v(-0.012, MP5_SIGHT_TOP - 0.010, MP5_FRONT),
+            Steel,
+        ),
+    ];
+    // The drum's notch, standing on the receiver.
+    let top = MP5_SIGHT_TOP + MP5_DROP + 0.003;
+    parts.extend(notch(top, top - 0.026, 0.006, 0.010, MP5_REAR));
+    parts
 }
 
 /// The coach gun's silhouette — two fat tubes you can tell apart, twin
@@ -1007,6 +1068,8 @@ pub fn kick_of(weapon: Weapon) -> f32 {
         Weapon::Crossbow => 0.5,
         Weapon::Tranquiliser => 0.45,
         Weapon::Bow => 0.3,
+        // Each round of a burst: light, and five of them in a row.
+        Weapon::Mp5 => 0.55,
     }
 }
 

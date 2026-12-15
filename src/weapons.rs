@@ -83,6 +83,11 @@ pub enum HuntType {
     /// rule is on show from the first click.
     #[default]
     Survival,
+    /// Andrew, 2026-12-15: "cull objective is remove a species from the
+    /// island". Every one of the named species gone — by bullet, by dart, or
+    /// in a predator's jaws — completes it, for one trophy. With a survival
+    /// weapon or the tranquiliser, chosen in the hub ([`Hunt::darts`]).
+    Cull,
 }
 
 impl HuntType {
@@ -90,6 +95,7 @@ impl HuntType {
         match self {
             HuntType::Trophy => "trophy hunt",
             HuntType::Survival => "hunt and survive",
+            HuntType::Cull => "cull",
         }
     }
 }
@@ -115,6 +121,8 @@ pub enum Rifle {
     Crossbow,
     /// See [`Weapon::Shotgun`].
     Shotgun,
+    /// See [`Weapon::Mp5`].
+    Mp5,
 }
 
 impl Rifle {
@@ -130,6 +138,7 @@ impl Rifle {
         Rifle::Nitro,
         Rifle::Crossbow,
         Rifle::Shotgun,
+        Rifle::Mp5,
     ];
 
     pub fn name(self) -> &'static str {
@@ -147,6 +156,7 @@ impl Rifle {
             Rifle::Nitro => Weapon::Nitro,
             Rifle::Crossbow => Weapon::Crossbow,
             Rifle::Shotgun => Weapon::Shotgun,
+            Rifle::Mp5 => Weapon::Mp5,
         }
     }
 
@@ -161,6 +171,7 @@ impl Rifle {
             "nitro" | "600" => Rifle::Nitro,
             "crossbow" => Rifle::Crossbow,
             "shotgun" => Rifle::Shotgun,
+            "mp5" => Rifle::Mp5,
             _ => return None,
         })
     }
@@ -192,12 +203,17 @@ pub enum Weapon {
     /// weak pellets, each its own round, falling off in power to a short
     /// range. Loud.
     Shotgun,
+    /// Six trophies (Andrew, 2026-12-15): "an MP5 with 50 rounds … 5 round
+    /// burst". Each pull of the trigger is a burst of five light rounds a
+    /// moment apart, climbing a little; ten bursts to a magazine. One pull,
+    /// one report, as far as the gunfire rule is concerned.
+    Mp5,
 }
 
 impl Weapon {
     /// Every weapon there is, survival and trophy: what the viewmodel builds
     /// a model for.
-    pub const ALL: [Weapon; 9] = [
+    pub const ALL: [Weapon; 10] = [
         Weapon::SemiAuto,
         Weapon::DoubleRifle,
         Weapon::Tranquiliser,
@@ -207,6 +223,7 @@ impl Weapon {
         Weapon::Nitro,
         Weapon::Crossbow,
         Weapon::Shotgun,
+        Weapon::Mp5,
     ];
 
     pub fn name(self) -> &'static str {
@@ -220,6 +237,7 @@ impl Weapon {
             Weapon::Nitro => ".600 Nitro double",
             Weapon::Crossbow => "crossbow",
             Weapon::Shotgun => "shotgun",
+            Weapon::Mp5 => "MP5",
         }
     }
 
@@ -267,6 +285,12 @@ pub struct Gun {
     /// radius ([`crate::creatures::behaviour::BehaviourParams::gunfire_radius`]).
     /// One for the rifles; nothing hears a silent weapon at all.
     pub report: f32,
+    /// Rounds a pull of the trigger fires: one, but for the MP5's burst of
+    /// five — the first at once, the rest `burst_gap` seconds apart, each
+    /// climbing `climb` radians above the last as the muzzle rises.
+    pub burst: u32,
+    pub burst_gap: f32,
+    pub climb: f32,
 }
 
 /// What one round of `power` does at `distance`, in rounds: its power, less
@@ -289,16 +313,23 @@ pub struct Hunt {
     /// take as many as they like — and since Andrew, 2026-12-15, every one
     /// is a trophy, as a named quarry's is. Meaningless on a survival hunt.
     pub any_animal: bool,
+    /// A cull with the tranquiliser rather than the survival weapon:
+    /// Andrew, 2026-12-15, "either, chosen in the hub". Meaningless on any
+    /// other hunt.
+    pub darts: bool,
 }
 
 impl Hunt {
     /// The one gun this hunt carries. A trophy hunt carries the tranquiliser
     /// whatever was chosen for survival, so no trophy count can ever put a
-    /// lethal weapon in a trophy hunter's hands.
+    /// lethal weapon in a trophy hunter's hands; a cull carries whichever
+    /// the hunter chose.
     pub fn weapon(&self) -> Weapon {
         match self.kind {
             HuntType::Trophy => Weapon::Tranquiliser,
             HuntType::Survival => self.rifle.weapon(),
+            HuntType::Cull if self.darts => Weapon::Tranquiliser,
+            HuntType::Cull => self.rifle.weapon(),
         }
     }
 
@@ -317,12 +348,13 @@ impl Hunt {
     }
 
     /// `Tab`, for development until the lodge chooses: survival, then a named
-    /// trophy hunt, then an open one, then round again.
+    /// trophy hunt, then an open one, then a cull, then round again.
     pub fn cycle(&mut self) {
         (self.kind, self.any_animal) = match (self.kind, self.any_animal) {
             (HuntType::Survival, _) => (HuntType::Trophy, false),
             (HuntType::Trophy, false) => (HuntType::Trophy, true),
-            (HuntType::Trophy, true) => (HuntType::Survival, false),
+            (HuntType::Trophy, true) => (HuntType::Cull, false),
+            (HuntType::Cull, _) => (HuntType::Survival, false),
         };
     }
 }
@@ -516,6 +548,27 @@ pub struct WeaponParams {
     /// [`Self::puff_size`]: nine small puffs make a charge's pattern.
     pub pellet_puff_share: f32,
 
+    // --- The MP5 (Andrew, 2026-12-15) ---
+    /// "An MP5 with 50 rounds available after 6 trophies … 5 round burst."
+    /// The rest are mine: a 9 mm round is light and slow next to a rifle's.
+    pub mp5_unlock: u32,
+    pub mp5_magazine: u32,
+    pub mp5_burst: u32,
+    /// Between the rounds of a burst: 800 a minute, the MP5's cyclic rate.
+    pub mp5_burst_gap: f32,
+    /// Between bursts: the trigger let go and pulled again.
+    pub mp5_interval: f32,
+    pub mp5_reload_seconds: f32,
+    /// What one round in the body does, in rounds: a burst of five is two.
+    pub mp5_power: f32,
+    pub mp5_range: f32,
+    pub mp5_speed: f32,
+    pub mp5_zero: f32,
+    /// How far the muzzle climbs each round of a burst, degrees.
+    pub mp5_climb_degrees: f32,
+    /// Its report: a pistol round is quieter than a rifle's.
+    pub mp5_report: f32,
+
     // --- Tranquiliser upgrades (Andrew, 2026-12-14) ---
     //
     // Upgrades to the one gun a trophy hunt carries, not guns to switch
@@ -613,6 +666,18 @@ impl Default for WeaponParams {
             shotgun_zero: 25.0,
             shotgun_report: 1.2,
             pellet_puff_share: 0.35,
+            mp5_unlock: 6,
+            mp5_magazine: 50,
+            mp5_burst: 5,
+            mp5_burst_gap: 0.075,
+            mp5_interval: 0.45,
+            mp5_reload_seconds: 3.0,
+            mp5_power: 0.4,
+            mp5_range: 150.0,
+            mp5_speed: 400.0,
+            mp5_zero: 50.0,
+            mp5_climb_degrees: 0.15,
+            mp5_report: 0.8,
             long_dart_unlock: 5,
             long_dart_speed: 170.0,
             long_dart_range: 170.0,
@@ -643,6 +708,9 @@ impl WeaponParams {
             spread: 0.0,
             falloff: 0.0,
             report: if weapon.is_loud() { 1.0 } else { 0.0 },
+            burst: 1,
+            burst_gap: 0.0,
+            climb: 0.0,
         };
         match weapon {
             Weapon::SemiAuto => Gun {
@@ -728,6 +796,23 @@ impl WeaponParams {
                 spread: self.shotgun_spread_degrees.max(0.0).to_radians(),
                 falloff: self.shotgun_falloff,
                 report: self.shotgun_report.max(0.0),
+                ..base
+            },
+            Weapon::Mp5 => Gun {
+                magazine: self.mp5_magazine.max(1),
+                reload_seconds: self.mp5_reload_seconds,
+                interval: self
+                    .mp5_interval
+                    .max(self.mp5_burst_gap * self.mp5_burst.saturating_sub(1) as f32),
+                power: self.mp5_power,
+                range: self.mp5_range,
+                speed: self.mp5_speed,
+                zero: self.mp5_zero,
+                report: self.mp5_report.max(0.0),
+                burst: self.mp5_burst.max(1),
+                burst_gap: self.mp5_burst_gap.max(0.0),
+                climb: self.mp5_climb_degrees.to_radians(),
+                ..base
             },
         }
     }
@@ -755,6 +840,45 @@ pub struct Armoury {
     /// `reloading_for` stays in the gun's own seconds and everything that
     /// reads a reload's progress from it agrees.
     pub reload_haste: f32,
+    /// A burst still leaving the barrel: the MP5's, after its first round.
+    pub burst: Option<Burst>,
+}
+
+/// The rest of a burst: how many rounds are still to go, how long until the
+/// next, how many have gone (for the climb), and the aim it was fired along.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Burst {
+    pub left: u32,
+    pub next_in: f32,
+    pub fired: u32,
+    pub from: Vec3,
+    pub dir: Vec3,
+}
+
+impl Armoury {
+    /// A round for a burst already under way: taken from the magazine if
+    /// there is one, starting the reload if it was the last.
+    pub fn burst_round(&mut self, gun: Gun) -> bool {
+        if self.rounds == 0 {
+            return false;
+        }
+        self.rounds -= 1;
+        if self.rounds == 0 {
+            self.reloading_for = gun.reload_seconds;
+        }
+        true
+    }
+}
+
+/// The aim of a burst's round `fired` after its first: tipped up by `climb`
+/// a round, as the muzzle rises, with a little sideways wander hashed from
+/// the round so a burst is a short string up the target and not a column.
+pub fn burst_dir(aim: Vec3, climb: f32, fired: u32, seed: u32) -> Vec3 {
+    let aim = aim.normalize_or(Vec3::NEG_Z);
+    let right = aim.cross(Vec3::Y).normalize_or(Vec3::X);
+    let up = climb * fired as f32;
+    let side = climb * 0.4 * (unit(hash3(seed, fired, 0x0B57)) * 2.0 - 1.0);
+    (Quat::from_axis_angle(Vec3::Y, side) * Quat::from_axis_angle(right, up) * aim).normalize()
 }
 
 impl Armoury {
@@ -1161,17 +1285,20 @@ impl Plugin for WeaponsPlugin {
         app.insert_resource(Hunt {
             kind: if flag("--hunt", "trophy") || flag("--hunt", "any") {
                 HuntType::Trophy
+            } else if flag("--hunt", "cull") || flag("--hunt", "cull-darts") {
+                HuntType::Cull
             } else {
                 HuntType::Survival
             },
-            // `--rifle double|bow|lever|heavy|nitro|crossbow|shotgun`: a dev
-            // choice, so it ignores the trophy locks the hub keeps.
+            // `--rifle double|bow|lever|heavy|nitro|crossbow|shotgun|mp5`: a
+            // dev choice, so it ignores the trophy locks the hub keeps.
             rifle: args
                 .windows(2)
                 .find(|pair| pair[0] == "--rifle")
                 .and_then(|pair| Rifle::parse(&pair[1]))
                 .unwrap_or_default(),
             any_animal: flag("--hunt", "any"),
+            darts: flag("--hunt", "cull-darts"),
         })
         .init_resource::<WeaponParams>()
         .init_resource::<Armoury>()
@@ -1362,6 +1489,38 @@ fn fire_rounds(
     if let Some((_, age)) = &mut armoury.last_result {
         *age += dt;
     }
+    let send = |in_flight: &mut InFlight, next_id: &mut u32, from: Vec3, dir: Vec3| {
+        *next_id = next_id.wrapping_add(1);
+        in_flight.0.push(Round {
+            id: *next_id,
+            weapon,
+            power: gun.power,
+            from,
+            at: from,
+            velocity: launch(dir, gun.speed, gun.zero, params.gravity),
+            travelled: 0.0,
+            range: gun.range,
+            falloff: gun.falloff,
+        });
+    };
+
+    // A burst under way: each round at its moment, climbing as it goes,
+    // until the burst or the magazine runs out. Silent to the gunfire rule —
+    // the pull that started it was the report (DESIGN.md: one step "each
+    // time the trigger is pulled").
+    if let Some(mut burst) = armoury.burst.take() {
+        burst.next_in -= dt;
+        while burst.left > 0 && burst.next_in <= 0.0 && armoury.burst_round(gun) {
+            let dir = burst_dir(burst.dir, gun.climb, burst.fired, *next_id);
+            send(&mut in_flight, &mut *next_id, burst.from, dir);
+            burst.fired += 1;
+            burst.left -= 1;
+            burst.next_in += gun.burst_gap.max(1e-3);
+        }
+        if burst.left > 0 && armoury.rounds > 0 && armoury.reloading_for <= 0.0 {
+            armoury.burst = Some(burst);
+        }
+    }
 
     for shot in fired.read() {
         if !armoury.fire(gun) {
@@ -1378,17 +1537,15 @@ fn fire_rounds(
             loosed.write(Loosed);
         }
         for dir in pellet_dirs(shot.dir, gun.pellets, gun.spread, next_id.wrapping_add(1)) {
-            *next_id = next_id.wrapping_add(1);
-            in_flight.0.push(Round {
-                id: *next_id,
-                weapon,
-                power: gun.power,
+            send(&mut in_flight, &mut *next_id, shot.from, dir);
+        }
+        if gun.burst > 1 && armoury.rounds > 0 {
+            armoury.burst = Some(Burst {
+                left: gun.burst - 1,
+                next_in: gun.burst_gap,
+                fired: 1,
                 from: shot.from,
-                at: shot.from,
-                velocity: launch(dir, gun.speed, gun.zero, params.gravity),
-                travelled: 0.0,
-                range: gun.range,
-                falloff: gun.falloff,
+                dir: shot.dir,
             });
         }
     }
@@ -1593,7 +1750,8 @@ fn fly_rounds(
             | Weapon::HeavySemiAuto
             | Weapon::Nitro
             | Weapon::Crossbow
-            | Weapon::Shotgun => {
+            | Weapon::Shotgun
+            | Weapon::Mp5 => {
                 // Seen and heard: a puff of blood where it went in, and the
                 // thump that comes back from a hit (`impact`, `audio`).
                 struck.write(crate::impact::Struck {
@@ -1932,13 +2090,14 @@ mod tests {
     /// and the bow too: it is lethal, and survival only (Andrew, 2026-12-14).
     #[test]
     fn a_trophy_hunt_carries_no_lethal_weapon() {
-        assert_eq!(Rifle::ALL.len(), 8);
+        assert_eq!(Rifle::ALL.len(), 9);
         for &rifle in Rifle::ALL {
             for any_animal in [false, true] {
                 let trophy = Hunt {
                     kind: HuntType::Trophy,
                     rifle,
                     any_animal,
+                    darts: false,
                 };
                 assert_eq!(trophy.weapon(), Weapon::Tranquiliser, "{rifle:?}");
             }
@@ -2001,6 +2160,7 @@ mod tests {
             ("nitro", Rifle::Nitro),
             ("crossbow", Rifle::Crossbow),
             ("shotgun", Rifle::Shotgun),
+            ("mp5", Rifle::Mp5),
         ] {
             assert_eq!(Rifle::parse(name), Some(rifle), "{name}");
         }
@@ -2227,6 +2387,7 @@ mod tests {
                     kind: HuntType::Survival,
                     rifle: Rifle::Bow,
                     any_animal: false,
+                    darts: false,
                 })
                 .init_resource::<WeaponParams>()
                 .init_resource::<BehaviourParams>()
@@ -2877,14 +3038,15 @@ mod tests {
         );
     }
 
-    /// `Tab` visits all three hunts and comes back: survival, a named trophy
-    /// hunt, an open one. "Any animal" is a trophy hunt — it carries the
-    /// dart — and never leaks into a survival hunt.
+    /// `Tab` visits all four hunts and comes back: survival, a named trophy
+    /// hunt, an open one, a cull. "Any animal" is a trophy hunt — it carries
+    /// the dart — and never leaks into a survival hunt; a cull carries the
+    /// survival weapon, or the dart if that was the choice.
     #[test]
     fn tab_visits_every_hunt_and_any_animal_is_a_trophy_hunt() {
         let mut hunt = Hunt::default();
         let mut seen = Vec::new();
-        for _ in 0..3 {
+        for _ in 0..4 {
             seen.push((hunt.kind, hunt.open()));
             hunt.cycle();
         }
@@ -2894,6 +3056,7 @@ mod tests {
                 (HuntType::Survival, false),
                 (HuntType::Trophy, false),
                 (HuntType::Trophy, true),
+                (HuntType::Cull, false),
             ]
         );
         assert_eq!((hunt.kind, hunt.open()), (HuntType::Survival, false));
@@ -2906,6 +3069,68 @@ mod tests {
             !stray.open(),
             "a survival hunt is never an open trophy hunt"
         );
+        let cull = Hunt {
+            kind: HuntType::Cull,
+            rifle: Rifle::Nitro,
+            ..default()
+        };
+        assert_eq!(cull.weapon(), Weapon::Nitro);
+        let darts = Hunt {
+            darts: true,
+            ..cull
+        };
+        assert_eq!(darts.weapon(), Weapon::Tranquiliser);
+        let survival = Hunt {
+            kind: HuntType::Survival,
+            darts: true,
+            ..cull
+        };
+        assert_eq!(survival.weapon(), Weapon::Nitro, "darts are a cull's only");
+    }
+
+    /// Andrew, 2026-12-15: an MP5, "50 rounds", "5 round burst". One pull is
+    /// one report and five rounds out over the burst, climbing; ten pulls
+    /// empty the magazine.
+    #[test]
+    fn the_mp5_fires_a_burst_of_five_from_fifty() {
+        let mut app = range::app();
+        range::arm(&mut app, Rifle::Mp5);
+        let from = range::sky(&app);
+        app.world_mut().write_message(Fire { from, dir: Vec3::X });
+        range::step(&mut app, 1.0 / 60.0);
+        assert_eq!(app.world().resource::<InFlight>().0.len(), 1, "one at once");
+        range::step(&mut app, 0.4);
+        let tally = range::tallied(&app);
+        assert_eq!(tally.gunshots, 1, "one report a burst");
+        let armoury = app.world().resource::<Armoury>();
+        assert_eq!(armoury.rounds, 45, "five from the fifty");
+        assert!(armoury.burst.is_none(), "the burst is done");
+        let params = WeaponParams::default();
+        let gun = params.gun(Weapon::Mp5);
+        assert_eq!((gun.magazine, gun.burst), (50, 5));
+        // Each round climbs above the last.
+        let aims: Vec<Vec3> = (1..5)
+            .map(|fired| burst_dir(Vec3::X, gun.climb, fired, 3))
+            .collect();
+        assert!(
+            aims.windows(2).all(|pair| pair[1].y > pair[0].y),
+            "{aims:?}"
+        );
+        assert!(aims.iter().all(|it| it.angle_between(Vec3::X) < 0.02));
+        // Ten pulls, and the magazine is out.
+        let mut armoury = Armoury::default();
+        armoury.tick(Weapon::Mp5, gun, 0.0);
+        let mut pulls = 0;
+        while armoury.rounds > 0 && pulls < 20 {
+            assert!(armoury.fire(gun));
+            for _ in 1..gun.burst {
+                armoury.burst_round(gun);
+            }
+            armoury.ready_in = 0.0;
+            pulls += 1;
+        }
+        assert_eq!(pulls, 10);
+        assert!(armoury.reloading_for > 0.0, "and reloading");
     }
 
     /// Andrew's three guns, 2026-12-04. The double rifle: two rounds at three

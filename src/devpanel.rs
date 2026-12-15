@@ -2106,6 +2106,7 @@ fn panel_ui(
                     for kind in [
                         crate::weapons::HuntType::Survival,
                         crate::weapons::HuntType::Trophy,
+                        crate::weapons::HuntType::Cull,
                     ] {
                         if ui
                             .selectable_label(movement.hunt.kind == kind, kind.name())
@@ -2116,6 +2117,9 @@ fn panel_ui(
                     }
                     if movement.hunt.kind == crate::weapons::HuntType::Trophy {
                         ui.checkbox(&mut movement.hunt.any_animal, "any animal");
+                    }
+                    if movement.hunt.kind == crate::weapons::HuntType::Cull {
+                        ui.checkbox(&mut movement.hunt.darts, "with the tranquiliser");
                     }
                 });
                 ui.horizontal_wrapped(|ui| {
@@ -2885,6 +2889,55 @@ fn trophy_armoury(ui: &mut egui::Ui, arms: &mut crate::weapons::WeaponParams) {
         0.0..=1.0,
         "a pellet's puff",
         "× a round's",
+    );
+    ui.label("MP5: a burst of five a pull, fifty to a magazine");
+    slide(ui, &mut arms.mp5_unlock, 0..=50, "opens at", " trophies");
+    slide(ui, &mut arms.mp5_magazine, 1..=200, "holds", "");
+    slide(ui, &mut arms.mp5_burst, 1..=10, "a burst is", " rounds");
+    slide(
+        ui,
+        &mut arms.mp5_burst_gap,
+        0.02..=0.3,
+        "between rounds",
+        " s",
+    );
+    slide(
+        ui,
+        &mut arms.mp5_interval,
+        0.1..=2.0,
+        "between bursts",
+        " s",
+    );
+    slide(ui, &mut arms.mp5_reload_seconds, 0.2..=15.0, "reload", " s");
+    slide(
+        ui,
+        &mut arms.mp5_power,
+        0.05..=3.0,
+        "a round does",
+        "× round",
+    );
+    slide(ui, &mut arms.mp5_range, 20.0..=600.0, "range", " m");
+    slide(
+        ui,
+        &mut arms.mp5_speed,
+        100.0..=900.0,
+        "muzzle speed",
+        " m/s",
+    );
+    slide(ui, &mut arms.mp5_zero, 0.0..=200.0, "sighted at", " m");
+    slide(
+        ui,
+        &mut arms.mp5_climb_degrees,
+        0.0..=1.0,
+        "climbs a round",
+        " deg",
+    );
+    slide(
+        ui,
+        &mut arms.mp5_report,
+        0.0..=5.0,
+        "heard",
+        "× the gunfire radius",
     );
     ui.label("tranquiliser upgrades: the trophy hunt's one gun, improved — never a second gun");
     slide(

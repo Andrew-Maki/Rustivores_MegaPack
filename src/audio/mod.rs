@@ -218,7 +218,9 @@ impl AudioParams {
 /// sounds with it. In step with the gun lowered for a reload on screen.
 pub fn reload_cues(weapon: Weapon) -> &'static [(f32, Mechanism)] {
     match weapon {
-        Weapon::SemiAuto | Weapon::HeavySemiAuto => &[
+        // The MP5 too: its magazine out and in, and the cocking handle
+        // slapped home.
+        Weapon::SemiAuto | Weapon::HeavySemiAuto | Weapon::Mp5 => &[
             (0.10, Mechanism::MagOut),
             (0.55, Mechanism::MagIn),
             (0.85, Mechanism::Bolt),
@@ -311,6 +313,8 @@ pub struct Sounds {
     crossbow: Handle<Synth>,
     /// The scent mask's hiss.
     spray: Handle<Synth>,
+    /// The MP5's five-round burst.
+    burst: Handle<Synth>,
     /// One per [`Mechanism`], in [`Mechanism::ALL`] order.
     mechanisms: Vec<Handle<Synth>>,
 }
@@ -456,6 +460,10 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         bow: sounds.add(synth::bow_release()),
         crossbow: sounds.add(synth::crossbow_release()),
         spray: sounds.add(synth::spray()),
+        burst: {
+            let mp5 = WeaponParams::default();
+            sounds.add(synth::burst(mp5.mp5_burst as usize, mp5.mp5_burst_gap))
+        },
         mechanisms: Mechanism::ALL
             .iter()
             .map(|&kind| sounds.add(synth::mechanism(kind)))
@@ -576,10 +584,13 @@ fn play_gunshots(
     mut commands: Commands,
     audio: Res<AudioParams>,
     sounds: Res<Sounds>,
+    hunt: Res<Hunt>,
     mut shots: MessageReader<crate::weapons::Gunshot>,
 ) {
     for shot in shots.read() {
-        let sound = if shot.loudness >= HEAVY_REPORT {
+        let sound = if hunt.weapon() == Weapon::Mp5 {
+            sounds.burst.clone()
+        } else if shot.loudness >= HEAVY_REPORT {
             sounds.heavy_gunshot.clone()
         } else {
             sounds.gunshot.clone()

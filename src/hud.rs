@@ -93,12 +93,13 @@ fn update_hud(
         Res<WeaponParams>,
         Res<crate::progression::Unlocked>,
         Res<crate::gear::GearParams>,
+        Res<crate::thermal::Thermal>,
     ),
     session: Res<Session>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
-    let (hunt, armoury, weapon_params, unlocked, gear) = weapons;
+    let (hunt, armoury, weapon_params, unlocked, gear, thermal) = weapons;
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())
@@ -266,6 +267,9 @@ fn update_hud(
     // The kit every hunter carries: the scent mask's sprays and its clock.
     out.push_str(&crate::gear::hud_line(&gear, &session));
     out.push('\n');
+    if thermal.on {
+        out.push_str("*** THERMAL - T to switch back ***\n");
+    }
     // What a capture just opened, for long enough to read — the hunter's
     // from the next hunt (Andrew, 2026-12-15: "upgrades appear next hunt").
     if !session.unlocked.is_empty() && session.elapsed - session.unlocked_at < 10.0 {

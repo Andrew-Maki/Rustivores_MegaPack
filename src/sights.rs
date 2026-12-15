@@ -128,7 +128,8 @@ pub fn sight_of(weapon: Weapon) -> Sight {
         | Weapon::LeverAction
         | Weapon::Nitro
         | Weapon::Crossbow
-        | Weapon::Shotgun => Sight::Iron,
+        | Weapon::Shotgun
+        | Weapon::Mp5 => Sight::Iron,
     }
 }
 
