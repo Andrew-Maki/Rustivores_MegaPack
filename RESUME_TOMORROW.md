@@ -5,12 +5,63 @@ Working notes for picking this up cold. Design rationale lives in
 
 ## 2026-12-14 — pick up here
 
-**State:** everything below is merged into `main` locally, through
-`929fc9b`. **Nothing is pushed yet; wait for Andrew's go-ahead.** 200 tests pass, and clippy and
-fmt are clean. On the merged tree, `--session-test`, `--compound-test`, `--bow-test`,
-`--shoot-test`, `--climb-test`, `--hub-shot` and `--trophy-shot` all exit 0.
-The worktrees `..\rustivores-{compound,bow,hub}` and their branches can be
-deleted once Andrew has looked: `git worktree remove`, then `git branch -d`.
+**State: M4 and M5 are complete and pushed** (Andrew's go-ahead: "finish
+off M5 and then push to github"). 249 tests pass, and clippy and fmt are
+clean. Every self-test exits 0 on the final tree: `--session-test`,
+`--compound-test`, `--bow-test`, `--shoot-test`, `--miss-test`,
+`--track-test`, `--climb-test`, `--perception-test`, `--regen-test`,
+`--gun-shots`, `--sights-shots`, `--hub-shot`, `--trophy-shot`,
+`--profiles-shot` and `--perks-shot`. Andrew watched them run and has
+approved the visuals ("I think we are good"). There are no worktrees
+left.
+
+**Next:** M6, the objectives (cull, photograph, recovery), or gear (its
+own milestone, by Andrew's call: binoculars, scent masking, a motion
+tracker, and minimap contacts that depend on gear). Andrew picks.
+
+**Late in the day, after the notes below, M5 was finished:**
+
+- **Trophy progression** (`progression.rs`, `gun_shots.rs`):
+  - five survival weapons unlock with the active hunter's lifetime trophy
+    count: lever-action at 2, heavy semi-auto, .600 Nitro and crossbow at
+    4, shotgun at 6;
+  - two tranquiliser upgrades: longer-range darts at 5, faster-acting
+    darts at 8;
+  - locked weapons show in the hub, and an unlock is announced during the
+    hunt and on the summary.
+- **Perks** (`perks.rs`, `aim.rs`):
+  - quieter footsteps at 1, slower scent spread at 3, steadier aim at 5,
+    faster reloads at 7;
+  - aim sway is new, so the steadier-aim perk has something to steady. It
+    is a breathing figure-of-eight that grows when winded.
+- **Named hunters** (`hunters.rs`, `hub/hunters_page.rs`):
+  - `userdata/profiles/<slug>.ron` plus an index; the old `profile.ron`
+    migrates;
+  - create, rename and delete (delete sets the file aside rather than
+    removing it), and switch in the hub.
+- **Sights** (`sights.rs`, `sights_shots.rs`):
+  - the right mouse button toggles them;
+  - the scoped semi-autos zoom 4× behind a drawn scope view, and every
+    other weapon zooms 1.3× with its sights centred;
+  - sway is steadier and walking slower while sighted.
+- **Merge fix:** `--perks-shot`'s sample hunter is now set up in
+  `profile.rs` beside `--trophy-shot`'s, because the hunters' loader
+  replaced the override that `perks.rs` set.
+- **Open questions from the four agents, not yet put to Andrew:**
+  - Guns: is 6 right for the shotgun, and should an upgrade earned
+    mid-hunt wait until the next hunt?
+  - Hit zones may sit about half a body behind the drawn torso; a bolt
+    counted as a body hit was seen at the tail base.
+  - Hunters: should delete really remove the file, and should switching
+    save half-made choices?
+  - Perks: is the aim sway wanted at that size, and should "slower scent"
+    also narrow the plume?
+  - Sights: should running drop the sights, and should reloading?
+
+## 2026-12-14 — earlier in the day
+
+**State at that point:** merged into `main` locally, through `929fc9b`. 200
+tests passed, and clippy and fmt were clean.
 
 The session's work, in order:
 

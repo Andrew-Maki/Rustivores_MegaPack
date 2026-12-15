@@ -2829,5 +2829,9 @@ The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
 `F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
 Tuning animal behaviour without it would have meant a rebuild per guess.
 
-Current milestone: **M3 — The hunt**, as of 2026-12-03. M2 is complete bar two
-rules that need an attack to exist, which is M3's first job.
+Current milestone: **M6 — Objectives**, as of 2026-12-14. M4 (the compound) and
+M5 (the hub: armoury, quarry pick, the saved trophy room, named hunters,
+trophy progression with weapons, dart upgrades and perks, and settings) are
+complete. Gear (binoculars, scent masking, a motion tracker, and minimap
+contacts that depend on gear) waits for a milestone of its own, by Andrew's
+call. Which comes first, gear or M6, is his to pick.
