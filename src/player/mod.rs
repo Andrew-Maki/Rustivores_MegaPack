@@ -350,13 +350,16 @@ fn movement(
     sights: (
         Res<crate::sights::SightParams>,
         Res<crate::sights::Sighting>,
+        Option<Res<crate::gear::Binoculars>>,
     ),
     player: Single<(&mut Player, &mut Transform)>,
 ) {
     let (mut player, mut transform) = player.into_inner();
     let dt = time.delta_secs();
     let (climb, ladder) = climbs;
-    let (sight_params, sighting) = sights;
+    let (sight_params, sighting, binoculars) = sights;
+    // Glassing is the sighted walk too.
+    let slowed = sighting.up || binoculars.is_some_and(|it| it.up);
 
     // Up a tree, or lying stunned at the foot of one, or on a ladder: the
     // climb owns the player's position. Noclip still works, as an escape
@@ -456,7 +459,7 @@ fn movement(
     let speed = if player.gait == Gait::Running {
         speed
     } else {
-        crate::sights::speed_cap(&sight_params, speed, sighting.up)
+        crate::sights::speed_cap(&sight_params, speed, slowed)
     };
     // Over their head: swimming. Depth is read where they are, from the one
     // heightfield, so the shoreline where wading turns into swimming is the

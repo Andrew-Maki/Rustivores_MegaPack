@@ -1,5 +1,4 @@
-//! Trophy progression: what a profile's lifetime count of named-quarry
-//! trophies opens.
+//! Trophy progression: what a profile's lifetime count of trophies opens.
 //!
 //! DESIGN.md, "Trophies count, but they are not worth points": every trophy
 //! is worth exactly one, and **how many** a profile has taken over its
@@ -20,6 +19,12 @@
 //! carries**, applied wherever the tranquiliser is built for a hunt
 //! ([`Unlocked::gun`]) — never a second gun to switch to, so a trophy hunter
 //! still carries nothing lethal, whatever the count.
+//!
+//! **Upgrades appear next hunt** (Andrew, 2026-12-15). A capture that
+//! crosses a threshold is announced at once, but the hunt goes on with what
+//! the hunter landed with: [`Unlocked`] is the count **carried into this
+//! hunt** ([`Session::carried`]), and the perks read the same figure. The
+//! hub, where the next hunt is chosen, shows the count as it stands.
 //!
 //! Locks are the hub's business: it shows a locked weapon and will not let it
 //! be chosen. The dev panel and `--rifle` are development and ignore them.
@@ -126,9 +131,12 @@ pub fn newly_unlocked(before: usize, after: usize, params: &WeaponParams) -> Vec
     opened.into_iter().map(|(_, name)| name).collect()
 }
 
-/// The active profile's lifetime trophy count, refreshed from [`Profile`]
-/// every frame: what every system that builds the hunt's gun reads, through
-/// [`Unlocked::gun`] and [`Unlocked::dart_onset`].
+/// The lifetime trophy count **this hunt was landed with**: what every system
+/// that builds the hunt's gun reads, through [`Unlocked::gun`] and
+/// [`Unlocked::dart_onset`], and what the perks are worked out from. A
+/// capture mid-hunt does not move it — upgrades appear next hunt — and while
+/// the hub is open it follows the profile, since the hub is choosing the
+/// next one. Kept by [`carry_the_count`].
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Unlocked {
     pub trophies: usize,
@@ -252,19 +260,64 @@ fn to_go(left: usize) -> String {
 
 pub struct ProgressionPlugin;
 
+/// Working out the count in force, first thing in the frame, so every system
+/// that applies an upgrade or a perk reads this frame's.
+#[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Carried;
+
 impl Plugin for ProgressionPlugin {
     fn build(&self, app: &mut App) {
-        app.init_resource::<Unlocked>().add_systems(
-            Update,
-            follow_the_trophies.after(crate::creatures::Deciding),
-        );
+        app.init_resource::<Unlocked>()
+            .add_systems(PreUpdate, carry_the_count.in_set(Carried))
+            .add_systems(
+                Update,
+                follow_the_trophies.after(crate::creatures::Deciding),
+            );
     }
 }
 
-/// Every frame: the count from the profile into [`Unlocked`] and the hub's
-/// [`Opened`]; a hub choice that is locked — a remembered choice on a
-/// profile with fewer trophies — back to the semi-auto; and when a capture
-/// on the island crosses a threshold, the news, on the HUD and the summary.
+/// The count the hunt was landed with, which the upgrades and perks are
+/// worked out from: the profile's as the hunt began — a new hunt resets the
+/// [`Session`], and the first frame of it with the hub shut takes the count
+/// — and the profile's as it stands while the hub is open. The rule, pure.
+pub fn in_force(live: usize, carried: Option<usize>, hub_open: bool) -> usize {
+    if hub_open {
+        live
+    } else {
+        carried.unwrap_or(live)
+    }
+}
+
+/// Andrew, 2026-12-15: **"upgrades appear next hunt."** Every frame: the
+/// count the hunt carried into [`Unlocked`], taking it from the profile on
+/// the hunt's first frame on the island.
+fn carry_the_count(
+    profile: Option<Res<Profile>>,
+    hub: Option<Res<Hub>>,
+    session: Option<ResMut<Session>>,
+    mut unlocked: ResMut<Unlocked>,
+) {
+    let live = profile.map_or(0, |it| it.trophies.len());
+    let hub_open = hub.is_some_and(|it| it.open);
+    let carried = match session {
+        Some(mut session) => {
+            if !hub_open && session.carried.is_none() {
+                session.carried = Some(live);
+            }
+            session.carried
+        }
+        None => None,
+    };
+    unlocked.set_if_neq(Unlocked {
+        trophies: in_force(live, carried, hub_open),
+    });
+}
+
+/// Every frame: the hub's [`Opened`] from the profile as it stands; a hub
+/// choice that is locked — a remembered choice on a profile with fewer
+/// trophies — back to the semi-auto; and when a capture on the island
+/// crosses a threshold, the news, on the HUD and the summary: unlocked, for
+/// the next hunt.
 ///
 /// The news is only for a rise **on the island** with a paid trophy this
 /// hunt behind it. A profile loaded or switched behind the hub is a
@@ -272,13 +325,11 @@ impl Plugin for ProgressionPlugin {
 fn follow_the_trophies(
     profile: Option<Res<Profile>>,
     params: Res<WeaponParams>,
-    mut unlocked: ResMut<Unlocked>,
     hub: Option<ResMut<Hub>>,
     session: Option<ResMut<Session>>,
     mut seen: Local<Option<usize>>,
 ) {
     let trophies = profile.map_or(0, |it| it.trophies.len());
-    unlocked.set_if_neq(Unlocked { trophies });
 
     let mut on_the_island = true;
     if let Some(mut hub) = hub {
@@ -511,6 +562,66 @@ mod tests {
             session.unlocked,
             vec!["heavy semi-auto", ".600 Nitro double", "crossbow"]
         );
-        assert_eq!(app.world().resource::<Unlocked>().trophies, 4);
+        // Announced, and the hunter's from the next hunt: this one carries on
+        // with the three it landed with.
+        assert_eq!(app.world().resource::<Unlocked>().trophies, 3);
+    }
+
+    /// Andrew, 2026-12-15: **"upgrades appear next hunt."** A capture that
+    /// takes a hunter from four trophies to five mid-hunt — the longer-range
+    /// dart rifle and the steadier-aim perk — is announced, but changes
+    /// neither the dart nor the perks until the next hunt lands; with the
+    /// hub open between hunts, the new count shows.
+    #[test]
+    fn upgrades_earned_mid_hunt_appear_next_hunt() {
+        use crate::perks::{ActivePerks, Perk, PerkParams};
+        let params = WeaponParams::default();
+        let mut app = App::new();
+        app.init_resource::<WeaponParams>()
+            .init_resource::<Profile>()
+            .init_resource::<Session>()
+            .init_resource::<PerkParams>()
+            .init_resource::<ActivePerks>()
+            .init_resource::<crate::weapons::Armoury>()
+            .add_plugins(ProgressionPlugin)
+            .add_systems(PreUpdate, crate::perks::refresh_perks.after(Carried));
+        let trophy = crate::profile::Trophy::default();
+        app.world_mut().resource_mut::<Profile>().trophies = vec![trophy.clone(); 4];
+        app.update();
+        let base = params.gun(Weapon::Tranquiliser);
+        let dart = |app: &App| {
+            app.world()
+                .resource::<Unlocked>()
+                .gun(&WeaponParams::default(), Weapon::Tranquiliser)
+        };
+        let steady = |app: &App| app.world().resource::<ActivePerks>().has(Perk::SteadyAim);
+        assert_eq!(dart(&app), base);
+        assert!(!steady(&app));
+
+        // The fifth, captured on this hunt.
+        app.world_mut().resource_mut::<Session>().trophies = 1;
+        app.world_mut()
+            .resource_mut::<Profile>()
+            .trophies
+            .push(trophy);
+        app.update();
+        app.update();
+        assert_eq!(
+            app.world().resource::<Session>().unlocked,
+            vec!["longer-range dart rifle"]
+        );
+        assert_eq!(dart(&app), base, "the dart changed mid-hunt");
+        assert!(!steady(&app), "the perk arrived mid-hunt");
+
+        // The next hunt: a fresh session, which takes the count again.
+        *app.world_mut().resource_mut::<Session>() = Session::default();
+        app.update();
+        assert_eq!(app.world().resource::<Unlocked>().trophies, 5);
+        assert_eq!(dart(&app).range, params.long_dart_range);
+        assert!(steady(&app));
+        // The rule itself: the hub shows the count as it stands.
+        assert_eq!(in_force(5, Some(4), true), 5);
+        assert_eq!(in_force(5, Some(4), false), 4);
+        assert_eq!(in_force(5, None, false), 5);
     }
 }

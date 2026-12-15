@@ -325,7 +325,8 @@ type Hunter<'w, 's> = Single<'w, 's, (&'static Player, &'static mut Projection)>
 #[expect(
     clippy::too_many_arguments,
     reason = "the toggle reads the mouse, the cursor and the UI's claim on it, \
-              everything that can take the hunter's hands, and the gun"
+              everything that can take the hunter's hands, the gun, and the \
+              binoculars it swaps with"
 )]
 fn raise_the_sights(
     time: Res<Time>,
@@ -338,6 +339,10 @@ fn raise_the_sights(
     cursor: Option<Single<&CursorOptions, With<PrimaryWindow>>>,
     mut sighting: ResMut<Sighting>,
     hunter: Option<Hunter>,
+    gear: (
+        Option<ResMut<crate::gear::Binoculars>>,
+        Option<Res<crate::gear::GearParams>>,
+    ),
 ) {
     let Some(hunter) = hunter else {
         return;
@@ -345,6 +350,7 @@ fn raise_the_sights(
     let (hunt, armoury) = weapons;
     let (climb, ladder) = climbs;
     let (session, hub) = ended;
+    let (mut binoculars, gear_params) = gear;
     let (player, mut projection) = hunter.into_inner();
     let weapon = hunt.weapon();
 
@@ -372,6 +378,15 @@ fn raise_the_sights(
             hands,
             changed,
         );
+        // Up to the sights puts the binoculars down (`crate::gear`).
+        if sighting.up
+            && !was
+            && let Some(binoculars) = binoculars.as_mut()
+            && binoculars.up
+            && binoculars.pinned.is_none()
+        {
+            binoculars.up = false;
+        }
         let reloading = params.lower_to_reload && armoury.reloading_for > 0.0;
         let target = raise_target(sighting.up, weapon, reloading);
         sighting.raised = approach(
@@ -383,7 +398,16 @@ fn raise_the_sights(
     }
     sighting.weapon = Some(weapon);
 
-    let fov = fov_at(&params, sight_of(weapon), sighting.raised);
+    // The lens: the sights' zoom, or the binoculars' while they are raised
+    // further — whichever magnifies more, so a swap from one to the other
+    // passes smoothly through both.
+    let sighted = fov_at(&params, sight_of(weapon), sighting.raised);
+    let fov = match (binoculars.as_deref(), gear_params.as_deref()) {
+        (Some(binoculars), Some(gear)) => {
+            sighted.min(crate::gear::binocular_fov(gear, &params, binoculars.raised))
+        }
+        _ => sighted,
+    };
     let near = near_at(&params, sighting.raised);
     if let Projection::Perspective(lens) = &mut *projection
         && ((lens.fov - fov).abs() > 1e-6 || (lens.near - near).abs() > 1e-6)
@@ -655,9 +679,11 @@ fn look_through_the_scope(
     mut images: ResMut<Assets<Image>>,
     mut nodes: ScopeNodes,
     mut shown: Shown,
+    binoculars: Option<Res<crate::gear::Binoculars>>,
 ) {
     let scoped = scope_shown(&params, hunt.weapon(), sighting.raised);
-    let sighting_now = sighting.raised > 0.25;
+    // Sighting, or looking through the binoculars: either replaces it.
+    let sighting_now = sighting.raised > 0.25 || binoculars.is_some_and(|it| it.raised > 0.25);
     for (mut visibility, part) in &mut shown {
         let want = match part {
             // The crosshair: hidden while sighting.

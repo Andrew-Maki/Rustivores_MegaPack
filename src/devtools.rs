@@ -680,7 +680,7 @@ fn track_test(
     heard: Res<crate::audio::Heard>,
     drop_zone: Res<crate::world::terrain::DropZone>,
 ) {
-    use crate::weapons::{HuntType, Rifle, TAIL, body_capsules};
+    use crate::weapons::{HuntType, Region, Rifle, aim_point};
 
     let now = time.elapsed_secs();
     if now < 2.0 {
@@ -768,14 +768,14 @@ fn track_test(
                 }
                 return;
             }
-            let (a, b, _) = body_capsules(
+            // The middle of the tail, well clear of the rump.
+            let point = aim_point(
+                Region::Tail,
                 at.translation,
                 creature.heading,
+                creature.pitch,
                 &Species::stegosaurus(),
-                weapon_params.hit_allowance,
-            )[TAIL];
-            // Two thirds of the way out along the tail, clear of the hips.
-            let point = a + (b - a) * 0.35;
+            );
             // Looking where it is aimed, so `hit.png` shows the hit.
             hunter.look_at(point, Vec3::Y);
             fire.write(crate::weapons::Fire {
@@ -797,17 +797,23 @@ fn track_test(
                 return;
             };
             let took = state.health_before - health.current;
-            let wanted = crate::creatures::LETHAL_ROUND * weapon_params.limb_share;
+            // Andrew, 2026-12-15: the tail is a minor wound, 5-10% of its life.
+            let (least, most) = (
+                health.max * weapon_params.minor_wound_min,
+                health.max * weapon_params.minor_wound_max,
+            );
             let run = behaviour
                 .errand
                 .filter(|it| it.act == Act::Flee)
                 .map(|it| it.to.distance(state.hit_site));
-            let pass = (took - wanted).abs() < 1.0
+            let pass = took >= least - 1.0
+                && took <= most + 1.0
+                && (health.minor - took).abs() < 1.0
                 && run.is_some_and(|it| it >= 55.0)
                 && bleeding.is_some();
             info!(
-                "--track-test: 1 — {} — took {took:.0} (wanted {wanted:.0}, half a round), runs \
-                 {} m, bleeding: {}",
+                "--track-test: 1 — {} — took {took:.0} (wanted {least:.0} to {most:.0}, a minor \
+                 wound), runs {} m, bleeding: {}",
                 if pass { "PASS" } else { "FAIL" },
                 run.map_or("nowhere".into(), |it| format!("{it:.0}")),
                 bleeding.is_some(),
@@ -909,15 +915,22 @@ fn track_test(
             }
             // Now a proper shot, from beside it, into the body.
             let Some(target) = state.target else { return };
-            let Ok((_, at, ..)) = animals.get(target) else {
+            let Ok((_, at, creature, _, species, ..)) = animals.get(target) else {
                 return;
             };
-            let side = at.translation + Vec3::new(0.0, 0.0, 30.0);
+            let body = aim_point(
+                Region::Body,
+                at.translation,
+                creature.heading,
+                creature.pitch,
+                species,
+            );
+            let side = body + Vec3::new(0.0, 0.0, 30.0);
             hunter.translation = Vec3::new(side.x, field.height_at(side.x, side.z) + 1.75, side.z);
             hunter_state.noclip = false;
             fire.write(crate::weapons::Fire {
                 from: hunter.translation,
-                dir: (at.translation - hunter.translation).normalize_or_zero(),
+                dir: (body - hunter.translation).normalize_or_zero(),
             });
             state.phase = 6;
             state.started = now;
@@ -957,11 +970,21 @@ fn track_test(
             };
             health.current = health.max * 0.3;
             state.health_before = health.current;
-            // From behind, so it runs rather than comes — and lays a trail
-            // long enough that the body is out of smelling range of its start.
+            // From behind and to one side, so it runs rather than comes — out
+            // of its sight, 35 degrees off its tail, which clears the tail for
+            // a round into the body — and lays a trail long enough that the
+            // body is out of smelling range of its start.
             creature.heading = 90.0f32.to_radians();
             behaviour.errand = None;
-            let behind = at.translation - Vec3::X * 30.0;
+            let body = aim_point(
+                Region::Body,
+                at.translation,
+                creature.heading,
+                creature.pitch,
+                &Species::stegosaurus(),
+            );
+            let (sin, cos) = 35.0f32.to_radians().sin_cos();
+            let behind = body + Vec3::new(-cos, 0.0, sin) * 30.0;
             hunter.translation = Vec3::new(
                 behind.x,
                 field.height_at(behind.x, behind.z) + 1.75,
@@ -969,7 +992,7 @@ fn track_test(
             );
             fire.write(crate::weapons::Fire {
                 from: hunter.translation,
-                dir: (at.translation - hunter.translation).normalize_or_zero(),
+                dir: (body - hunter.translation).normalize_or_zero(),
             });
             state.hit_site = at.translation.xz();
             state.phase = 8;
@@ -1455,7 +1478,7 @@ fn bow_test(
     puffs: MissPuffs,
     player: Single<(&mut Transform, &mut Player)>,
 ) {
-    use crate::weapons::{HEAD, HuntType, Landing, Rifle, Weapon, body_capsules, holdover};
+    use crate::weapons::{HuntType, Landing, Region, Rifle, Weapon, aim_point, holdover};
 
     let now = time.elapsed_secs();
     let (gunshots, loosed, landed) = &mut heard;
@@ -1478,6 +1501,13 @@ fn bow_test(
         (held - from).normalize_or_zero()
     };
     let on_the_ground = |xz: Vec2, up: f32| Vec3::new(xz.x, field.height_at(xz.x, xz.y) + up, xz.y);
+    // The middle of the body of the Pachycephalosaurus pinned at `offset`:
+    // the torso runs forward from the hips its root sits at.
+    let body_at = |anchor: Vec3, offset: Vec2| {
+        let species = Species::pachycephalosaurus();
+        let root = on_the_ground(anchor.xz() + offset, species.leg_length);
+        aim_point(Region::Body, root, broadside(offset), 0.0, &species)
+    };
     let alive = |animals: &BowAnimals, entity: Option<Entity>| {
         entity
             .and_then(|it| animals.get(it).ok())
@@ -1721,10 +1751,7 @@ fn bow_test(
             pin(&mut animals, state.target, BOW_TARGET, anchor);
             pin(&mut animals, state.header, BOW_HEADER, anchor);
             pin(&mut animals, state.far, BOW_FAR, anchor);
-            let body = on_the_ground(
-                anchor.xz() + BOW_TARGET,
-                Species::pachycephalosaurus().leg_length,
-            );
+            let body = body_at(anchor, BOW_TARGET);
             // Three arrows in and still standing: photographed from its
             // flank, the camera hovering, before the fourth. The shots still
             // leave from the stand.
@@ -1844,13 +1871,13 @@ fn bow_test(
                         state.step = 3;
                         return;
                     };
-                    let (a, b, _) = body_capsules(
+                    let skull = aim_point(
+                        Region::Head,
                         at.translation,
                         creature.heading,
+                        creature.pitch,
                         species,
-                        weapon_params.hit_allowance,
-                    )[HEAD];
-                    let skull = (a + b) * 0.5;
+                    );
                     hunter.look_at(skull, Vec3::Y);
                     info!("--bow-test: 3 — one arrow through a second one's skull, 27 m off");
                     state.shots = 0;
@@ -1887,10 +1914,7 @@ fn bow_test(
             let anchor = state.anchor;
             pin(&mut animals, state.far, BOW_FAR, anchor);
             hunter.translation = anchor;
-            let body = on_the_ground(
-                anchor.xz() + BOW_FAR,
-                Species::pachycephalosaurus().leg_length,
-            );
+            let body = body_at(anchor, BOW_FAR);
             if state.step == 0 {
                 if elapsed < 0.5 {
                     return;
@@ -4422,7 +4446,7 @@ fn shoot_test(
     mut animals: ShootAnimals,
     player: Single<(&mut Transform, &mut Player)>,
 ) {
-    use crate::weapons::{HEAD, HuntType, Rifle, body_capsules};
+    use crate::weapons::{HuntType, Region, Rifle, aim_point};
 
     let now = time.elapsed_secs();
     state.gunshots += heard.read().count() as u32;
@@ -4527,17 +4551,16 @@ fn shoot_test(
     state.target_was = target_at;
     let aim = |animals: &ShootAnimals, entity: Option<Entity>, head: bool| {
         let (_, at, _, species, creature, _) = animals.get(entity?).ok()?;
-        let point = if head {
-            let (a, b, _) = body_capsules(
-                at.translation,
-                creature?.heading,
-                species,
-                weapon_params.hit_allowance,
-            )[HEAD];
-            (a + b) * 0.5
-        } else {
-            at.translation
-        };
+        let creature = creature?;
+        // The skull, or the middle of the body — which runs forward from the
+        // hips the root sits at, so the root itself is the rump.
+        let point = aim_point(
+            if head { Region::Head } else { Region::Body },
+            at.translation,
+            creature.heading,
+            creature.pitch,
+            species,
+        );
         // Held over for the drop and led for the flight, as a hunter would:
         // since 2026-12-07 a round falls and takes time, and a dart at sixty
         // metres lands half a metre low and half a second late — time enough
@@ -5040,15 +5063,18 @@ fn session_test(
                     .as_ref()
                     .is_some_and(|(text, _)| text.contains(what))
             };
-            let pass = said("CAPTURED — a")
+            // Andrew, 2026-12-15: the any-animal hunt is a trophy hunt, so the
+            // capture pays — the named quarry's one, and now this one.
+            let pass = said("TROPHY — a")
                 && !said("QUARRY")
                 && !said("Main Quarry")
                 && session.prompt_for > 0.0
                 && session.quarry.is_none()
-                && session.trophies == 1;
+                && session.trophies == 2
+                && session.paid.len() == 2;
             info!(
                 "--session-test: 2b — {} — capture of anything offered the finish: {}, no \
-                 quarry or reassignment: {}, trophies still {} (any animal pays nothing)",
+                 quarry or reassignment: {}, trophies now {} (any animal pays: wanted 2)",
                 if pass { "PASS" } else { "FAIL" },
                 session.prompt_for > 0.0,
                 session.quarry.is_none() && !said("Main Quarry"),

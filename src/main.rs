@@ -9,6 +9,7 @@ mod audio;
 mod creatures;
 mod devpanel;
 mod devtools;
+mod gear;
 mod gun_shots;
 mod hub;
 mod hud;
@@ -117,8 +118,9 @@ fn main() -> AppExit {
         // After the profile, whose path `--perks-shot` may set.
         .add_plugins((perks::PerksPlugin, aim::AimPlugin))
         // The right mouse button's sights: the zoom, the gun at the eye and
-        // the scope's view.
-        .add_plugins(sights::SightsPlugin)
+        // the scope's view. And the kit every hunter carries: binoculars
+        // with a rangefinder, and the scent mask.
+        .add_plugins((sights::SightsPlugin, gear::GearPlugin))
         // Returned, so a self-test that writes a failing AppExit fails the
         // process too, and a script can tell.
         .run()

@@ -417,6 +417,37 @@ pub fn hit_thump() -> Synth {
     Synth::new(samples)
 }
 
+/// A spray of the scent mask: a short click of the valve, then a bright
+/// hiss that swells and dies over half a second. In the hunter's hands, and
+/// heard by nothing else on the island.
+pub fn spray() -> Synth {
+    let seconds = 0.55;
+    let length = (seconds * SAMPLE_RATE as f32) as usize;
+    let mut hiss: Vec<f32> = (0..length).map(|index| noise(index, 0x5B7A_0001)).collect();
+    // Bright: only the lowest of the rumble taken out of the noise.
+    let mut dull = hiss.clone();
+    low_pass(&mut dull, 0.08);
+    for (sample, low) in hiss.iter_mut().zip(&dull) {
+        *sample -= low;
+    }
+    let mut samples: Vec<f32> = hiss
+        .iter()
+        .enumerate()
+        .map(|(index, &hiss)| {
+            let t = index as f32 / SAMPLE_RATE as f32;
+            let swell = (t / 0.06).min(1.0) * (1.0 - (t / seconds)).max(0.0).powf(1.5);
+            let click = if t < 0.012 {
+                (t * 2900.0).sin() * 0.8
+            } else {
+                0.0
+            };
+            hiss * swell + click
+        })
+        .collect();
+    normalise(&mut samples, 0.6);
+    Synth::new(samples)
+}
+
 /// A part of a gun's action moving, for the reload.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Mechanism {

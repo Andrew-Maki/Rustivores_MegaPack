@@ -411,6 +411,7 @@ mod tests {
         let at = |current| Health {
             current,
             max: 400.0,
+            minor: 0.0,
         };
         assert!(!bleeds_out(&at(400.0), fraction), "unhurt");
         assert!(!bleeds_out(&at(150.0), fraction), "62% gone survives");

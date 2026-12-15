@@ -252,6 +252,79 @@ impl Trees {
                     && blocks(from, to, tree.base, margin, |up| tree.radius_at(up))
             })
     }
+
+    /// How far along the line from `from` to `to`, as a share of it, it
+    /// first runs into a trunk or a conifer's skirts — what the
+    /// rangefinder's laser stops on. `None` if it reaches `to` clear.
+    pub fn first_along(&self, from: Vec3, to: Vec3) -> Option<f32> {
+        first_along(&self.grid, from, to, |index| {
+            let tree = &self.spots[index];
+            crossing(from, to, tree.base, |up| tree.radius_at(up))
+        })
+    }
+}
+
+/// The first of the things filed in `grid` the line from `from` to `to`
+/// runs into, by `cross` — each a share of the line — searching the line a
+/// short stretch at a time, so a long line asks a few cells along it rather
+/// than every cell of the box round it.
+fn first_along(
+    grid: &Grid,
+    from: Vec3,
+    to: Vec3,
+    cross: impl Fn(usize) -> Option<f32>,
+) -> Option<f32> {
+    let stretch = CELL * 2.0;
+    let pieces = (from.xz().distance(to.xz()) / stretch).ceil().max(1.0) as usize;
+    let mut found: Option<f32> = None;
+    for piece in 0..pieces {
+        let a = from.lerp(to, piece as f32 / pieces as f32);
+        let b = from.lerp(to, (piece + 1) as f32 / pieces as f32);
+        let here = grid
+            .near(a.xz(), b.xz())
+            .filter_map(&cross)
+            .reduce(f32::min);
+        found = match (found, here) {
+            (Some(was), Some(now)) => Some(was.min(now)),
+            (was, now) => was.or(now),
+        };
+        // One more stretch after the first find: something filed a cell on
+        // can cross the line sooner than what was found here.
+        if found.is_some_and(|at| at * pieces as f32 <= piece as f32) {
+            break;
+        }
+    }
+    found
+}
+
+/// Where the line from `from` to `to` goes into something standing at
+/// `base`, `radius_at(up)` wide at each height above it, as a share of the
+/// line — near enough: it is judged at the line's closest approach to the
+/// thing's axis and backed off by the half-chord there. `None` if it misses.
+fn crossing(
+    from: Vec3,
+    to: Vec3,
+    base: Vec3,
+    radius_at: impl Fn(f32) -> Option<f32>,
+) -> Option<f32> {
+    let (a, span) = (from.xz(), to.xz() - from.xz());
+    let length_sq = span.length_squared();
+    if length_sq < 1e-4 {
+        return None;
+    }
+    let centre = base.xz();
+    let t = (centre - a).dot(span) / length_sq;
+    if !(0.0..=1.0).contains(&t) {
+        return None;
+    }
+    let up = from.y + (to.y - from.y) * t - base.y;
+    let radius = radius_at(up)?;
+    let miss = (a + span * t).distance(centre);
+    if miss >= radius {
+        return None;
+    }
+    let half_chord = (radius * radius - miss * miss).sqrt();
+    Some((t - half_chord / length_sq.sqrt()).max(0.0))
 }
 
 /// Whether something standing at `base`, `radius_at(up)` wide at each height
@@ -340,6 +413,15 @@ impl Cover {
         self.rock_grid.near(from.xz(), to.xz()).any(|index| {
             let rock = &self.rocks[index];
             blocks(from, to, rock.base, margin, |up| rock.radius_at(up))
+        })
+    }
+
+    /// How far along the line, as a share of it, it first runs into a
+    /// boulder: [`Trees::first_along`] for the rocks.
+    pub fn first_rock_along(&self, from: Vec3, to: Vec3) -> Option<f32> {
+        first_along(&self.rock_grid, from, to, |index| {
+            let rock = &self.rocks[index];
+            crossing(from, to, rock.base, |up| rock.radius_at(up))
         })
     }
 

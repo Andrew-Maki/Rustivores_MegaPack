@@ -182,7 +182,15 @@ fn sights_shots(
         // Facing across the line from the hunter (`--gun-shots`' rule).
         let to_hunter = -TARGET.normalize_or(Vec2::X);
         creature.heading = to_hunter.x.atan2(to_hunter.y) + std::f32::consts::FRAC_PI_2;
-        body = at.translation;
+        // Looking at the middle of its body, which runs forward from the
+        // hips its root sits at.
+        body = crate::weapons::aim_point(
+            crate::weapons::Region::Body,
+            at.translation,
+            creature.heading,
+            creature.pitch,
+            species,
+        );
         if let Some(mut behaviour) = behaviour {
             behaviour.home = spot;
             behaviour.errand = None;

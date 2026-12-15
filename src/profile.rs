@@ -3,10 +3,10 @@
 //!
 //! Andrew, 2026-12-14: "trophies are saved to `userdata` and kept between
 //! sessions", one mount per capture, labelled with its species, date and
-//! island — and, as before, **only a named quarry's capture counts**
-//! (DESIGN.md, "Only a named-species trophy hunt pays"). So a trophy is
-//! written exactly when [`Session::trophies`] rises, which only a named hunt's
-//! capture does.
+//! island. A capture pays on a named hunt when it is the quarry, and on an
+//! "any animal" hunt always (Andrew, 2026-12-15: "I'd like the any animal
+//! hunt to be a trophy hunt"). So a trophy is written exactly when
+//! [`Session::paid`] grows.
 //!
 //! Each hunter has one (`userdata/profiles/<slug>.ron`, see
 //! [`crate::hunters`], which reads, switches and keeps them); the active
@@ -300,8 +300,9 @@ impl Plugin for ProfilePlugin {
 }
 
 /// A capture that paid becomes a trophy, and the profile is saved there and
-/// then. Watches [`Session::trophies`], which only a named quarry's capture
-/// raises, so the rule of what pays lives in one place (`session.rs`).
+/// then. Watches [`Session::paid`] — the named quarry's captures, or on an
+/// "any animal" hunt every capture — so the rule of what pays lives in one
+/// place (`session.rs`), and each trophy is the species that was taken.
 fn record_trophies(
     session: Res<Session>,
     roster: Res<CreatureParams>,
@@ -309,20 +310,17 @@ fn record_trophies(
     rebuild: Res<WorldRebuild>,
     path: Res<ProfilePath>,
     mut profile: ResMut<Profile>,
-    mut paid: Local<usize>,
+    mut recorded: Local<usize>,
 ) {
-    // A new hunt starts the count again.
-    if session.trophies < *paid {
-        *paid = 0;
+    // A new hunt starts the list again.
+    if session.paid.len() < *recorded {
+        *recorded = 0;
     }
-    if session.trophies == *paid {
+    if session.paid.len() == *recorded {
         return;
     }
-    let new = session.trophies - *paid;
-    *paid = session.trophies;
-    let Some(name) = session.quarry.clone() else {
-        return;
-    };
+    let new: Vec<String> = session.paid[*recorded..].to_vec();
+    *recorded = session.paid.len();
     // The island as built, which is what was hunted on, rather than what the
     // panel might have been changed to since.
     let built = rebuild
@@ -330,34 +328,34 @@ fn record_trophies(
         .as_ref()
         .map(|it| &it.terrain)
         .unwrap_or(&terrain);
-    let Some(species) = roster
-        .roster
-        .iter()
-        .map(|it| &it.species)
-        .find(|it| it.name == name)
-        .cloned()
-        .or_else(|| {
-            Species::pool_for(built.biome)
-                .into_iter()
-                .find(|it| it.name == name)
-        })
-    else {
-        warn!("Profile: a {name} was captured but no such species is known");
-        return;
-    };
     let island = Island {
         biome: built.biome,
         seed: built.seed,
     };
-    for _ in 0..new {
+    for name in new {
+        let Some(species) = roster
+            .roster
+            .iter()
+            .map(|it| &it.species)
+            .find(|it| it.name == name)
+            .cloned()
+            .or_else(|| {
+                Species::pool_for(built.biome)
+                    .into_iter()
+                    .find(|it| it.name == name)
+            })
+        else {
+            warn!("Profile: a {name} was captured but no such species is known");
+            continue;
+        };
         profile
             .trophies
-            .push(Trophy::taken_now(species.clone(), island, session.elapsed));
+            .push(Trophy::taken_now(species, island, session.elapsed));
+        info!(
+            "Profile: a {name} for the trophy room — {} trophies",
+            profile.trophies.len()
+        );
     }
-    info!(
-        "Profile: a {name} for the trophy room — {} trophies",
-        profile.trophies.len()
-    );
     if let Some(at) = &path.0 {
         match profile.write(at) {
             Ok(()) => info!("Profile: saved {}", at.display()),

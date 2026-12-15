@@ -148,9 +148,10 @@ impl Page {
 pub enum HuntChoice {
     #[default]
     Survive,
-    /// A named trophy hunt — the one that pays.
+    /// A named trophy hunt: the quarry's captures pay.
     Named,
-    /// A trophy hunt for whatever turns up — the free hunt.
+    /// A trophy hunt for whatever turns up: every capture pays (Andrew,
+    /// 2026-12-15).
     AnyAnimal,
 }
 
@@ -287,7 +288,8 @@ impl Choices {
                 }
             ),
             HuntChoice::AnyAnimal => "A trophy hunt for any animal.\nTranquiliser only. Take \
-                                      whatever you like:\nthe free hunt pays no trophies."
+                                      whatever you like:\neach one you bring back alive is a \
+                                      trophy and a mount."
                 .to_string(),
         };
         format!("{island}\n\n{what}")
@@ -1484,6 +1486,7 @@ struct MenuInputs<'w> {
     hunters: Res<'w, Hunters>,
     hunters_page: Res<'w, hunters_page::HuntersPage>,
     perks: Res<'w, crate::perks::PerkParams>,
+    gear: Res<'w, crate::gear::GearParams>,
 }
 
 impl MenuInputs<'_> {
@@ -1496,6 +1499,7 @@ impl MenuInputs<'_> {
             || self.hunters.is_changed()
             || self.hunters_page.is_changed()
             || self.perks.is_changed()
+            || self.gear.is_changed()
     }
 
     /// What the menu shows of the settings. Compared rather than
@@ -1562,7 +1566,8 @@ fn draw_the_menu(
             );
             match hub.page {
                 Page::Hunt => {
-                    hunt_page(root, hub, inputs.profile.trophies.len(), font);
+                    let kit = crate::gear::kit_line(&inputs.gear);
+                    hunt_page(root, hub, inputs.profile.trophies.len(), &kit, font);
                     perks_card(root, inputs.profile.trophies.len(), &inputs.perks, font);
                 }
                 Page::Trophies => trophy_page(
@@ -1763,7 +1768,7 @@ fn line(
         });
 }
 
-fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: f32) {
+fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, kit: &str, font: f32) {
     let choices = &hub.choices;
     let focused = hub.row();
     let on = |row: Row| focused == Some(row);
@@ -1907,11 +1912,13 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, font: 
             ))
             .with_children(|card| {
                 text(card, &choices.describe(), font, LIGHT);
+                text(card, kit, font * 0.85, LIGHT);
                 text(
                     card,
                     &format!(
-                        "Trophies taken: {trophies}\nEvery capture of a named quarry is one \
-                         mount in the trophy room, and the count opens the armoury.\n\
+                        "Trophies taken: {trophies}\nEvery capture on a trophy hunt — the named \
+                         quarry, or anything on an any-animal hunt — is one mount in the trophy \
+                         room, and the count opens the armoury from the next hunt.\n\
                          Tranquiliser: {}",
                         hub.opened.dart_lines().join("; ")
                     ),
@@ -2053,8 +2060,8 @@ fn trophy_page(
         if count == 0 {
             text(
                 card,
-                "No trophies yet.\nName a species on a trophy hunt, tranquilise one and \
-                 bring it back:\nevery capture of a named quarry stands here.",
+                "No trophies yet.\nGo on a trophy hunt, tranquilise an animal and bring it \
+                 back:\nevery capture that pays stands here.",
                 font,
                 LIGHT,
             );

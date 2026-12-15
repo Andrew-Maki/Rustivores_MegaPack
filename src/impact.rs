@@ -42,6 +42,9 @@ pub struct Struck {
     pub from: Vec3,
     /// Unit length.
     pub dir: Vec3,
+    /// Where on the animal it went in: for the self-tests, which judge that a
+    /// shot aimed at the body was called the body.
+    pub region: crate::weapons::Region,
 }
 
 /// Beyond this a puff grows with distance, so it covers about the same patch

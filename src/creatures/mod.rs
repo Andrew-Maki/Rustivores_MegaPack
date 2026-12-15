@@ -2039,12 +2039,20 @@ const ARMS_FOLLOW_THE_REAR: f32 = 0.4;
 pub struct Health {
     pub current: f32,
     pub max: f32,
+    /// What minor wounds — the tail, a leg — have taken so far, in the same
+    /// points. Andrew, 2026-12-15: they "max out at 30 percent", so this is
+    /// what [`crate::weapons::minor_wound`] holds to that share of `max`.
+    pub minor: f32,
 }
 
 impl Health {
     pub fn full(species: &Species) -> Self {
         let max = species.max_health();
-        Self { current: max, max }
+        Self {
+            current: max,
+            max,
+            minor: 0.0,
+        }
     }
 
     /// How much is left, 1 untouched to 0 dead.
@@ -2416,11 +2424,93 @@ struct Parts {
     ornaments: Vec<(body::OrnamentOn, body::OrnamentMaterial, Handle<Mesh>)>,
 }
 
+/// How wide each part is drawn, as fractions of the body radius: at its base
+/// and at its far end. The tubes below are built from these, and the hit
+/// shapes ([`drawn_segments`]) are measured from the same numbers, so a round
+/// cannot land in a part that is not drawn there or miss one that is. The
+/// torso's own profile — 0.86 at the hips swelling to ~1.06 and back to 0.72
+/// at the shoulder — lives in [`body::torso_radius`].
+const NECK_WIDTH: f32 = 0.52;
+const HEAD_WIDTH: f32 = 0.40;
+const TAIL_WIDTHS: [(f32, f32); 3] = [(0.66, 0.48), (0.48, 0.30), (0.30, 0.06)];
+const THIGH_WIDTH: (f32, f32) = (0.40, 0.28);
+const SHIN_WIDTH: (f32, f32) = (0.26, 0.17);
+const FOOT_WIDTH: f32 = 0.17;
+const ARM_WIDTH: (f32, f32) = (0.20, 0.12);
+
+/// How far from its axis a part counts as hit, as a fraction of the body
+/// radius: the widest the torso, neck and skull are drawn, and the middle of
+/// the tail's and the limbs' tapers. The skull is given its jaw too — a
+/// carnivore's hangs open below it — which is the old head capsule's figure.
+pub fn hit_width(part: Part) -> f32 {
+    let middle = |(base, tip): (f32, f32)| (base + tip) * 0.5;
+    match part {
+        // The ribcage's swell, at its widest.
+        Part::Torso => (0..=16)
+            .map(|step| body::torso_radius(1.0, step as f32 / 16.0))
+            .fold(0.0, f32::max),
+        Part::Neck => NECK_WIDTH,
+        Part::Head => 0.45,
+        Part::Tail(segment) => middle(TAIL_WIDTHS[segment.min(2)]),
+        Part::Thigh => middle(THIGH_WIDTH),
+        Part::Shin => middle(SHIN_WIDTH),
+        Part::Foot => FOOT_WIDTH,
+        Part::Arm => middle(ARM_WIDTH),
+    }
+}
+
+/// One part of an animal as it is drawn, at rest, in its **heading frame**:
+/// +Z the way it faces, +Y up, the origin at the hips where the root sits.
+/// Turn by the heading and add the root's position for the world.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Segment {
+    pub part: Part,
+    /// Where the part starts — its joint — and where it ends.
+    pub from: Vec3,
+    pub to: Vec3,
+    /// How far from the line between them it counts as hit, metres:
+    /// [`hit_width`] of the body radius.
+    pub radius: f32,
+}
+
+/// Every part of an animal of `species` with its torso pitched `pitch` (its
+/// [`Creature::pitch`]), at rest: the skeleton walked exactly as
+/// [`spawn_one`] builds it, so a shot is judged against the body the hunter
+/// sees. The torso runs **forward** from the hips — the rump — to the
+/// shoulders, the neck from there to the base of the skull, the tail back
+/// from the rump.
+///
+/// The first hit capsules were laid out by hand and centred the torso on the
+/// root, which sits at the hips: they ran half a body behind the drawn
+/// animal, so a round into the base of the tail was called a body shot and
+/// one into the shoulder could miss (open question, 2026-12-14).
+pub fn drawn_segments(species: &Species, pitch: f32) -> Vec<Segment> {
+    let bones = skeleton_at(species, pitch);
+    let mut placed: Vec<(Vec3, Quat)> = Vec::with_capacity(bones.len());
+    let mut out = Vec::with_capacity(bones.len());
+    for bone in &bones {
+        let (parent_at, parent_turn) = match bone.parent {
+            None => (Vec3::ZERO, Quat::IDENTITY),
+            Some(index) => placed[index],
+        };
+        let at = parent_at + parent_turn * bone.translation;
+        let turn = parent_turn * bone.rest;
+        placed.push((at, turn));
+        out.push(Segment {
+            part: bone.part,
+            from: at,
+            to: at + turn * bone.tip,
+            radius: species.body_radius * hit_width(bone.part),
+        });
+    }
+    out
+}
+
 impl Parts {
     fn build(meshes: &mut Assets<Mesh>, species: &Species, skin: &skin::Skin) -> Self {
         let tail_piece = species.tail_length / 3.0;
         let r = species.body_radius;
-        let head_radius = r * 0.40;
+        let head_radius = r * HEAD_WIDTH;
         // The same numbers the bones and the tubes below are built from, or
         // a horn floats above its head or sinks into it.
         let frame = body::OrnamentFrame {
@@ -2429,7 +2519,7 @@ impl Parts {
             head_length: species.head_length,
             head_radius,
             tail_piece,
-            tail_tip_radius: r * 0.30,
+            tail_tip_radius: r * TAIL_WIDTHS[2].0,
         };
         let ornaments = species
             .ornaments
@@ -2441,7 +2531,7 @@ impl Parts {
         Self {
             ornaments,
             torso: meshes.add(body::torso(species.body_length, r, skin)),
-            neck: meshes.add(body::neck(species.neck_length, r * 0.52, skin)),
+            neck: meshes.add(body::neck(species.neck_length, r * NECK_WIDTH, skin)),
             head: meshes.add(body::head(
                 species.head_length,
                 head_radius,
@@ -2453,28 +2543,33 @@ impl Parts {
                 .then(|| meshes.add(body::teeth(species.head_length, head_radius, species.gape))),
             // Tapering down the tail, so it comes to a point rather than
             // stopping like a cut rope.
-            tail: [
-                meshes.add(body::tail_segment(tail_piece, r * 0.66, r * 0.48, 0, skin)),
-                meshes.add(body::tail_segment(tail_piece, r * 0.48, r * 0.30, 1, skin)),
-                meshes.add(body::tail_segment(tail_piece, r * 0.30, r * 0.06, 2, skin)),
-            ],
+            tail: [0, 1, 2].map(|segment| {
+                let (base, tip) = TAIL_WIDTHS[segment];
+                meshes.add(body::tail_segment(
+                    tail_piece,
+                    r * base,
+                    r * tip,
+                    segment as u8,
+                    skin,
+                ))
+            }),
             thigh: meshes.add(body::limb_segment(
                 species.leg_length * THIGH_OF_LEG,
-                r * 0.40,
-                r * 0.28,
+                r * THIGH_WIDTH.0,
+                r * THIGH_WIDTH.1,
                 skin,
             )),
             shin: meshes.add(body::limb_segment(
                 species.leg_length * SHIN_OF_LEG,
-                r * 0.26,
-                r * 0.17,
+                r * SHIN_WIDTH.0,
+                r * SHIN_WIDTH.1,
                 skin,
             )),
-            foot: meshes.add(body::foot(r * 0.58, r * 0.17, skin)),
+            foot: meshes.add(body::foot(r * 0.58, r * FOOT_WIDTH, skin)),
             arm: meshes.add(body::limb_segment(
                 species.foreleg_length,
-                r * 0.20,
-                r * 0.12,
+                r * ARM_WIDTH.0,
+                r * ARM_WIDTH.1,
                 skin,
             )),
         }
@@ -2538,9 +2633,10 @@ struct Bone {
     part: Part,
 }
 
-/// Which mesh a bone wears.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Part {
+/// Which mesh a bone wears — and, read by [`drawn_segments`], which part of
+/// the animal a round went into.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Part {
     Torso,
     Neck,
     Head,
@@ -2556,6 +2652,13 @@ enum Part {
 /// Local +Z is forward and the root sits at the hips, so the torso runs forward
 /// from the origin and the tail runs back from it.
 fn skeleton(species: &Species) -> Vec<Bone> {
+    skeleton_at(species, species.upright)
+}
+
+/// [`skeleton`], with the torso pitched `pitch` rather than at its rest: a
+/// bear reared up to warn. What hangs off the torso is turned back by the
+/// pitch, as [`animate`] turns it, so the legs stay under it.
+fn skeleton_at(species: &Species, pitch: f32) -> Vec<Bone> {
     let r = species.body_radius;
     let piece = species.tail_length / 3.0;
     let thigh = species.leg_length * THIGH_OF_LEG;
@@ -2563,7 +2666,6 @@ fn skeleton(species: &Species) -> Vec<Bone> {
     // An upright torso, levelled back for what hangs off it: the neck, the
     // legs and the arms are posed as for a level animal and then turned back
     // by the pitch, so they keep their bearing on the world.
-    let pitch = species.upright;
     let level = Quat::from_rotation_x(pitch);
 
     let mut bones = vec![

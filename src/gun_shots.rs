@@ -108,6 +108,9 @@ struct GunShots {
     gunshots: Vec<f32>,
     loosed: u32,
     struck: u32,
+    /// Of those, the ones called the body — Andrew's "rump to base of
+    /// skull", which is where every shot here is aimed.
+    in_the_body: u32,
     /// How many rounds the shot sent, counted the first frame any are seen.
     launched: Option<usize>,
     photographed: bool,
@@ -200,6 +203,9 @@ fn gun_shots(
     for hit in struck.read() {
         state.struck += 1;
         state.struck_at = Some(hit.at);
+        if hit.region == crate::weapons::Region::Body {
+            state.in_the_body += 1;
+        }
     }
     if now < 3.0 || state.step == 3 {
         return;
@@ -265,10 +271,18 @@ fn gun_shots(
             }
         }
     }
-    let Ok((_, body, ..)) = animals.get(target) else {
+    let Ok((_, body, species, creature, ..)) = animals.get(target) else {
         return;
     };
-    let body = body.translation;
+    // The middle of the body: the torso runs forward from the hips the root
+    // sits at, so aiming at the root is aiming at the rump.
+    let body = crate::weapons::aim_point(
+        crate::weapons::Region::Body,
+        body.translation,
+        creature.heading,
+        creature.pitch,
+        species,
+    );
     for (entity, mut at) in &mut bodies {
         if state.moved.contains(&entity) {
             continue;
@@ -360,6 +374,7 @@ fn gun_shots(
             state.gunshots.clear();
             state.loosed = 0;
             state.struck = 0;
+            state.in_the_body = 0;
             state.launched = None;
             state.photographed = false;
             state.stuck_photographed = false;
@@ -426,20 +441,29 @@ fn gun_shots(
             if weapon.is_lethal() && state.struck == 0 {
                 wrong.push("missed the Triceratops".into());
             }
+            // Aimed at the middle of the body, every round that hit is the
+            // body — a charge's pellets most of them, at their spread.
+            if weapon.is_lethal() && state.in_the_body * 3 < state.struck * 2 {
+                wrong.push(format!(
+                    "{} of {} hits called the body",
+                    state.in_the_body, state.struck
+                ));
+            }
             if !weapon.is_lethal()
-                && !armoury
-                    .last_result
-                    .as_ref()
-                    .is_some_and(|(text, _)| text.starts_with("DART"))
+                && !armoury.last_result.as_ref().is_some_and(|(text, _)| {
+                    text.starts_with("DART") && !text.contains("does not count")
+                })
             {
-                wrong.push("no dart went in".into());
+                wrong.push("no dart went into the body".into());
             }
             if wrong.is_empty() {
                 info!(
-                    "--gun-shots: {} — PASS: {} heard by the island, {launched} rounds out, {} hits",
+                    "--gun-shots: {} — PASS: {} heard by the island, {launched} rounds out, {} \
+                     hits, {} in the body",
                     weapon.name(),
                     state.gunshots.len(),
                     state.struck,
+                    state.in_the_body,
                 );
             } else {
                 let what = format!("{}: {}", weapon.name(), wrong.join(", "));

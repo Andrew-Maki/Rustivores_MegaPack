@@ -188,6 +188,9 @@ pub struct Settings {
     /// The sights: their zooms, raise, steadiness and pace, and the scope's
     /// look.
     pub sights: SightParams,
+    /// The kit: the binoculars' zoom and rangefinder, the scent mask's
+    /// sprays.
+    pub gear: crate::gear::GearParams,
 }
 
 impl Settings {
@@ -272,6 +275,7 @@ fn load_at_startup(
     mut perks: ResMut<PerkParams>,
     mut aim: ResMut<AimParams>,
     mut sights: ResMut<SightParams>,
+    mut gear: ResMut<crate::gear::GearParams>,
 ) {
     // An explicit `--quality` on the command line wins, so a benchmark can
     // measure a preset without touching the saved file.
@@ -297,6 +301,7 @@ fn load_at_startup(
         *perks = settings.perks;
         *aim = settings.aim;
         *sights = settings.sights;
+        *gear = settings.gear;
         io.quality = Some(settings.quality);
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
@@ -330,6 +335,7 @@ fn service_requests(
     mut perks: ResMut<PerkParams>,
     mut aim: ResMut<AimParams>,
     mut sights: ResMut<SightParams>,
+    mut gear: ResMut<crate::gear::GearParams>,
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
@@ -357,6 +363,7 @@ fn service_requests(
             perks: perks.clone(),
             aim: aim.clone(),
             sights: sights.clone(),
+            gear: gear.clone(),
         };
 
         io.status = match settings.write(&settings_path()) {
@@ -382,6 +389,7 @@ fn service_requests(
                 *perks = settings.perks;
                 *aim = settings.aim;
                 *sights = settings.sights;
+                *gear = settings.gear;
                 io.quality = Some(settings.quality);
                 format!("loaded {SETTINGS_FILE}")
             }

@@ -309,6 +309,8 @@ pub struct Sounds {
     hit: Handle<Synth>,
     bow: Handle<Synth>,
     crossbow: Handle<Synth>,
+    /// The scent mask's hiss.
+    spray: Handle<Synth>,
     /// One per [`Mechanism`], in [`Mechanism::ALL`] order.
     mechanisms: Vec<Handle<Synth>>,
 }
@@ -403,6 +405,7 @@ impl Plugin for GameAudioPlugin {
                 voice_the_animals,
                 play_gunshots,
                 play_bow,
+                play_sprays,
                 (hear_hits, arrive).chain(),
                 play_reloads.after(crate::weapons::Shooting),
             ),
@@ -452,6 +455,7 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         hit: sounds.add(synth::hit_thump()),
         bow: sounds.add(synth::bow_release()),
         crossbow: sounds.add(synth::crossbow_release()),
+        spray: sounds.add(synth::spray()),
         mechanisms: Mechanism::ALL
             .iter()
             .map(|&kind| sounds.add(synth::mechanism(kind)))
@@ -585,6 +589,23 @@ fn play_gunshots(
             PlaybackSettings::DESPAWN.with_volume(Volume::Linear(
                 audio.sfx() * report_level(audio.gunshot_volume, shot.loudness),
             )),
+        ));
+    }
+}
+
+/// The scent mask's hiss: in the hunter's hands, so not spatial, and heard
+/// by nothing on the island — no creature reads [`crate::gear::Sprayed`].
+fn play_sprays(
+    mut commands: Commands,
+    audio: Res<AudioParams>,
+    sounds: Res<Sounds>,
+    mut sprayed: MessageReader<crate::gear::Sprayed>,
+) {
+    for _ in sprayed.read() {
+        commands.spawn((
+            AudioPlayer(sounds.spray.clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(audio.sfx() * audio.reload_volume)),
         ));
     }
 }

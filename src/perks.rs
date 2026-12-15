@@ -28,9 +28,10 @@
 //! the even ones (2, 4, 6): from the first trophy to the seventh, every one
 //! brings something.
 //!
-//! [`ActivePerks`] is recomputed from [`Profile`] every frame, so whatever
-//! changes the active profile — a capture, or the hub switching hunters —
-//! changes the perks with it, with no event to miss.
+//! [`ActivePerks`] is recomputed every frame from the count the hunt was
+//! landed with ([`crate::progression::Unlocked`]): **a perk a capture earns
+//! appears next hunt** (Andrew, 2026-12-15), as the dart upgrades do. It is
+//! announced at once, and the hub shows it held.
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -265,8 +266,8 @@ impl Plugin for PerksPlugin {
             .init_resource::<PerkNews>()
             .add_systems(Startup, spawn_banner)
             // First thing in the frame, so every system that applies a perk
-            // reads this frame's.
-            .add_systems(PreUpdate, refresh_perks)
+            // reads this frame's — after the count in force is worked out.
+            .add_systems(PreUpdate, refresh_perks.after(crate::progression::Carried))
             .add_systems(
                 Update,
                 (announce_perks, show_banner)
@@ -276,15 +277,16 @@ impl Plugin for PerksPlugin {
     }
 }
 
-/// Work the perks out from the active profile, and hand the reload's share to
-/// the armoury, which is where a reload counts down.
-fn refresh_perks(
-    profile: Res<Profile>,
+/// Work the perks out from the count the hunt carried — the profile's as
+/// the hunt began, or as it stands with the hub open — and hand the
+/// reload's share to the armoury, which is where a reload counts down.
+pub(crate) fn refresh_perks(
+    carried: Res<crate::progression::Unlocked>,
     params: Res<PerkParams>,
     mut perks: ResMut<ActivePerks>,
     mut armoury: ResMut<Armoury>,
 ) {
-    let now = active(profile.trophies.len(), &params);
+    let now = active(carried.trophies, &params);
     if *perks != now {
         *perks = now;
     }
@@ -384,13 +386,14 @@ fn show_banner(
     }
 }
 
-/// "NEW PERK: quieter footsteps - footsteps carry 75% as far", one line each.
+/// "NEW PERK, from your next hunt: quieter footsteps - footsteps carry 75% as
+/// far", one line each.
 pub fn banner_text(earned: &[Perk], params: &PerkParams) -> String {
     earned
         .iter()
         .map(|perk| {
             format!(
-                "NEW PERK: {} - {}",
+                "NEW PERK, from your next hunt: {} - {}",
                 perk.name(),
                 perk.effect(params.terms(*perk).scale)
             )
@@ -438,7 +441,7 @@ pub fn panel_section(
     };
     egui::CollapsingHeader::new("Perks and aim sway  (live)").show(ui, |ui| {
         ui.label(format!(
-            "this profile: {} trophies, holding {}",
+            "this hunt carries {} trophies (a capture counts from the next), holding {}",
             perks.trophies,
             if perks.held.is_empty() {
                 "no perks".to_string()
@@ -626,7 +629,8 @@ mod tests {
         let wind = WindParams::default();
         let params = PerkParams::default();
         for speed in [wind.inland_speed, wind.shore_speed, wind.mountain_speed] {
-            let carries = |trophies| hunter_scent_range(&wind, speed, &active(trophies, &params));
+            let carries =
+                |trophies| hunter_scent_range(&wind, speed, &active(trophies, &params), 1.0);
             assert_eq!(carries(2), wind.scent_range(speed));
             assert!((carries(3) - wind.scent_range(speed) * 0.8).abs() < 1e-3);
         }
@@ -720,7 +724,7 @@ mod tests {
         assert!(shown);
         assert_eq!(
             text,
-            "NEW PERK: quieter footsteps - footsteps carry 75% as far"
+            "NEW PERK, from your next hunt: quieter footsteps - footsteps carry 75% as far"
         );
 
         // Two more trophies arriving while the hub is open — a different
@@ -756,7 +760,7 @@ mod tests {
         assert_eq!(hub_lines(9, &params).1, None);
         assert_eq!(
             banner_text(&[Perk::SteadyAim], &params),
-            "NEW PERK: steadier aim - the aim sways 70% as much"
+            "NEW PERK, from your next hunt: steadier aim - the aim sways 70% as much"
         );
     }
 }

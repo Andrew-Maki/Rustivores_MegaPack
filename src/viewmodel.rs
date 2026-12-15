@@ -3,8 +3,11 @@
 //!
 //! Visual debt until 2026-12-11, when Andrew asked for it. It is also a little
 //! readability: which gun the hunt carries is now on screen rather than only
-//! in a HUD line, and the tranquiliser shows its orange dart sitting in the
-//! breech while it is loaded and an empty breech while it reloads.
+//! in a HUD line. **The tranquiliser is the double rifle** — DESIGN.md has
+//! always said it is the double firing darts, and Andrew, 2026-12-15: "the
+//! tranquilizer gun is suppose to look like the double rifle we currently
+//! have" — so the two share one model, darts unseen in the barrels as
+//! cartridges are.
 //!
 //! Built from primitives like everything else on the island — no asset, so
 //! nothing to credit. It is a child of the camera, drawn in the same pass as
@@ -69,7 +72,7 @@ struct GunRoot;
 #[derive(Component)]
 struct GunModel(Weapon);
 
-/// The dart in the tranquiliser's breech: there while a dart is loaded.
+/// The crossbow's bolt on the rail: there while one is loaded.
 #[derive(Component)]
 struct LoadedDart;
 
@@ -127,11 +130,9 @@ enum Finish {
     Wood,
     Steel,
     Brass,
-    /// The tranquiliser's olive paint.
-    Paint,
-    /// Its gas cylinder.
+    /// Bright metal: muzzle faces, a magazine cap, side plates, a bolt.
     Bright,
-    /// The dart's fletching, and the arrows'.
+    /// The arrows' and the bolts' fletching.
     Dart,
     /// The bow's leather grip.
     Leather,
@@ -150,11 +151,10 @@ enum Finish {
 }
 
 /// Every finish, in declaration order: what a part's finish indexes.
-const FINISHES: [Finish; 12] = [
+const FINISHES: [Finish; 11] = [
     Finish::Wood,
     Finish::Steel,
     Finish::Brass,
-    Finish::Paint,
     Finish::Bright,
     Finish::Dart,
     Finish::Leather,
@@ -425,8 +425,8 @@ pub fn sight_picture(weapon: Weapon) -> Option<(Vec3, Vec3)> {
             v(0.0, HEAVY_SCOPE_AXIS, -0.375),
         ),
         // Down the rib from the top of the action to the bead, between the
-        // hammers.
-        Weapon::DoubleRifle => (
+        // hammers — the tranquiliser too, which is the same gun.
+        Weapon::DoubleRifle | Weapon::Tranquiliser => (
             v(0.0, DOUBLE_BEAD_TOP + 0.016, -0.06),
             v(0.0, DOUBLE_BEAD_TOP, -0.19 - DOUBLE_BARREL + 0.01),
         ),
@@ -442,10 +442,6 @@ pub fn sight_picture(weapon: Weapon) -> Option<(Vec3, Vec3)> {
             v(0.0, SHOTGUN_BEAD_TOP + 0.010, -0.03),
             v(0.0, SHOTGUN_BEAD_TOP, -0.715),
         ),
-        Weapon::Tranquiliser => (
-            v(0.0, DART_SIGHT_TOP + DART_DROP, DART_NOTCH),
-            v(0.0, DART_SIGHT_TOP, DART_POST),
-        ),
         Weapon::Crossbow => (crossbow::DOT + Vec3::Z * 0.025, crossbow::DOT),
         Weapon::Bow => return None,
     })
@@ -454,14 +450,11 @@ pub fn sight_picture(weapon: Weapon) -> Option<(Vec3, Vec3)> {
 /// The rear sights' places along the guns.
 const NITRO_LEAF: f32 = -0.29;
 const LEVER_NOTCH: f32 = -0.26;
-const DART_NOTCH: f32 = -0.30;
-const DART_POST: f32 = -0.72;
 /// How much higher the rear sights stand than the front: the line of sight
 /// drops a little to the muzzle, as a real gun's does, so the eye looks down
 /// over the breech at the barrel rather than into the back of the action.
 const NITRO_DROP: f32 = 0.008;
 const LEVER_DROP: f32 = 0.006;
-const DART_DROP: f32 = 0.006;
 
 const SEMI_SCOPE_AXIS: f32 = 0.068;
 const HEAVY_SCOPE_AXIS: f32 = 0.080;
@@ -475,9 +468,6 @@ const NITRO_RIB: f32 = NITRO_AXIS + NITRO_BORE * 0.85;
 const NITRO_BEAD_TOP: f32 = NITRO_RIB + 0.013;
 const LEVER_SIGHT_TOP: f32 = 0.040;
 const SHOTGUN_BEAD_TOP: f32 = 0.040;
-/// The tranquiliser's sights stand tall enough to see over the dart sitting
-/// in its breech.
-const DART_SIGHT_TOP: f32 = 0.050;
 
 /// The stock's wrist behind an open-sighted gun's action, its top level with
 /// the action's: what the cheek sees running forward into the breech when
@@ -524,94 +514,10 @@ fn parts(weapon: Weapon) -> Vec<Part> {
             block(v(0.018, 0.03, 0.018), v(0.0, 0.045, -0.24), Steel),
         ],
         // Andrew, 2026-12-14: "two barrels side by side like an old stage
-        // coach shotgun but with longer barrels, 0.6 m in length." So the
-        // coach gun's silhouette — two fat tubes you can tell apart, twin
-        // hammers either side of the action, a short splinter forend, a
-        // band holding the muzzles — on [`DOUBLE_BARREL`] of barrel. The
-        // first version's barrels touched under a rib laid over the
-        // valley between them, and on screen read as one dark slab.
-        Weapon::DoubleRifle => {
-            let breech = -0.19;
-            let middle = breech - DOUBLE_BARREL * 0.5;
-            let muzzle = breech - DOUBLE_BARREL;
-            let mut parts = vec![
-                // Stock, wrist and action.
-                block(v(0.05, 0.085, 0.34), v(0.0, -0.04, 0.13), Wood),
-                block(v(0.064, 0.066, 0.13), v(0.0, -0.008, -0.125), Steel),
-                wrist(0.025, -0.06, 0.032, Wood),
-                // The splinter forend under the barrels' back third.
-                block(v(0.044, 0.032, 0.20), v(0.0, -0.030, breech - 0.11), Wood),
-                // A trigger guard under the action.
-                block(v(0.008, 0.03, 0.07), v(0.0, -0.055, -0.10), Steel),
-            ];
-            for side in [-1.0, 1.0] {
-                let x = side * DOUBLE_SPACING * 0.5;
-                parts.push(tube(DOUBLE_BORE, DOUBLE_BARREL, v(x, 0.008, middle), Blued));
-                // The muzzle face, a touch proud and brighter, so the two
-                // ends read as two.
-                parts.push(tube(
-                    DOUBLE_BORE * 1.06,
-                    0.012,
-                    v(x, 0.008, muzzle + 0.006),
-                    Bright,
-                ));
-                // An exposed hammer each side, cocked back: the coach gun's
-                // signature on screen.
-                parts.push(
-                    block(v(0.010, 0.040, 0.016), v(x * 1.15, 0.034, -0.085), Steel)
-                        .turned(Quat::from_rotation_x(0.5)),
-                );
-            }
-            // The rib sunk into the valley between the barrels rather than
-            // laid over it, the band holding the muzzles together, and the
-            // bead.
-            parts.extend([
-                block(
-                    v(0.006, 0.006, DOUBLE_BARREL),
-                    v(0.0, DOUBLE_RIB, middle),
-                    Steel,
-                ),
-                block(
-                    v(DOUBLE_SPACING + DOUBLE_BORE * 2.1, DOUBLE_BORE * 2.1, 0.022),
-                    v(0.0, 0.008, muzzle + 0.05),
-                    Steel,
-                ),
-                block(
-                    v(0.006, 0.006, 0.006),
-                    v(0.0, DOUBLE_BEAD_TOP - 0.003, muzzle + 0.01),
-                    Brass,
-                ),
-            ]);
-            parts
-        }
-        // A gas dart rifle: one fat olive barrel, the silver CO2 cylinder
-        // slung under it, a dark action with an open breech — and the dart.
-        Weapon::Tranquiliser => {
-            let mut parts = vec![
-                block(v(0.05, 0.08, 0.34), v(0.0, -0.035, 0.12), Paint),
-                block(v(0.056, 0.07, 0.20), v(0.0, -0.002, -0.14), Steel),
-                wrist(0.033, -0.04, 0.032, Paint),
-                tube(0.017, 0.52, v(0.0, 0.01, -0.48), Paint),
-                tube(0.02, 0.03, v(0.0, 0.01, -0.745), Steel),
-                tube(0.014, 0.30, v(0.0, -0.035, -0.38), Bright),
-                block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.25), Steel),
-                block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.50), Steel),
-                // Open sights, a post and a notch, off the barrel's top.
-                block(
-                    v(0.005, DART_SIGHT_TOP - 0.027, 0.008),
-                    v(0.0, (DART_SIGHT_TOP + 0.027) * 0.5, DART_POST),
-                    Steel,
-                ),
-            ];
-            parts.extend(notch(
-                DART_SIGHT_TOP + DART_DROP + 0.003,
-                DART_SIGHT_TOP + DART_DROP + 0.003 - 0.027,
-                0.006,
-                0.009,
-                DART_NOTCH,
-            ));
-            parts
-        }
+        // coach shotgun but with longer barrels, 0.6 m in length." And
+        // 2026-12-15: the tranquiliser is "suppose to look like the double
+        // rifle" — the same gun, firing darts.
+        Weapon::DoubleRifle | Weapon::Tranquiliser => double_parts(),
         Weapon::Bow => bow_parts(),
         Weapon::LeverAction => lever_parts(),
         Weapon::HeavySemiAuto => heavy_parts(),
@@ -619,6 +525,68 @@ fn parts(weapon: Weapon) -> Vec<Part> {
         Weapon::Crossbow => crossbow_parts(),
         Weapon::Shotgun => shotgun_parts(),
     }
+}
+
+/// The coach gun's silhouette — two fat tubes you can tell apart, twin
+/// hammers either side of the action, a short splinter forend, a band
+/// holding the muzzles — on [`DOUBLE_BARREL`] of barrel. The first
+/// version's barrels touched under a rib laid over the valley between them,
+/// and on screen read as one dark slab. The double rifle's, and the
+/// tranquiliser's.
+fn double_parts() -> Vec<Part> {
+    use Finish::*;
+    let v = Vec3::new;
+    let breech = -0.19;
+    let middle = breech - DOUBLE_BARREL * 0.5;
+    let muzzle = breech - DOUBLE_BARREL;
+    let mut parts = vec![
+        // Stock, wrist and action.
+        block(v(0.05, 0.085, 0.34), v(0.0, -0.04, 0.13), Wood),
+        block(v(0.064, 0.066, 0.13), v(0.0, -0.008, -0.125), Steel),
+        wrist(0.025, -0.06, 0.032, Wood),
+        // The splinter forend under the barrels' back third.
+        block(v(0.044, 0.032, 0.20), v(0.0, -0.030, breech - 0.11), Wood),
+        // A trigger guard under the action.
+        block(v(0.008, 0.03, 0.07), v(0.0, -0.055, -0.10), Steel),
+    ];
+    for side in [-1.0, 1.0] {
+        let x = side * DOUBLE_SPACING * 0.5;
+        parts.push(tube(DOUBLE_BORE, DOUBLE_BARREL, v(x, 0.008, middle), Blued));
+        // The muzzle face, a touch proud and brighter, so the two ends read
+        // as two.
+        parts.push(tube(
+            DOUBLE_BORE * 1.06,
+            0.012,
+            v(x, 0.008, muzzle + 0.006),
+            Bright,
+        ));
+        // An exposed hammer each side, cocked back: the coach gun's
+        // signature on screen.
+        parts.push(
+            block(v(0.010, 0.040, 0.016), v(x * 1.15, 0.034, -0.085), Steel)
+                .turned(Quat::from_rotation_x(0.5)),
+        );
+    }
+    // The rib sunk into the valley between the barrels rather than laid over
+    // it, the band holding the muzzles together, and the bead.
+    parts.extend([
+        block(
+            v(0.006, 0.006, DOUBLE_BARREL),
+            v(0.0, DOUBLE_RIB, middle),
+            Steel,
+        ),
+        block(
+            v(DOUBLE_SPACING + DOUBLE_BORE * 2.1, DOUBLE_BORE * 2.1, 0.022),
+            v(0.0, 0.008, muzzle + 0.05),
+            Steel,
+        ),
+        block(
+            v(0.006, 0.006, 0.006),
+            v(0.0, DOUBLE_BEAD_TOP - 0.003, muzzle + 0.01),
+            Brass,
+        ),
+    ]);
+    parts
 }
 
 /// A lever-action, the Winchester's silhouette: a brass receiver, a round
@@ -898,14 +866,6 @@ fn shotgun_parts() -> Vec<Part> {
 #[derive(Component)]
 struct CrossbowString(f32);
 
-/// The dart sitting in the open breech, for the tranquiliser.
-fn dart_in_the_breech() -> [Part; 2] {
-    [
-        tube(0.007, 0.09, Vec3::new(0.0, 0.036, -0.16), Finish::Dart),
-        tube(0.0025, 0.05, Vec3::new(0.0, 0.036, -0.225), Finish::Steel),
-    ]
-}
-
 fn build_guns(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -917,7 +877,6 @@ fn build_guns(
             Finish::Wood => (Color::srgb(0.38, 0.21, 0.10), 0.0, 0.55),
             Finish::Steel => (Color::srgb(0.10, 0.10, 0.11), 0.85, 0.38),
             Finish::Brass => (Color::srgb(0.85, 0.66, 0.30), 1.0, 0.3),
-            Finish::Paint => (Color::srgb(0.24, 0.29, 0.17), 0.0, 0.7),
             Finish::Bright => (Color::srgb(0.75, 0.76, 0.78), 1.0, 0.22),
             Finish::Dart => (Color::srgb(1.0, 0.42, 0.04), 0.0, 0.6),
             Finish::Leather => (Color::srgb(0.16, 0.10, 0.06), 0.0, 0.8),
@@ -993,16 +952,8 @@ fn build_guns(
             .id();
         commands.entity(root).add_child(model);
         pieces(&mut commands, model, parts(weapon));
-        if weapon == Weapon::Tranquiliser {
-            let dart = commands
-                .spawn((LoadedDart, Transform::default(), Visibility::default()))
-                .id();
-            commands.entity(model).add_child(dart);
-            pieces(&mut commands, dart, dart_in_the_breech().into());
-        }
         if weapon == Weapon::Crossbow {
-            // The bolt is "loaded" exactly as the dart is — there while the
-            // magazine of one is full — so it shares the dart's marker.
+            // The bolt is there while the magazine of one is full.
             let bolt = commands
                 .spawn((LoadedDart, Transform::default(), Visibility::default()))
                 .id();
@@ -1158,14 +1109,25 @@ fn hold_the_gun(
     root: HeldGun,
     mut models: GunModels,
     mut dart: Breech,
+    gear: (
+        Option<Res<crate::gear::Binoculars>>,
+        Option<Res<crate::gear::GearParams>>,
+    ),
 ) {
     let dt = time.delta_secs();
     let (at, hunter) = *player;
     let weapon = hunt.weapon();
     let (sighting, sight_params) = sights;
     let raised = sighting.raised;
-    // Looking through the scope, the gun is out of sight behind it.
-    let scoped = crate::sights::scope_shown(&sight_params, weapon, raised);
+    // Looking through the scope, the gun is out of sight behind it — and
+    // behind the binoculars' view, which it is lowered for.
+    let (binoculars, gear_params) = gear;
+    let glassing = binoculars.as_deref().is_some_and(|it| it.up);
+    let behind_the_lenses = match (binoculars.as_deref(), gear_params.as_deref()) {
+        (Some(binoculars), Some(gear)) => binoculars.viewing(gear),
+        _ => false,
+    };
+    let scoped = crate::sights::scope_shown(&sight_params, weapon, raised) || behind_the_lenses;
 
     // Hands full or nothing to hold it for: swimming (no shooting, Andrew),
     // on the trunk or lying stunned, flying the dev camera, or the hunt over.
@@ -1219,8 +1181,9 @@ fn hold_the_gun(
     state.last = Some(now);
     state.kick *= (-12.0 * dt).exp();
     // A bow is not lowered to nock the next arrow: it stays up, and the
-    // string is drawn again (`draw_the_bow`).
-    let lowered_target = if armoury.reloading_for > 0.0 && weapon != Weapon::Bow {
+    // string is drawn again (`draw_the_bow`). Every gun is lowered while the
+    // binoculars are up.
+    let lowered_target = if (armoury.reloading_for > 0.0 && weapon != Weapon::Bow) || glassing {
         1.0
     } else {
         0.0
@@ -1511,6 +1474,33 @@ mod tests {
         );
     }
 
+    /// Andrew, 2026-12-15: "the tranquilizer gun is suppose to look like the
+    /// double rifle we currently have." Part for part the same model, sighted
+    /// down the same rib to the same bead.
+    #[test]
+    fn the_tranquiliser_is_the_double_rifle() {
+        let laid_out = |weapon| {
+            parts(weapon)
+                .iter()
+                .map(|part| {
+                    let shape = match part.shape {
+                        Shape::Block(size) => (size, 0.0),
+                        Shape::Tube(radius, length) => (Vec3::new(radius, length, 0.0), 1.0),
+                    };
+                    (shape, part.at, part.turn, part.finish as usize)
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            laid_out(Weapon::Tranquiliser),
+            laid_out(Weapon::DoubleRifle)
+        );
+        assert_eq!(
+            sight_picture(Weapon::Tranquiliser),
+            sight_picture(Weapon::DoubleRifle)
+        );
+    }
+
     /// The bow reads as a bow: limbs running well above and below the grip
     /// and sweeping back to tips behind it, the string at rest behind the
     /// grip and drawn further back, and the nocked arrow's head out past the
@@ -1598,9 +1588,6 @@ mod tests {
                 continue;
             }
             let mut all = parts(weapon);
-            if weapon == Weapon::Tranquiliser {
-                all.extend(dart_in_the_breech());
-            }
             if weapon == Weapon::Crossbow {
                 all.extend(loaded_bolt());
             }

@@ -394,6 +394,12 @@ So the three parts are:
   trophy hunts give you skills and weapons." So an "any animal" hunt is played
   with the armoury the profile already has and **grants no progression at
   all**, and neither does hunt-and-survive or Siege.
+- **Revised by Andrew, 2026-12-15: "any animal" pays too.** "I'd like the any
+  animal hunt to be a trophy hunt as we are using tranquilizers." Every
+  capture on an any-animal hunt is a trophy — a mount, and one towards the
+  armoury and the perks — exactly as a named quarry's is. On a named hunt only
+  the quarry still pays; hunt-and-survive and Siege still pay nothing. This
+  supersedes the bullet above and the "free hunt" reasoning below it.
 
 The distinction matters. A per-species points economy would quietly rank the
 roster and push every player at whichever animal paid best, when the design's
@@ -2637,6 +2643,44 @@ floor spec with budget to spare.
     and remembered hub choices, and is chosen in the hub.
   - **Gear waits for its own milestone:** binoculars, scent masking, a motion
     tracker, and minimap contacts that depend on gear.
+
+  **Andrew's calls, 2026-12-15, all built (`src/gear.rs`, `weapons.rs`,
+  `progression.rs`):**
+  - **Gear, carried on every hunt** (trophy and survival; nothing to choose
+    in the hub, which lists it):
+    - **Binoculars on `B`, with a built-in rangefinder.** 8×, two round lenses,
+      a box in the middle reading the range to whatever is under it (an
+      animal, a trunk, a boulder, a wall, the ground, the water) to 1000 m,
+      ten readings a second, with the bearing. The gun is lowered and will
+      not fire while they are up. The walk is the sighted walk. Anything that
+      drops the sights drops them, and the right mouse button swaps them for
+      the sights.
+    - **Scent mask on `G`: 20 sprays a hunt** (Andrew's number). One spray is
+      **scent at a quarter of its reach for 30 s** (his pick of three).
+      Sprays add up. They are applied in `perception::hunter_scent_range`
+      beside the perk. The count lives on the `Session`, so a new hunt
+      refills it. A hiss plays for the hunter only.
+    - The motion tracker and gear-earned minimap contacts are still to come.
+  - **Hits: "the main body from rump to base of skull" is the hit.** The hit
+    shapes are now the drawn skeleton (`creatures::drawn_segments`), as
+    flat-ended cylinders. The old capsules sat half a body behind the drawn
+    animal, which answers the 2026-12-14 open question about a bolt at the
+    tail base. Torso and neck are the body. A lethal round in the head still
+    kills outright. A **dart counts in the body or the head** (Andrew's
+    choice).
+  - **"Tails and feet are minor wound of like 5-10 percent but max out at 30
+    percent damage."** A tail or leg hit, from any weapon, takes a rolled
+    5–10% of the animal's life. Once minor wounds have taken 30% in all,
+    another takes nothing (`Health::minor`). A dart there does not count
+    towards a capture, and never takes the last of an animal's life. This
+    replaces `limb_share` (half a round).
+  - **The tranquiliser looks like the double rifle**: the same model, with
+    the same sights.
+  - **"Upgrades appear next hunt"**: dart upgrades and perks alike (Andrew).
+    A capture that crosses a threshold is announced at once ("from your next
+    hunt"). The hunt carries on with the count it landed with
+    (`Session::carried`, `progression::Unlocked`). The hub shows the count as
+    it stands.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,

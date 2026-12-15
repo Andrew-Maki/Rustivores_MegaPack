@@ -75,6 +75,9 @@ struct PlayerPanel<'w> {
     /// The sights' numbers and their state: the player's, same ceiling.
     sights: ResMut<'w, crate::sights::SightParams>,
     sighting: Res<'w, crate::sights::Sighting>,
+    /// The kit: the binoculars and the scent mask.
+    gear: ResMut<'w, crate::gear::GearParams>,
+    binoculars: Res<'w, crate::gear::Binoculars>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -2188,15 +2191,31 @@ fn panel_ui(
                     "× body",
                 );
                 ui.label(
-                    "where it lands: head kills, body is a round, a leg or the tail is the \
-                     bad shot. A rifle wound bleeds a trail to follow.",
+                    "where it lands: rump to base of skull is the body. A lethal round in the \
+                     head kills, in the body a round; a dart in the head or body counts. The \
+                     tail or a leg is a minor wound, and a dart there does not count. A rifle \
+                     wound bleeds a trail to follow.",
                 );
                 slide(
                     ui,
-                    &mut arms.limb_share,
+                    &mut arms.minor_wound_min,
+                    0.0..=0.5,
+                    "a tail or leg wound takes at least",
+                    " of its life",
+                );
+                slide(
+                    ui,
+                    &mut arms.minor_wound_max,
+                    0.0..=0.5,
+                    "and at most",
+                    " of its life",
+                );
+                slide(
+                    ui,
+                    &mut arms.minor_wound_cap,
                     0.0..=1.0,
-                    "a leg or tail shot does",
-                    "× a round",
+                    "minor wounds take no more than",
+                    " of its life in all",
                 );
                 slide(
                     ui,
@@ -2473,6 +2492,7 @@ fn panel_ui(
                 &movement.sway,
             );
             crate::sights::panel_section(ui, &mut movement.sights, &movement.sighting);
+            crate::gear::panel_section(ui, &mut movement.gear, &movement.binoculars);
 
             ui.separator();
             ui.horizontal(|ui| {
@@ -2702,8 +2722,8 @@ fn slide<N: egui::emath::Numeric>(
 fn trophy_armoury(ui: &mut egui::Ui, arms: &mut crate::weapons::WeaponParams) {
     use crate::weapons::Weapon;
     ui.label(
-        "trophy-unlocked weapons: each opens at a lifetime count of named-quarry trophies. \
-         The hub locks them; this panel and --rifle do not.",
+        "trophy-unlocked weapons: each opens at a lifetime count of trophies, from the hunt \
+         after the one that earned it. The hub locks them; this panel and --rifle do not.",
     );
     ui.label("lever-action: four in a tube, twice a round, quick to work");
     slide(ui, &mut arms.lever_unlock, 0..=50, "opens at", " trophies");

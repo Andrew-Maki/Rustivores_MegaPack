@@ -3,7 +3,56 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-## 2026-12-14 — pick up here
+## 2026-12-15 — pick up here
+
+**State:** Andrew's six asks are built and committed locally. Not pushed.
+The details are in DESIGN.md under M5, "Andrew's calls, 2026-12-15":
+- any-animal captures pay trophies;
+- the tranquiliser looks like the double rifle;
+- binoculars with a rangefinder (`B`);
+- a scent mask with 20 sprays a hunt (`G`);
+- rump to base of skull is the hit, and tails and feet are 5–10% minor
+  wounds, capped at 30%;
+- upgrades appear next hunt.
+
+**Testing was cut short at Andrew's request** ("only test new tests for now…
+we need to get to game play"). What was run:
+- the 23 new and changed unit tests (all pass);
+- `cargo build` with no warnings;
+- `cargo fmt`;
+- two screenshots looked at: `--shot --binoculars` (the binocular view and
+  its readout) and `--shot --hunt trophy` (the double-rifle tranquiliser).
+
+**Still to run, before the next push:**
+- the full `cargo test`;
+- `cargo clippy --all-targets`;
+- the self-test sweep. The ones that touch this work most are
+  `--track-test`, `--shoot-test`, `--bow-test`, `--gun-shots`,
+  `--sights-shots`, `--session-test` and `--perks-shot`. Their aims were moved
+  from the animal's root (which is its rump) to `weapons::aim_point`, and
+  their expectations were updated for the new rules, but none has been run
+  yet.
+
+**Things to know:**
+- `weapons::body_capsules` is gone. Use `hit_shapes` and `aim_point`.
+  `Region::of` takes `(Region, Option<f32>)` pairs.
+- `impact::Struck` carries the `region`. `--gun-shots` now fails a shot
+  aimed at the body that is called anything else.
+- `perception::hunter_scent_range` takes a fourth argument, the mask's
+  share.
+- New `Session` fields: `paid` (the species of each paid capture, which
+  `profile::record_trophies` records), `carried`, `sprays` and
+  `masked_for`.
+- `--binoculars` pins them up for a `--shot`.
+
+**Open for Andrew:**
+- 8× zoom and the 1000 m limit are my numbers.
+- The rangefinder reads continuously at 10 Hz rather than on a button.
+- Should swimming wash the scent mask off?
+- On a named hunt, only the quarry still pays. Should any capture pay there
+  too?
+
+## 2026-12-14 — earlier state
 
 **State: M4 and M5 are complete and pushed** (Andrew's go-ahead: "finish
 off M5 and then push to github"). 249 tests pass, and clippy and fmt are

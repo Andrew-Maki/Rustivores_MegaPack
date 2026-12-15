@@ -697,8 +697,8 @@ pub(super) fn page(
                 text(
                     card,
                     &format!(
-                        "{} taken.\nEvery capture of a named quarry is one, and the count \
-                         opens new weapons and perks.",
+                        "{} taken.\nEvery capture on a trophy hunt is one, and the count opens \
+                         new weapons and perks from the next hunt.",
                         capitalise_plain(&trophies_label(profile.trophies.len()))
                     ),
                     font * 0.85,

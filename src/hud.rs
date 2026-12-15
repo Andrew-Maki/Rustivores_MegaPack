@@ -92,12 +92,13 @@ fn update_hud(
         Res<Armoury>,
         Res<WeaponParams>,
         Res<crate::progression::Unlocked>,
+        Res<crate::gear::GearParams>,
     ),
     session: Res<Session>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,
 ) {
-    let (hunt, armoury, weapon_params, unlocked) = weapons;
+    let (hunt, armoury, weapon_params, unlocked, gear) = weapons;
     let fps = diagnostics
         .get(&FrameTimeDiagnosticsPlugin::FPS)
         .and_then(|d| d.smoothed())
@@ -262,10 +263,14 @@ fn update_hud(
         out.push_str(text);
         out.push('\n');
     }
-    // What a capture just opened, for long enough to read.
+    // The kit every hunter carries: the scent mask's sprays and its clock.
+    out.push_str(&crate::gear::hud_line(&gear, &session));
+    out.push('\n');
+    // What a capture just opened, for long enough to read — the hunter's
+    // from the next hunt (Andrew, 2026-12-15: "upgrades appear next hunt").
     if !session.unlocked.is_empty() && session.elapsed - session.unlocked_at < 10.0 {
         out.push_str(&format!(
-            "*** UNLOCKED: {} ***\n",
+            "*** UNLOCKED, from your next hunt: {} ***\n",
             session.unlocked.join(", ")
         ));
     }
@@ -298,8 +303,8 @@ fn update_hud(
 
     out.push_str(
         "WASD move   Shift: tap hurry / hold run   Ctrl crouch   Space jump   E climb   \
-         LMB fire   RMB sights   R reload   M map   F2 radar   Tab switch hunt   F1 dev panel   \
-         Esc release mouse",
+         LMB fire   RMB sights   B binoculars   G scent mask   R reload   M map   F2 radar   \
+         Tab switch hunt   F1 dev panel   Esc release mouse",
     );
 
     hud.into_inner().0 = glyph_safe(&out);

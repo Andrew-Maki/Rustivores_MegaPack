@@ -450,6 +450,7 @@ fn measure_hunter(
     climb: Res<crate::player::Climb>,
     session: Res<crate::session::Session>,
     perks: Res<crate::perks::ActivePerks>,
+    gear: Res<crate::gear::GearParams>,
     player: Option<Single<(&Transform, &Player)>>,
 ) {
     // A hunt that is over has no hunter in it: dead, or beamed up. Every
@@ -488,10 +489,16 @@ fn measure_hunter(
         feet: eye - Vec3::Y * hunter.eye_height,
         speed,
         wind_speed,
-        // The two perks that touch what the hunter gives away are applied
-        // here and nowhere else, so every reader — the animals, the HUD, the
-        // map — sees the same figures (`crate::perks`).
-        scent_range: hunter_scent_range(&wind, wind_speed, &perks),
+        // The two perks that touch what the hunter gives away, and the scent
+        // mask, are applied here and nowhere else, so every reader — the
+        // animals, the HUD, the map — sees the same figures (`crate::perks`,
+        // `crate::gear`).
+        scent_range: hunter_scent_range(
+            &wind,
+            wind_speed,
+            &perks,
+            crate::gear::mask_scale(&gear, &session),
+        ),
         noise_radius: noise_radius(
             &perception,
             &wind,
@@ -564,13 +571,15 @@ fn footstep_radius(
 
 /// How far downwind the hunter's scent carries, before per-species
 /// sensitivity: the wind's figure, shortened by the "slower scent spread"
-/// perk once it is held.
+/// perk once it is held, and by `mask` — the scent mask's share while it
+/// lasts ([`crate::gear::mask_scale`]), 1 otherwise.
 pub fn hunter_scent_range(
     wind: &WindParams,
     wind_speed: f32,
     perks: &crate::perks::ActivePerks,
+    mask: f32,
 ) -> f32 {
-    wind.scent_range(wind_speed) * perks.scent
+    wind.scent_range(wind_speed) * perks.scent * mask.clamp(0.0, 1.0)
 }
 
 /// Everything the hunter is giving away by sound: footsteps, or the climb

@@ -132,15 +132,32 @@ pub struct Session {
     /// What the island holds, species by species, in roster order — the one
     /// count the HUD and the summary read. Refreshed every frame.
     pub census: Vec<Census>,
-    /// Captures that **pay**: the named quarry only. DESIGN.md: "only a
-    /// named-species trophy hunt pays"; an "any animal" capture is a capture
-    /// and nothing more.
+    /// Captures that **pay**: on a named hunt the quarry's, and on an "any
+    /// animal" hunt every one — Andrew, 2026-12-15: "I'd like the any animal
+    /// hunt to be a trophy hunt as we are using tranquilizers." Each is a
+    /// mount in the trophy room and one towards the armoury.
     pub trophies: usize,
+    /// The species of each of [`Self::trophies`], in the order they were
+    /// taken: what the trophy room records.
+    pub paid: Vec<String>,
     /// What this hunt's trophies opened — weapons and dart upgrades, by
     /// name — and when, by [`Self::elapsed`], the last of them did. Written
-    /// by [`crate::progression`]; shown on the HUD and the summary.
+    /// by [`crate::progression`]; shown on the HUD and the summary. They are
+    /// the hunter's from the next hunt: upgrades appear next hunt (Andrew,
+    /// 2026-12-15).
     pub unlocked: Vec<String>,
     pub unlocked_at: f32,
+    /// The lifetime trophy count the hunter landed with, taken on the hunt's
+    /// first frame on the island: what its dart upgrades and perks are
+    /// worked out from, so a capture mid-hunt changes nothing until the next
+    /// one ([`crate::progression::Unlocked`]). `None` until then; a new hunt
+    /// resets the session and so takes it again.
+    pub carried: Option<usize>,
+    /// Sprays of the scent mask used this hunt, and how long its masking has
+    /// left ([`crate::gear`]). A new hunt resets the session, and so refills
+    /// the bottle.
+    pub sprays: u32,
+    pub masked_for: f32,
 }
 
 /// One species on the island, as the hunter's survey has it.
@@ -165,7 +182,8 @@ fn listed<'a>(census: impl Iterator<Item = &'a Census>) -> String {
 /// make about, and nothing else.*
 ///
 /// * **"Any animal":** the whole roster, the dangerous ones marked, because
-///   choosing the quarry is the task. Captures are on the weapon line.
+///   choosing the quarry is the task. Every capture is a trophy (Andrew,
+///   2026-12-15). Captures are on the weapon line.
 /// * **A named trophy hunt:** the quarry and what can kill you. The harmless
 ///   rest of the roster is not information once the choice is made.
 /// * **Hunt and survive:** what can kill you, which is also what is left
@@ -191,7 +209,10 @@ pub fn island_lines(session: &Session, kind: HuntType, open: bool) -> Vec<String
                 .iter()
                 .filter(|it| !it.dangerous && it.alive > 0)
                 .collect();
-            lines.push("any animal: take whatever you like — pays no trophies".into());
+            lines.push(format!(
+                "any animal: every one you take alive is a trophy — {} so far",
+                session.trophies
+            ));
             lines.push(danger_line);
             if !harmless.is_empty() {
                 lines.push(format!("harmless  {}", listed(harmless.iter().copied())));
@@ -402,21 +423,29 @@ fn follow_the_quarry(
 
     if hunt.open() {
         // "Any animal": no quarry to name, lose or reassign — DESIGN.md, so
-        // neither reassignment message applies — and the first capture of
-        // anything counts. Pays nothing; see `Session::trophies`.
+        // neither reassignment message applies — and every capture of
+        // anything is a trophy (Andrew, 2026-12-15).
         session.quarry = None;
         session.quarry_alive = None;
-        let taken = session.census.iter().find(|now| {
-            before
-                .iter()
-                .find(|was| was.name == now.name)
-                .is_some_and(|was| now.captured > was.captured)
-        });
-        if let Some(taken) = taken {
-            let name = taken.name.clone();
+        let taken: Vec<(String, usize)> = session
+            .census
+            .iter()
+            .filter_map(|now| {
+                let was = before.iter().find(|was| was.name == now.name)?;
+                (now.captured > was.captured)
+                    .then(|| (now.name.clone(), now.captured - was.captured))
+            })
+            .collect();
+        for (name, rise) in &taken {
+            session.trophies += rise;
+            session
+                .paid
+                .extend(std::iter::repeat_n(name.clone(), *rise));
+        }
+        if let Some((name, _)) = taken.last() {
             session.say(format!(
-                "CAPTURED — a {name}. F to finish the hunt here, or keep hunting, or walk to \
-                 the obelisk."
+                "TROPHY — a {name}. F to finish the hunt here, or keep hunting, or walk to the \
+                 obelisk."
             ));
             session.prompt_for = 12.0;
         }
@@ -493,7 +522,9 @@ fn named_quarry(
         .count();
 
     if captured > session.quarry_captured {
-        session.trophies += captured - session.quarry_captured;
+        let rise = captured - session.quarry_captured;
+        session.trophies += rise;
+        session.paid.extend(std::iter::repeat_n(name.clone(), rise));
         session.say(format!(
             "QUARRY CAPTURED — a {name}. F to finish the hunt here, or keep hunting, \
              or walk to the obelisk."
@@ -796,11 +827,8 @@ fn show_the_summary(
     }
     info!("Hunt over: {}", ending.title());
     let minutes = session.elapsed / 60.0;
-    let captured: usize = session.census.iter().map(|it| it.captured).sum();
     let quarry = match (&session.quarry, hunt.kind) {
-        _ if hunt.open() => {
-            format!("any animal: {captured} taken - the free hunt pays no trophies\n")
-        }
+        _ if hunt.open() => format!("any animal: trophies {}\n", session.trophies),
         (Some(name), HuntType::Trophy) => {
             format!("quarry: {name}   trophies {}\n", session.trophies)
         }
@@ -812,7 +840,10 @@ fn show_the_summary(
     let unlocked = if session.unlocked.is_empty() {
         String::new()
     } else {
-        format!("unlocked: {}\n", session.unlocked.join(", "))
+        format!(
+            "unlocked, from your next hunt: {}\n",
+            session.unlocked.join(", ")
+        )
     };
     // With the hub, `Enter` goes back to it and `N` lands again with the
     // same choices; without it (`--no-hub`, every self-test) `Enter` is the
