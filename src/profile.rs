@@ -39,6 +39,10 @@ pub struct Profile {
     /// Every capture that paid, oldest first. Each is one mount. DESIGN.md:
     /// every trophy is worth exactly one trophy, so the count is the score.
     pub trophies: Vec<Trophy>,
+    /// Captures that did not pay: other species darted on a named hunt
+    /// (Andrew, 2026-12-15, "can show up in list of culls"). Kept as trophies
+    /// are, and counted towards nothing.
+    pub culls: Vec<Trophy>,
     /// The hub's choices when it last landed, restored on the next launch
     /// (Andrew, 2026-12-14). `None` for a new player.
     pub last_hunt: Option<crate::hub::Remembered>,
@@ -235,6 +239,11 @@ pub fn sample_profile() -> Profile {
             trophy(Species::yeti(), glacier(77), 20_799, 18.0),
             trophy(Species::megaloceros(), glacier(6), 20_801, 12.0),
         ],
+        // Two taken on named hunts for something else.
+        culls: vec![
+            trophy(Species::gallimimus(), tropical(88), 20_791, 19.0),
+            trophy(Species::stegosaurus(), tropical(3), 20_791, 8.0),
+        ],
         last_hunt: None,
     }
 }
@@ -299,10 +308,16 @@ impl Plugin for ProfilePlugin {
     }
 }
 
-/// A capture that paid becomes a trophy, and the profile is saved there and
-/// then. Watches [`Session::paid`] — the named quarry's captures, or on an
-/// "any animal" hunt every capture — so the rule of what pays lives in one
-/// place (`session.rs`), and each trophy is the species that was taken.
+/// A capture that paid becomes a trophy, and one that did not — another
+/// species on a named hunt — a cull; the profile is saved there and then.
+/// Watches [`Session::paid`] and [`Session::culled`], so the rule of what pays
+/// lives in one place (`session.rs`), and each record is the species that was
+/// taken.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a record reads the hunt, the roster and the island it was taken \
+              on, and writes the profile where the hunter keeps it"
+)]
 fn record_trophies(
     session: Res<Session>,
     roster: Res<CreatureParams>,
@@ -311,16 +326,22 @@ fn record_trophies(
     path: Res<ProfilePath>,
     mut profile: ResMut<Profile>,
     mut recorded: Local<usize>,
+    mut recorded_culls: Local<usize>,
 ) {
-    // A new hunt starts the list again.
+    // A new hunt starts the lists again.
     if session.paid.len() < *recorded {
         *recorded = 0;
     }
-    if session.paid.len() == *recorded {
+    if session.culled.len() < *recorded_culls {
+        *recorded_culls = 0;
+    }
+    if session.paid.len() == *recorded && session.culled.len() == *recorded_culls {
         return;
     }
     let new: Vec<String> = session.paid[*recorded..].to_vec();
+    let new_culls: Vec<String> = session.culled[*recorded_culls..].to_vec();
     *recorded = session.paid.len();
+    *recorded_culls = session.culled.len();
     // The island as built, which is what was hunted on, rather than what the
     // panel might have been changed to since.
     let built = rebuild
@@ -332,8 +353,8 @@ fn record_trophies(
         biome: built.biome,
         seed: built.seed,
     };
-    for name in new {
-        let Some(species) = roster
+    let taken = |name: &str| {
+        roster
             .roster
             .iter()
             .map(|it| &it.species)
@@ -344,17 +365,30 @@ fn record_trophies(
                     .into_iter()
                     .find(|it| it.name == name)
             })
-        else {
+    };
+    for (name, cull) in new
+        .iter()
+        .map(|it| (it, false))
+        .chain(new_culls.iter().map(|it| (it, true)))
+    {
+        let Some(species) = taken(name) else {
             warn!("Profile: a {name} was captured but no such species is known");
             continue;
         };
-        profile
-            .trophies
-            .push(Trophy::taken_now(species, island, session.elapsed));
-        info!(
-            "Profile: a {name} for the trophy room — {} trophies",
-            profile.trophies.len()
-        );
+        let record = Trophy::taken_now(species, island, session.elapsed);
+        if cull {
+            profile.culls.push(record);
+            info!(
+                "Profile: a {name} on the cull list — {} culls",
+                profile.culls.len()
+            );
+        } else {
+            profile.trophies.push(record);
+            info!(
+                "Profile: a {name} for the trophy room — {} trophies",
+                profile.trophies.len()
+            );
+        }
     }
     if let Some(at) = &path.0 {
         match profile.write(at) {

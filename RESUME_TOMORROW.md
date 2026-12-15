@@ -16,22 +16,38 @@ The details are in DESIGN.md under M5, "Andrew's calls, 2026-12-15":
 - upgrades appear next hunt.
 
 **Testing was cut short at Andrew's request** ("only test new tests for now…
-we need to get to game play"). What was run:
-- the 23 new and changed unit tests (all pass);
+we need to get to game play"). Then he asked for "the tests for items created
+in this session today", with the full run deferred, "maybe tomorrow". What
+was run:
+- 28 unit tests for today's work, all passing;
 - `cargo build` with no warnings;
 - `cargo fmt`;
-- two screenshots looked at: `--shot --binoculars` (the binocular view and
-  its readout) and `--shot --hunt trophy` (the double-rifle tranquiliser).
+- today's self-tests, all passing: `--session-test` (now with a cull leg,
+  2a), `--track-test`, `--gun-shots`, `--shoot-test`, `--bow-test` and
+  `--sights-shots`;
+- three screenshots looked at: the binoculars, the tranquiliser in hand, and
+  the tranquiliser sighted.
 
-**Still to run, before the next push:**
+**Andrew's answers, later the same day, all built:**
+- The 8× zoom stays, and the rangefinder stays continuous.
+- Swimming washes the scent mask off (`gear::wash_off`).
+- On a named hunt, other species pay nothing but go on a cull list. That
+  list is `Session::culled`, which shows on the HUD and the summary.
+  `Profile::culls` keeps it, and the trophy room lists it.
+
+**`--shoot-test` found one thing on the way.** A dart aimed at the middle of
+the body of an animal running away went up its tail. Under the new rules it
+no longer counted, so phase 4 could not capture. `weapons::clear_aim` now
+aims the self-tests at a point a round from where the hunter stands would
+call that region (over the rump, not up the tail).
+
+**Still to run, at a later time (tomorrow, per Andrew):**
 - the full `cargo test`;
 - `cargo clippy --all-targets`;
-- the self-test sweep. The ones that touch this work most are
-  `--track-test`, `--shoot-test`, `--bow-test`, `--gun-shots`,
-  `--sights-shots`, `--session-test` and `--perks-shot`. Their aims were moved
-  from the animal's root (which is its rump) to `weapons::aim_point`, and
-  their expectations were updated for the new rules, but none has been run
-  yet.
+- the rest of the self-test sweep: `--perks-shot`, `--hub-shot`,
+  `--trophy-shot` (the sample hunter now has two culls), `--profiles-shot`,
+  `--compound-test`, `--miss-test`, `--climb-test`, `--perception-test`,
+  `--regen-test`, `--lake-test` and the others.
 
 **Things to know:**
 - `weapons::body_capsules` is gone. Use `hit_shapes` and `aim_point`.
@@ -45,12 +61,7 @@ we need to get to game play"). What was run:
   `masked_for`.
 - `--binoculars` pins them up for a `--shot`.
 
-**Open for Andrew:**
-- 8× zoom and the 1000 m limit are my numbers.
-- The rangefinder reads continuously at 10 Hz rather than on a button.
-- Should swimming wash the scent mask off?
-- On a named hunt, only the quarry still pays. Should any capture pay there
-  too?
+**Open for Andrew:** nothing from today's work.
 
 ## 2026-12-14 — earlier state
 

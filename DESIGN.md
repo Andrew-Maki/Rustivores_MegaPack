@@ -400,6 +400,12 @@ So the three parts are:
   armoury and the perks — exactly as a named quarry's is. On a named hunt only
   the quarry still pays; hunt-and-survive and Siege still pay nothing. This
   supersedes the bullet above and the "free hunt" reasoning below it.
+- **And on a named hunt, other species are culls** (Andrew, 2026-12-15:
+  "named hunt other species no pay but can show up in list of culls"). Darting
+  something other than the quarry pays nothing and gets no mount. It is
+  announced as "CULLED". It is listed on the HUD and the summary
+  (`Session::culled`), and it is kept in the profile's cull list
+  (`Profile::culls`), which the trophy room shows under the mounts.
 
 The distinction matters. A per-species points economy would quietly rank the
 roster and push every player at whichever animal paid best, when the design's
@@ -2659,7 +2665,11 @@ floor spec with budget to spare.
       **scent at a quarter of its reach for 30 s** (his pick of three).
       Sprays add up. They are applied in `perception::hunter_scent_range`
       beside the perk. The count lives on the `Session`, so a new hunt
-      refills it. A hiss plays for the hunter only.
+      refills it. A hiss plays for the hunter only. **Swimming washes it
+      off** (Andrew, later the same day), and it cannot be sprayed while
+      swimming. The sprays already spent stay spent.
+    - The 8× zoom and a rangefinder that reads continuously are confirmed
+      (Andrew, the same day).
     - The motion tracker and gear-earned minimap contacts are still to come.
   - **Hits: "the main body from rump to base of skull" is the hit.** The hit
     shapes are now the drawn skeleton (`creatures::drawn_segments`), as

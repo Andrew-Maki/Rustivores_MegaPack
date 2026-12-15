@@ -2109,6 +2109,30 @@ fn trophy_page(
         });
         chip(card, ">", HubAction::TrophyStep(1), false, font * 1.3);
     });
+    // The cull list: other species taken on named hunts, which pay nothing
+    // and get no mount (Andrew, 2026-12-15).
+    if !profile.culls.is_empty() {
+        let names: Vec<String> = profile
+            .culls
+            .iter()
+            .map(|it| it.species.name.clone())
+            .collect();
+        root.spawn(Node {
+            align_self: AlignSelf::Center,
+            ..default()
+        })
+        .with_children(|it| {
+            text(
+                it,
+                &format!(
+                    "Cull list (other species on a named hunt, no trophy): {}",
+                    crate::session::tallied(&names)
+                ),
+                font * 0.8,
+                DIM,
+            )
+        });
+    }
 }
 
 fn settings_page(

@@ -4446,7 +4446,7 @@ fn shoot_test(
     mut animals: ShootAnimals,
     player: Single<(&mut Transform, &mut Player)>,
 ) {
-    use crate::weapons::{HuntType, Region, Rifle, aim_point};
+    use crate::weapons::{HuntType, Region, Rifle};
 
     let now = time.elapsed_secs();
     state.gunshots += heard.read().count() as u32;
@@ -4552,14 +4552,17 @@ fn shoot_test(
     let aim = |animals: &ShootAnimals, entity: Option<Entity>, head: bool| {
         let (_, at, _, species, creature, _) = animals.get(entity?).ok()?;
         let creature = creature?;
-        // The skull, or the middle of the body — which runs forward from the
-        // hips the root sits at, so the root itself is the rump.
-        let point = aim_point(
+        // The skull, or the body — which runs forward from the hips the root
+        // sits at, so the root itself is the rump — at a point the hunter can
+        // see: over the rump of an animal going away, not up its tail.
+        let point = crate::weapons::clear_aim(
+            from,
             if head { Region::Head } else { Region::Body },
             at.translation,
             creature.heading,
             creature.pitch,
             species,
+            weapon_params.hit_allowance,
         );
         // Held over for the drop and led for the flight, as a hunter would:
         // since 2026-12-07 a round falls and takes time, and a dart at sixty
@@ -5013,6 +5016,45 @@ fn session_test(
                     &mut state,
                     format!("a named capture paid {} trophies, not 1", session.trophies),
                 );
+            }
+            // Andrew, 2026-12-15: another species taken on a named hunt is a
+            // cull — listed, never paid.
+            let quarry = session.quarry.clone().unwrap_or_default();
+            if let Some((entity, ..)) = animals
+                .iter()
+                .find(|(_, species, _)| species.name != quarry)
+            {
+                fell(
+                    &mut commands,
+                    entity,
+                    Body {
+                        captured: true,
+                        claimed: true,
+                    },
+                );
+            }
+            session.message = None;
+            state.step = 7;
+            state.started = now;
+            info!("--session-test: 2a — another species darted on the named hunt");
+        }
+        (1, 7) => {
+            if elapsed < 0.5 {
+                return;
+            }
+            let said = session
+                .message
+                .as_ref()
+                .is_some_and(|(text, _)| text.contains("CULLED — a"));
+            let pass = said && session.culled.len() == 1 && session.trophies == 1;
+            info!(
+                "--session-test: 2a — {} — culled: {:?}, trophies still {} (a cull pays nothing)",
+                if pass { "PASS" } else { "FAIL" },
+                session.culled,
+                session.trophies,
+            );
+            if !pass {
+                fail(&mut state, "a cull on a named hunt".into());
             }
             // Now the same island as an "any animal" hunt.
             hunt.any_animal = true;

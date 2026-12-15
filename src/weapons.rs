@@ -1023,6 +1023,54 @@ pub fn aim_point(region: Region, at: Vec3, heading: f32, pitch: f32, species: &S
         .map_or(at, |it| at + turn * (it.from + it.to) * 0.5)
 }
 
+/// Where a hunter at `from` aims to put a round into `region` of an animal:
+/// [`aim_point`] if a round there would be called that region, and otherwise
+/// the first of a spread of points over the region's parts that would be —
+/// over the rump rather than up the tail of an animal going away. For the
+/// self-tests, which aim as a hunter would, judged by the same shapes and
+/// [`Region::of`] as a round.
+pub fn clear_aim(
+    from: Vec3,
+    region: Region,
+    at: Vec3,
+    heading: f32,
+    pitch: f32,
+    species: &Species,
+    allowance: f32,
+) -> Vec3 {
+    let shapes = hit_shapes(at, heading, pitch, species, allowance);
+    let judged = |point: Vec3| {
+        let dir = (point - from).normalize_or_zero();
+        let range = point.distance(from) + 50.0;
+        let entries: Vec<(Region, Option<f32>)> = shapes
+            .iter()
+            .map(|it| {
+                let entry = ray_hits_cylinder(from, dir, range, it.a, it.b, it.radius);
+                (it.region, entry)
+            })
+            .collect();
+        Region::of(&entries).map(|(region, _)| region)
+    };
+    let first = aim_point(region, at, heading, pitch, species);
+    if judged(first) == Some(region) {
+        return first;
+    }
+    for shape in shapes.iter().filter(|it| it.region == region) {
+        let axis = shape.b - shape.a;
+        let along = axis.normalize_or(Vec3::Z);
+        let up = (Vec3::Y - along * along.y).normalize_or(Vec3::Y);
+        for t in [0.5, 0.25, 0.75, 0.1, 0.9] {
+            for lift in [0.0, 0.5, 0.8, -0.5] {
+                let point = shape.a + axis * t + up * shape.radius * lift;
+                if judged(point) == Some(region) {
+                    return point;
+                }
+            }
+        }
+    }
+    first
+}
+
 /// Where a round went in, which is what it costs the animal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Region {

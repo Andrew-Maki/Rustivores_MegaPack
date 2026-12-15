@@ -18,7 +18,9 @@
 //!   quarter as far for thirty seconds** (his pick) — about 6 m in the
 //!   sheltered interior instead of 25, 44 m on a ridge instead of 175 — and
 //!   there are **twenty sprays a hunt**. Sprays add up: one with ten seconds
-//!   left on the last makes forty. It is applied where the perks are, in
+//!   left on the last makes forty. **Swimming washes it off** (Andrew, the
+//!   same day), and it cannot be sprayed in the water. It is applied where the
+//!   perks are, in
 //!   [`crate::perception`]'s scent range, so every reader — the animals, the
 //!   HUD, the map — sees the same figure. What a hunt has used is on its
 //!   [`Session`], so a new hunt starts with the bottle full.
@@ -383,26 +385,52 @@ fn press_to_spray(
     }
 }
 
-/// The sprays asked for, and the mask wearing off.
+/// What the water does to the scent mask: Andrew, 2026-12-15, "swim wash
+/// off". Over the hunter's head, whatever masking is left is gone — the
+/// sprays spent stay spent — and the bottle cannot be used until they are out
+/// again. True if this washed some off. Pure, for the test.
+pub fn wash_off(session: &mut Session, swimming: bool) -> bool {
+    let washed = swimming && session.masked_for > 0.0;
+    if swimming {
+        session.masked_for = 0.0;
+    }
+    washed
+}
+
+/// The sprays asked for, and the mask wearing off — or washing off.
 fn spray_the_mask(
     time: Res<Time>,
     params: Res<GearParams>,
     mut session: ResMut<Session>,
     mut asked: MessageReader<Spray>,
     mut sprayed: MessageWriter<Sprayed>,
+    player: Option<Single<&Player>>,
 ) {
+    let swimming = player.is_some_and(|it| it.swimming);
     if !session.over() {
         session.masked_for = (session.masked_for - time.delta_secs()).max(0.0);
+        if wash_off(&mut session, swimming) {
+            info!("Scent mask: washed off in the water");
+            session.message = Some(("The water has washed the scent mask off.".into(), 0.0));
+        }
     }
     for _ in asked.read() {
-        if spray(&params, &mut session) {
+        if session.over() {
+            continue;
+        }
+        if swimming {
+            session.message = Some((
+                "No scent mask while swimming: the water takes it straight off.".into(),
+                0.0,
+            ));
+        } else if spray(&params, &mut session) {
             info!(
                 "Scent mask: sprayed, {:.0} s of it, {} sprays left",
                 session.masked_for,
                 sprays_left(&params, &session)
             );
             sprayed.write(Sprayed);
-        } else if !session.over() {
+        } else {
             session.message = Some(("The scent mask is empty.".into(), 0.0));
         }
     }
@@ -829,6 +857,23 @@ mod tests {
             ..default()
         };
         assert!(!spray(&params, &mut over));
+    }
+
+    /// Andrew, 2026-12-15: "swim wash off". Over the hunter's head the
+    /// masking left is gone at once; the sprays spent stay spent; on dry land
+    /// nothing washes.
+    #[test]
+    fn swimming_washes_the_scent_mask_off() {
+        let params = GearParams::default();
+        let mut session = Session::default();
+        assert!(spray(&params, &mut session));
+        assert!(!wash_off(&mut session, false), "dry land");
+        assert_eq!(session.masked_for, 30.0);
+        assert!(wash_off(&mut session, true));
+        assert_eq!(session.masked_for, 0.0);
+        assert_eq!(mask_scale(&params, &session), 1.0);
+        assert_eq!(sprays_left(&params, &session), 19, "the spray is spent");
+        assert!(!wash_off(&mut session, true), "nothing left to wash");
     }
 
     /// The mask shortens the scent through the one function every reader

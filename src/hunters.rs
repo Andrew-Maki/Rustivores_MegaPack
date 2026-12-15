@@ -826,6 +826,7 @@ pub fn sample_hunters() -> Vec<Profile> {
                 rifle: *Rifle::ALL.last().unwrap_or(&Rifle::default()),
                 quarry: None,
             }),
+            ..default()
         },
         Profile {
             name: "Newcomer".into(),

@@ -140,6 +140,11 @@ pub struct Session {
     /// The species of each of [`Self::trophies`], in the order they were
     /// taken: what the trophy room records.
     pub paid: Vec<String>,
+    /// On a named hunt, the other species darted and taken: **culls**, which
+    /// pay nothing — Andrew, 2026-12-15: "named hunt other species no pay but
+    /// can show up in list of culls". Listed on the HUD and the summary, and
+    /// kept in the profile's cull list.
+    pub culled: Vec<String>,
     /// What this hunt's trophies opened — weapons and dart upgrades, by
     /// name — and when, by [`Self::elapsed`], the last of them did. Written
     /// by [`crate::progression`]; shown on the HUD and the summary. They are
@@ -175,6 +180,34 @@ fn listed<'a>(census: impl Iterator<Item = &'a Census>) -> String {
         .map(|it| format!("{} {}", it.name, it.alive))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Species names, each once with how many times it came, in the order each
+/// first came: `Stegosaurus 2, Triceratops 1`.
+pub fn tallied(names: &[String]) -> String {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for name in names {
+        match counts.iter_mut().find(|(it, _)| *it == name.as_str()) {
+            Some((_, count)) => *count += 1,
+            None => counts.push((name.as_str(), 1)),
+        }
+    }
+    counts
+        .iter()
+        .map(|(name, count)| format!("{name} {count}"))
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+/// Which species were captured since the last census, and how many of each:
+/// the rise in each one's captured count, in roster order. Pure, for the test.
+pub fn rises(before: &[Census], now: &[Census]) -> Vec<(String, usize)> {
+    now.iter()
+        .filter_map(|now| {
+            let was = before.iter().find(|was| was.name == now.name)?;
+            (now.captured > was.captured).then(|| (now.name.clone(), now.captured - was.captured))
+        })
+        .collect()
 }
 
 /// What the HUD says about the island, which differs by hunt — DESIGN.md,
@@ -226,6 +259,9 @@ pub fn island_lines(session: &Session, kind: HuntType, open: bool) -> Vec<String
                 ));
             } else if session.survival_run {
                 lines.push("no quarry left — get to the obelisk".into());
+            }
+            if !session.culled.is_empty() {
+                lines.push(format!("culled, no trophy: {}", tallied(&session.culled)));
             }
             lines.push(danger_line);
         }
@@ -421,28 +457,20 @@ fn follow_the_quarry(
         return;
     }
 
+    let risen = rises(&before, &session.census);
     if hunt.open() {
         // "Any animal": no quarry to name, lose or reassign — DESIGN.md, so
         // neither reassignment message applies — and every capture of
         // anything is a trophy (Andrew, 2026-12-15).
         session.quarry = None;
         session.quarry_alive = None;
-        let taken: Vec<(String, usize)> = session
-            .census
-            .iter()
-            .filter_map(|now| {
-                let was = before.iter().find(|was| was.name == now.name)?;
-                (now.captured > was.captured)
-                    .then(|| (now.name.clone(), now.captured - was.captured))
-            })
-            .collect();
-        for (name, rise) in &taken {
+        for (name, rise) in &risen {
             session.trophies += rise;
             session
                 .paid
                 .extend(std::iter::repeat_n(name.clone(), *rise));
         }
-        if let Some((name, _)) = taken.last() {
+        if let Some((name, _)) = risen.last() {
             session.say(format!(
                 "TROPHY — a {name}. F to finish the hunt here, or keep hunting, or walk to the \
                  obelisk."
@@ -456,6 +484,23 @@ fn follow_the_quarry(
             session.survival_run = true;
         }
     } else {
+        // A named hunt: another species taken is a cull, listed and never
+        // paid (Andrew, 2026-12-15). The quarry's captures are counted below.
+        let quarry = session.quarry.clone();
+        let culls: Vec<(String, usize)> = risen
+            .into_iter()
+            .filter(|(name, _)| quarry.as_ref() != Some(name))
+            .collect();
+        for (name, rise) in &culls {
+            session
+                .culled
+                .extend(std::iter::repeat_n(name.clone(), *rise));
+        }
+        if let Some((name, _)) = culls.last() {
+            session.say(format!(
+                "CULLED — a {name}. Not your quarry: no trophy, but it goes on your cull list."
+            ));
+        }
         named_quarry(&mut session, &living, &bodies, chosen.0.as_deref());
     }
 
@@ -845,6 +890,11 @@ fn show_the_summary(
             session.unlocked.join(", ")
         )
     };
+    let culls = if session.culled.is_empty() {
+        String::new()
+    } else {
+        format!("culled, no trophy: {}\n", tallied(&session.culled))
+    };
     // With the hub, `Enter` goes back to it and `N` lands again with the
     // same choices; without it (`--no-hub`, every self-test) `Enter` is the
     // new hunt it always was.
@@ -854,7 +904,7 @@ fn show_the_summary(
         "Enter — a new hunt on a new island"
     };
     let text = format!(
-        "{}\n\n{}   ·   {:.1} minutes\n{quarry}{unlocked}kills {}   captures {}\n\n{next}",
+        "{}\n\n{}   ·   {:.1} minutes\n{quarry}{culls}{unlocked}kills {}   captures {}\n\n{next}",
         ending.title(),
         hunt.name(),
         minutes,
@@ -1017,6 +1067,43 @@ mod tests {
                 "a species with none left is not a danger: {shown}"
             );
         }
+    }
+
+    /// Andrew, 2026-12-15: on a named hunt "other species no pay but can show
+    /// up in list of culls". What was captured since the last census is
+    /// read species by species; the named hunt's HUD lists the culls with
+    /// their counts, and nothing in them is a trophy.
+    #[test]
+    fn a_named_hunt_lists_other_captures_as_culls() {
+        let census = |name: &str, captured| Census {
+            name: name.into(),
+            alive: 3,
+            captured,
+            dangerous: false,
+        };
+        let before = vec![census("Stegosaurus", 0), census("Triceratops", 1)];
+        let now = vec![census("Stegosaurus", 2), census("Triceratops", 1)];
+        assert_eq!(rises(&before, &now), vec![("Stegosaurus".to_string(), 2)]);
+        assert!(rises(&now, &now).is_empty());
+        assert!(rises(&[], &now).is_empty(), "a first census is no capture");
+
+        let session = Session {
+            quarry: Some("Triceratops".into()),
+            quarry_alive: Some(3),
+            culled: vec![
+                "Stegosaurus".into(),
+                "Gallimimus".into(),
+                "Stegosaurus".into(),
+            ],
+            ..default()
+        };
+        assert_eq!(tallied(&session.culled), "Stegosaurus 2, Gallimimus 1");
+        let named = island_lines(&session, HuntType::Trophy, false).join("\n");
+        assert!(
+            named.contains("culled, no trophy: Stegosaurus 2, Gallimimus 1"),
+            "{named}"
+        );
+        assert_eq!(session.trophies, 0);
     }
 
     /// The lake does not count as the sea. DESIGN.md: "a lake does not save
