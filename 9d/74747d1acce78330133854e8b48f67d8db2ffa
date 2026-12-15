@@ -1,0 +1,154 @@
+src/weapons.rs
+  s_f0f15df7c858a8::t_f7d6503416b284 843-881
+  s_f0f15df7c858a8::t_b24eb8a72302dd 2163
+  s_f0f15df7c858a8::t_e11f3413266f7e 3041-3044,3049,3059,3072-3077,3082-3098,3100-3111,3119-3133
+  s_f0f15df7c858a8::t_23b5ca7a1bbf07 2100
+  s_f0f15df7c858a8::t_407d15add23c1e 124-125,141,159,174
+  s_f0f15df7c858a8::t_a417c230dddacd 288-293
+  s_f0f15df7c858a8::t_c0e497aceaaa52 669-680
+  s_f0f15df7c858a8::t_10cc5adb36a7e8 1515
+  s_f0f15df7c858a8::t_0abd589c4ddb58 2093
+  s_f0f15df7c858a8::t_114ccc6deb256d 711-713
+  s_f0f15df7c858a8::t_e95adafaceea31 1540
+  s_f0f15df7c858a8::t_2106e54c2e10b8 1288-1289,1293-1294,1301
+  s_f0f15df7c858a8::t_adbcbe101d0b4c 2390
+  s_f0f15df7c858a8::t_5d32db213e1b43 206-210,216,226,240
+  s_f0f15df7c858a8::t_dc6a78a64cc0ce 1492
+  s_f0f15df7c858a8::t_4d7607c1699d72 316-319,325-326,331-332,351,356-357
+  s_f0f15df7c858a8::t_855d23d0639b0c 86-90,98
+  s_f0f15df7c858a8::t_259988bd3abacb 551-571
+  s_f0f15df7c858a8::t_fee4340f324f45 799-815
+  s_f0f15df7c858a8::t_f45668d3807931 1493-1514,1516-1523,1541-1546,1548
+  s_f0f15df7c858a8::t_4e7733e6e79eb2 1753-1754
+  s_f0f15df7c858a8::t_a57425518ca9cb 3078-3081,3099,3112-3118
+src/viewmodel.rs
+  s_f0f15df7c858a8::t_e5d25ded02bd71 539,543-588
+  s_f0f15df7c858a8::t_6fdcfc4d731238 1071-1072
+  s_f0f15df7c858a8::t_ca6b1190024f6a 446-450,455-460
+  s_f0f15df7c858a8::t_687520f5751eba 461
+  s_f0f15df7c858a8::t_8536655c50f444 589-590
+src/gear.rs
+  s_f0f15df7c858a8::t_608a30c0ddbee8 827-841
+  s_f0f15df7c858a8::t_342ca00f457ff6 69-73,90-91
+src/sights.rs
+  s_f0f15df7c858a8::t_7cfb4857d12f58 131-132
+src/session.rs
+  s_f0f15df7c858a8::t_a39edd5e90a4cf 148-150
+  s_f0f15df7c858a8::t_144c3faf3e0d69 1023,1026,1032-1087
+  s_f0f15df7c858a8::t_beffd3b0ea89c1 976-982
+  s_f0f15df7c858a8::t_5632d182b7251e 1130,1134
+  s_f0f15df7c858a8::t_5de1109ffeef8c 475,484-489
+  s_f0f15df7c858a8::t_a57425518ca9cb 287,568-572
+  s_f0f15df7c858a8::t_dce0ae6b3584f0 517,526-567,573-606
+  s_f0f15df7c858a8::t_a7562019132fb1 325-328
+  s_f0f15df7c858a8::t_8caf7e1e6295db 151-153
+  s_f0f15df7c858a8::t_fda9c656be1b87 275-286,288-290
+  s_f0f15df7c858a8::t_b4531b6aa0c3fe 607
+src/world/sky.rs
+  s_f0f15df7c858a8::t_2c3ae3ea442597 422-433
+src/hub.rs
+  s_f0f15df7c858a8::t_6748cdb0452411 1921
+  s_f0f15df7c858a8::t_a8940d284b459d 736-738,748,757
+  s_f0f15df7c858a8::t_d1cf24b5dbf9b9 314-322
+  s_f0f15df7c858a8::t_c99d5cc989a061 287
+  s_f0f15df7c858a8::t_fde42e9805f4a4 361,364
+  s_f0f15df7c858a8::t_b3af0c03fb9e80 719
+  s_f0f15df7c858a8::t_e1b98935d3bd9d 2142-2156
+  s_f0f15df7c858a8::t_ccc80ca50c2657 2658
+  s_f0f15df7c858a8::t_ed32f8a50a67bb 980,984-985
+  s_f0f15df7c858a8::t_cd43207dd28504 156-159,163,167,175,184,197-198,209-210,222,230-231,233,236-239,243,245-250,253,257,986-987
+  s_f0f15df7c858a8::t_9f4a940eb18bdb 2076
+  s_f0f15df7c858a8::t_ccdf982bb21e5e 1871-1881,1893
+  s_f0f15df7c858a8::t_20e09a78eaf3f3 2598
+  s_f0f15df7c858a8::t_27ad0226ff098d 1106-1122
+  s_f0f15df7c858a8::t_bfc0577b9e9fbd 445-446
+  s_f0f15df7c858a8::t_43637fb31569a9 1637
+  s_f0f15df7c858a8::t_4889ce4d4a2ee3 1545-1546,1560
+  s_f0f15df7c858a8::t_de491f3d53b41f 2624-2638
+src/perks.rs
+  s_f0f15df7c858a8::t_dde0229cae6eb9 483-485
+  s_f0f15df7c858a8::t_8ef200a4647c33 572-575,581-582
+  s_f0f15df7c858a8::t_3bc9e48e2e6866 118-119
+  s_f0f15df7c858a8::t_ac7e7f66e43057 44,51-53,57,62,72,84,87-91
+  s_f0f15df7c858a8::t_7c88120d4641c1 784-788
+  s_f0f15df7c858a8::t_686da148fcd49c 141-142,155,165
+  s_b809fbbd1f35fa::t_50897c0a694829 92
+RESUME_TOMORROW.md
+  s_f0f15df7c858a8::t_836f85ee607254 8-37
+  s_f0f15df7c858a8::t_2c289930dcdf68 94-99
+src/photos.rs
+  s_f0f15df7c858a8::t_bf17ce5cdcda35 292,298
+  s_f0f15df7c858a8::t_a57425518ca9cb 159-169,186-190,212-218,238-239,246-250,284-285,374-379,399-401,509-512,515-516,520-526
+  s_f0f15df7c858a8::t_05e31b85aaa2fd 136,139-144,146-158,170-185,191-195
+  s_f0f15df7c858a8::t_d21fd642881aa1 1-135,137-138,145,196-211,219-237,240-245,251-283,286-291,293-297,299-373,380-398,402-508,513-514,517-519,527-528
+src/profile.rs
+  s_f0f15df7c858a8::t_ff7a1034d293a6 234
+  s_f0f15df7c858a8::t_bb64263def4632 64-67,78,96
+  s_f0f15df7c858a8::t_10eccb1fce26b8 515
+DESIGN.md
+  s_f0f15df7c858a8::t_9ebabb84361cda 1393-1403
+  s_f0f15df7c858a8::t_8dad5a6addb2e5 2706-2744
+src/audio/mod.rs
+  s_f0f15df7c858a8::t_d972884443d0e1 221-223
+  s_f0f15df7c858a8::t_f816d746018c65 587,591-593
+  s_f0f15df7c858a8::t_b58280ffd70421 316-317
+  s_f0f15df7c858a8::t_e1b443890788f7 463-466
+src/thermal.rs
+  s_f0f15df7c858a8::t_1f9a16305f6a75 1-61,64-175
+  s_f0f15df7c858a8::t_a57425518ca9cb 62-63
+src/hub/hunters_page.rs
+  s_f0f15df7c858a8::t_e161f5c0f18c9d 740-748
+src/world/terrain.rs
+  s_f0f15df7c858a8::t_08d7bc658ba1fa 303
+src/devtools.rs
+  s_f0f15df7c858a8::t_5f20f76b4d09f6 5128,5130-5194
+src/main.rs
+  s_f0f15df7c858a8::t_a57425518ca9cb 21,29,117-118,124-129
+src/audio/synth.rs
+  s_f0f15df7c858a8::t_14a3feee19e77c 348-377
+src/devpanel.rs
+  s_f0f15df7c858a8::t_a57425518ca9cb 2109,2121-2123,2893-2941
+src/progression.rs
+  s_f0f15df7c858a8::t_5bac1d423a4af9 402
+  s_f0f15df7c858a8::t_e0c715847d37ca 521,533
+  s_f0f15df7c858a8::t_3f23ec4320046f 49
+  s_f0f15df7c858a8::t_9815baae6c4e46 495
+src/hud.rs
+  s_f0f15df7c858a8::t_2c3656b0cf34ee 96,102
+  s_f0f15df7c858a8::t_06bed1fdfad68c 270-272
+src/hunters.rs
+  s_f0f15df7c858a8::t_e377738b6b9d0a 998
+  s_f0f15df7c858a8::t_522c59e49d0b61 817,829
+src/gun_shots.rs
+  s_f0f15df7c858a8::t_20738d3ad01718 58,68
+  s_f0f15df7c858a8::t_fcaac8d21f3f87 126-128
+  s_f0f15df7c858a8::t_e57ac1fe0c18de 197
+  s_f0f15df7c858a8::t_fe2d39f74b4034 88
+  s_f0f15df7c858a8::t_df05a071c2ac65 329-350,352-356
+src/world/grass.rs
+  s_f0f15df7c858a8::t_34c42f618e0568 134
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9d74747d1acce78330133854e8b48f67d8db2ffa",
+  "prompts": {},
+  "sessions": {
+    "s_b809fbbd1f35fa": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d8a71aba4ffeJ1txWw6t2r5Zqj",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    },
+    "s_f0f15df7c858a8": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d84cc01c9ffePjL7EXetuNj2Pm",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
