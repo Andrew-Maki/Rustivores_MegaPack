@@ -14,6 +14,8 @@
 //!   and firing at once costs accuracy, which is the island's rule (move
 //!   fast, pay for it) carried into the aim.
 //! * **Crouched,** braced: 0.6 of it.
+//! * **Sighting** (the right mouse button, [`crate::sights`]): half of it at
+//!   the eye, stacked with the crouch and the perk.
 //!
 //! **What you see is where it goes.** The same offset turns the shot
 //! ([`crate::weapons`]'s `pull_trigger`), the gun in hand and the crosshair,
@@ -156,12 +158,18 @@ impl Plugin for AimPlugin {
 fn update_sway(
     time: Res<Time>,
     params: Res<AimParams>,
-    perks: Res<ActivePerks>,
+    // What steadies it: the perk, and the sights being up.
+    steadying: (
+        Res<ActivePerks>,
+        Res<crate::sights::SightParams>,
+        Res<crate::sights::Sighting>,
+    ),
     signals: Res<HunterSignals>,
     player_params: Res<PlayerParams>,
     player: Option<Single<&Player>>,
     mut sway: ResMut<AimSway>,
 ) {
+    let (perks, sight_params, sighting) = steadying;
     let dt = time.delta_secs();
     let running = player
         .as_ref()
@@ -175,7 +183,10 @@ fn update_sway(
     .clamp(0.0, 1.0);
 
     let pace = signals.speed / player_params.sprint_speed.max(0.1);
-    let target = amplitude(&params, pace, sway.winded, signals.crouched, perks.sway);
+    // Steadier with the sights up (`crate::sights`), stacked with the perk
+    // and the crouch.
+    let steadiness = perks.sway * crate::sights::sway_factor(&sight_params, sighting.raised);
+    let target = amplitude(&params, pace, sway.winded, signals.crouched, steadiness);
     sway.amplitude += (target - sway.amplitude) * (params.ease * dt).min(1.0);
 
     let hz = params.breath_hz + (params.winded_breath_hz - params.breath_hz) * sway.winded;

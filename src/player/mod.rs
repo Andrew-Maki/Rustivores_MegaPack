@@ -307,6 +307,7 @@ fn look(
     buttons: Res<ButtonInput<MouseButton>>,
     params: Res<PlayerParams>,
     focus: Res<UiFocus>,
+    sighting: Res<crate::sights::Sighting>,
     cursor: Single<&CursorOptions, With<PrimaryWindow>>,
     player: Single<(&mut Player, &mut Transform)>,
 ) {
@@ -321,9 +322,12 @@ fn look(
         return;
     }
 
+    // Slower through the sights, so a 4× scope can be held on an animal
+    // (`crate::sights::look_scale`).
+    let sensitivity = params.look_sensitivity * sighting.look_scale;
     let (mut player, mut transform) = player.into_inner();
-    player.yaw -= delta.x * params.look_sensitivity;
-    player.pitch = (player.pitch - delta.y * params.look_sensitivity).clamp(-1.54, 1.54);
+    player.yaw -= delta.x * sensitivity;
+    player.pitch = (player.pitch - delta.y * sensitivity).clamp(-1.54, 1.54);
 
     transform.rotation = Quat::from_rotation_y(player.yaw) * Quat::from_rotation_x(player.pitch);
 }
@@ -343,11 +347,16 @@ fn movement(
     focus: Res<UiFocus>,
     climbs: (Res<Climb>, Res<crate::world::compound::LadderClimb>),
     compounds: Res<crate::world::compound::Compounds>,
+    sights: (
+        Res<crate::sights::SightParams>,
+        Res<crate::sights::Sighting>,
+    ),
     player: Single<(&mut Player, &mut Transform)>,
 ) {
     let (mut player, mut transform) = player.into_inner();
     let dt = time.delta_secs();
     let (climb, ladder) = climbs;
+    let (sight_params, sighting) = sights;
 
     // Up a tree, or lying stunned at the foot of one, or on a ladder: the
     // climb owns the player's position. Noclip still works, as an escape
@@ -441,6 +450,13 @@ fn movement(
         Gait::Walking => params.walk_speed,
         Gait::Hurrying => params.fast_walk_speed,
         Gait::Running => params.sprint_speed,
+    };
+    // With the sights up, a slow walk at most. Holding Shift to run drops
+    // the sights (`crate::sights`) and runs, so the run is not capped.
+    let speed = if player.gait == Gait::Running {
+        speed
+    } else {
+        crate::sights::speed_cap(&sight_params, speed, sighting.up)
     };
     // Over their head: swimming. Depth is read where they are, from the one
     // heightfield, so the shoreline where wading turns into swimming is the
@@ -680,6 +696,8 @@ mod tests {
             .init_resource::<Climb>()
             .init_resource::<crate::world::compound::LadderClimb>()
             .init_resource::<crate::world::compound::Compounds>()
+            .init_resource::<crate::sights::SightParams>()
+            .init_resource::<crate::sights::Sighting>()
             .add_systems(Update, (look, movement).chain());
         app.world_mut().spawn((
             CursorOptions {
@@ -738,6 +756,86 @@ mod tests {
         assert!(
             first.angle_to(last).abs() > 1.0,
             "the walk did not follow the view: {first} then {last}",
+        );
+    }
+
+    /// With the sights up the real controller walks no faster than the
+    /// sighted walk, even hurrying, and the mouse turns the view by the
+    /// sights' look scale; holding Shift to run is not capped (it drops the
+    /// sights instead, in `crate::sights`).
+    #[test]
+    fn sighted_the_hunter_walks_slowly_and_turns_finely() {
+        use bevy::input::InputPlugin;
+        use bevy::input::mouse::MouseMotion;
+
+        let mut app = App::new();
+        app.add_plugins((MinimalPlugins, InputPlugin))
+            .init_resource::<PlayerParams>()
+            .init_resource::<TerrainParams>()
+            .init_resource::<Heightfield>()
+            .init_resource::<UiFocus>()
+            .init_resource::<Climb>()
+            .init_resource::<crate::world::compound::LadderClimb>()
+            .init_resource::<crate::world::compound::Compounds>()
+            .init_resource::<crate::sights::SightParams>()
+            .insert_resource(crate::sights::Sighting {
+                up: true,
+                raised: 1.0,
+                look_scale: 0.25,
+                ..default()
+            })
+            .add_systems(Update, (look, movement).chain());
+        app.world_mut().spawn((
+            CursorOptions {
+                grab_mode: CursorGrabMode::Locked,
+                ..default()
+            },
+            PrimaryWindow,
+        ));
+        let hunter = app
+            .world_mut()
+            .spawn((
+                Transform::from_xyz(0.0, 1.75, 0.0),
+                Player {
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    vertical_velocity: 0.0,
+                    grounded: true,
+                    eye_height: 1.75,
+                    hurrying: true,
+                    shift_held_for: 0.0,
+                    gait: Gait::Walking,
+                    noclip: false,
+                    swimming: false,
+                },
+            ))
+            .id();
+        app.update();
+        app.world_mut()
+            .resource_mut::<ButtonInput<KeyCode>>()
+            .press(KeyCode::KeyW);
+        let mut fastest = 0.0f32;
+        for _ in 0..30 {
+            app.world_mut().write_message(MouseMotion {
+                delta: Vec2::new(-10.0, 0.0),
+            });
+            let before = app.world().get::<Transform>(hunter).unwrap().translation;
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            app.update();
+            let dt = app.world().resource::<Time>().delta_secs().max(1e-4);
+            let after = app.world().get::<Transform>(hunter).unwrap().translation;
+            fastest = fastest.max((after - before).xz().length() / dt);
+        }
+        let cap = crate::sights::SightParams::default().walk_speed;
+        assert!(fastest > 0.1, "it walked: {fastest}");
+        assert!(fastest <= cap * 1.05, "{fastest} m/s with the sights up");
+        let player = app.world().get::<Player>(hunter).unwrap();
+        assert_eq!(player.gait, Gait::Hurrying, "the hurry is allowed, capped");
+        let expected = 30.0 * 10.0 * PlayerParams::default().look_sensitivity * 0.25;
+        assert!(
+            (player.yaw - expected).abs() < 1e-4,
+            "turned {} rad, wanted {expected}",
+            player.yaw
         );
     }
 

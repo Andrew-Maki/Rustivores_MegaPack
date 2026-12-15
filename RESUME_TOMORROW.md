@@ -164,6 +164,38 @@ Hooks in shared files, for merging:
   the hunt?
 - Should "slower scent spread" also narrow the plume?
 
+**Aim down the sights (branch `sights`, worktree `rustivores-sights`, not
+pushed), 2026-12-14.** 249 tests; clippy and fmt clean. `--sights-shots` (new),
+`--gun-shots`, `--shoot-test`, `--bow-test`, `--miss-test`, `--track-test`,
+`--climb-test`, `--session-test` and `--hub-shot` all exit 0. The right mouse
+button toggles the sights (with the mouse captured only); the scoped rifles
+zoom 4× behind a drawn scope view, everything else 1.3× with its sights on
+the screen's centre; sway ×0.5 and a 2 m/s walk while sighting; running drops
+them. All in `src/sights.rs`; numbers in DESIGN.md's "Sighting, as built".
+Hooks in shared files, for merging:
+- `aim::update_sway` multiplies the perk's steadiness by `sights::sway_factor`.
+- `player::look` scales the sensitivity by `Sighting::look_scale`;
+  `player::movement` caps the speed with `sights::speed_cap` unless running.
+- `viewmodel`: `hold_raised`, `at_the_eye`, `sight_picture`,
+  `bow_at_anchor`; `hold_the_gun` hides the gun behind the scope and draws the
+  bow to the cheek. New sight parts: notches on the lever-action, the Nitro
+  and the tranquiliser, a post on the tranquiliser, a reflex window and dot on
+  the crossbow (its red-dot tube is gone), and a stock wrist behind every
+  open-sighted action.
+- `Settings` gains `sights`; the dev panel's player bundle gains `sights` and
+  `sighting`; `--sights-shots` is in `is_automated`.
+- The camera's field of view and near plane are now written every frame by
+  `sights::raise_the_sights` (70°, 10 cm at the hip), so anything else that
+  wants to change them must go through `SightParams`.
+
+**Open questions for Andrew (sights):**
+- Running drops the sights (my pick); would you rather Shift do nothing
+  while they are up?
+- Should a reload lower the sights (as built), or stay at the eye?
+- Is 2 m/s the right sighted walk, and 1.3× enough on open sights?
+- The bow at the cheek puts its riser just right of the centre and the
+  string across the right of the view. Fine, or hold it further out?
+
 ## 2026-12-14 — M4's compound (branch `compound`, merged)
 
 Built in the worktree `C:\tools\rustivores-compound` on `compound`, off

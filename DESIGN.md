@@ -1419,6 +1419,53 @@ trophy progression, M5). Counts, magazines, powers, the crossbow's 80 m and
   barrels, 0.6m in length". It has two barrels set apart, exposed twin
   hammers and a band at the muzzle (`viewmodel::DOUBLE_BARREL`).
 
+- **Sighting, as built 2026-12-14** (branch `sights`; Andrew: "a key to bring
+  up the scope to the eye like one was sighting through it. On
+  rifles/crossbow the key would do the same like you were looking down the
+  sights"). His calls: **the right mouse button toggles** (press to raise,
+  press again to lower), **the scope zooms and the irons barely**, the aim is
+  **steadier** and the hunter **walks slowly** while sighting. The numbers
+  are mine, all sliders (`sights::SightParams`, the F1 panel's "Sights"
+  section, saved with the settings):
+  - **Toggle:** only with the mouse captured and the UI not under the
+    pointer, so right-drag look with the cursor released still works.
+    Raises or lowers in **0.2 s**, eased.
+  - **Zoom:** the semi-auto and heavy semi-auto **4×** (70° → 19.9°
+    vertical), every other weapon **1.3×** (→ 56.6°). True magnification —
+    the half-angle's tangent divided by the zoom. The mouse turns by the
+    same factor (a quarter as fast through the scope).
+  - **Scoped rifles:** from 85% of the raise the gun gives way to the
+    scope's view — a black surround, a round field 94% of the screen's
+    height, a duplex reticle (1.5 px lines, 6 px posts stopping at 38% of
+    the radius) and a vignette over the outer 14%, drawn with UI nodes and a
+    mask texture made at startup (no asset).
+  - **Open sights:** each gun has a line of sight, rear and front
+    (`viewmodel::sight_picture`), and raising puts it through the eye with
+    the cheek 15 cm behind the action: the bead (double, shotgun), the bead
+    in a notch (lever-action and .600 Nitro — their rear sights are new), a
+    post in a notch (the tranquiliser, new), or the crossbow's **reflex
+    dot** in an open window (which replaces its red-dot tube) sits exactly
+    on the screen's centre. A stock wrist was added behind each action so
+    the eye looks down the wood into the breech. The view's near plane
+    comes in from 10 cm to 5 cm at the eye so the stock is not sliced open.
+    The **bow** is drawn to the cheek: at 62 cm arm, canted 0.3 rad, the
+    arrow 6 cm under the eye running straight down the line of sight.
+  - **Steadier:** the sway ×**0.5** at the eye, stacked with the crouch and
+    the steadier-aim perk. The reticle, the sights and the shot all move
+    with the same sway, so what you see is still where it goes.
+  - **Slow:** walking (or hurrying) is capped at **2.0 m/s**. **Holding
+    Shift to run drops the sights** and runs at full pace — my pick of the
+    two options.
+  - **Dropped by itself** when the hunter starts to run, swims, climbs a
+    trunk or a ladder (a perch is fine), is stunned, flies the dev camera,
+    when the hunt ends or the hub opens, and when the weapon changes.
+    **Lowered for a reload** and raised again after it, except on the bow,
+    which nocks at full draw.
+  - The HUD's crosshair hides while sighting; the HUD's text stays.
+    `--sights-shots` photographs every weapon raised
+    (`userdata/screenshots/sights-*.png`, plus the semi-auto unsighted and
+    half-raised) and judges the zoom, the scope's view and the crosshair.
+
 - **A gun reloads by itself only when it is empty** (Andrew, 2026-12-04): a
   double with one barrel fired keeps the other until it is fired or the
   player presses `R`, and a pair — darts or rounds — takes four seconds.

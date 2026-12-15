@@ -29,6 +29,7 @@ use crate::aim::AimParams;
 use crate::audio::AudioParams;
 use crate::perks::PerkParams;
 use crate::player::PlayerParams;
+use crate::sights::SightParams;
 use crate::world::WorldBuild;
 use crate::world::compound::CompoundParams;
 use crate::world::foliage::FoliageParams;
@@ -184,6 +185,9 @@ pub struct Settings {
     /// The perks' thresholds and strengths, and the aim sway they steady.
     pub perks: PerkParams,
     pub aim: AimParams,
+    /// The sights: their zooms, raise, steadiness and pace, and the scope's
+    /// look.
+    pub sights: SightParams,
 }
 
 impl Settings {
@@ -267,6 +271,7 @@ fn load_at_startup(
     mut compound: ResMut<CompoundParams>,
     mut perks: ResMut<PerkParams>,
     mut aim: ResMut<AimParams>,
+    mut sights: ResMut<SightParams>,
 ) {
     // An explicit `--quality` on the command line wins, so a benchmark can
     // measure a preset without touching the saved file.
@@ -291,6 +296,7 @@ fn load_at_startup(
         *compound = settings.compound;
         *perks = settings.perks;
         *aim = settings.aim;
+        *sights = settings.sights;
         io.quality = Some(settings.quality);
         io.status = format!("loaded {SETTINGS_FILE}");
         info!("Settings: {}", io.status);
@@ -323,6 +329,7 @@ fn service_requests(
     mut compound: ResMut<CompoundParams>,
     mut perks: ResMut<PerkParams>,
     mut aim: ResMut<AimParams>,
+    mut sights: ResMut<SightParams>,
 ) {
     if let Some(quality) = io.apply_quality.take() {
         quality.apply(&mut sky, &mut foliage, &mut grass, &mut render);
@@ -349,6 +356,7 @@ fn service_requests(
             compound: compound.clone(),
             perks: perks.clone(),
             aim: aim.clone(),
+            sights: sights.clone(),
         };
 
         io.status = match settings.write(&settings_path()) {
@@ -373,6 +381,7 @@ fn service_requests(
                 *compound = settings.compound;
                 *perks = settings.perks;
                 *aim = settings.aim;
+                *sights = settings.sights;
                 io.quality = Some(settings.quality);
                 format!("loaded {SETTINGS_FILE}")
             }

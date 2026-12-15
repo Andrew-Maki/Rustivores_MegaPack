@@ -22,6 +22,8 @@ mod profile;
 mod progression;
 mod session;
 mod settings;
+mod sights;
+mod sights_shots;
 mod tracking;
 mod util;
 mod viewmodel;
@@ -114,6 +116,9 @@ fn main() -> AppExit {
         // Perks by trophy count, and the aim sway one of them steadies.
         // After the profile, whose path `--perks-shot` may set.
         .add_plugins((perks::PerksPlugin, aim::AimPlugin))
+        // The right mouse button's sights: the zoom, the gun at the eye and
+        // the scope's view.
+        .add_plugins(sights::SightsPlugin)
         // Returned, so a self-test that writes a failing AppExit fails the
         // process too, and a script can tell.
         .run()

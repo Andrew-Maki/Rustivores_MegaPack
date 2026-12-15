@@ -72,6 +72,9 @@ struct PlayerPanel<'w> {
     aim: ResMut<'w, crate::aim::AimParams>,
     held_perks: Res<'w, crate::perks::ActivePerks>,
     sway: Res<'w, crate::aim::AimSway>,
+    /// The sights' numbers and their state: the player's, same ceiling.
+    sights: ResMut<'w, crate::sights::SightParams>,
+    sighting: Res<'w, crate::sights::Sighting>,
 }
 
 /// Everything the wind section reads: the numbers, this session's direction, the
@@ -2469,6 +2472,7 @@ fn panel_ui(
                 &movement.held_perks,
                 &movement.sway,
             );
+            crate::sights::panel_section(ui, &mut movement.sights, &movement.sighting);
 
             ui.separator();
             ui.horizontal(|ui| {

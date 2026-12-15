@@ -2126,6 +2126,7 @@ pub fn is_automated() -> bool {
         "--miss-test",
         "--bow-test",
         "--gun-shots",
+        "--sights-shots",
         "--session-test",
         "--view-compound",
         "--compound-test",
@@ -2788,6 +2789,9 @@ impl Plugin for DevToolsPlugin {
         }
         if has("--gun-shots") {
             app.add_plugins(crate::gun_shots::GunShotsPlugin);
+        }
+        if has("--sights-shots") {
+            app.add_plugins(crate::sights_shots::SightsShotsPlugin);
         }
         if has("--shoot-test") {
             app.insert_resource(CreatureParams {

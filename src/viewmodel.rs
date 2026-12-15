@@ -145,10 +145,12 @@ enum Finish {
     /// The double's barrels: blued steel a shade lighter than the action,
     /// so the pair catch the light apart.
     Blued,
+    /// The crossbow's reflex dot: lit, so it reads in shade.
+    Glow,
 }
 
 /// Every finish, in declaration order: what a part's finish indexes.
-const FINISHES: [Finish; 11] = [
+const FINISHES: [Finish; 12] = [
     Finish::Wood,
     Finish::Steel,
     Finish::Brass,
@@ -160,6 +162,7 @@ const FINISHES: [Finish; 11] = [
     Finish::Limb,
     Finish::Ash,
     Finish::Blued,
+    Finish::Glow,
 ];
 
 /// A part: a shape, where it sits in the gun's frame (−Z down the barrel),
@@ -314,6 +317,46 @@ fn bow_in_hand() -> Transform {
     Transform::from_xyz(-0.30, 0.09, -0.40).with_rotation(Quat::from_rotation_z(-0.42))
 }
 
+/// How far under the eye the arrow rides at full draw, metres: the nock is at
+/// the corner of the mouth, and the arrowhead sits just under the target.
+pub const ARROW_UNDER_EYE: f32 = 0.06;
+/// The bow's arm at full stretch when it is drawn to the cheek, metres: the
+/// nock comes back to a hand's breadth in front of the face, so the vanes do
+/// not fill the bottom of the screen.
+const BOW_ARM: f32 = 0.62;
+/// Its cant at the cheek: less than in hand, its top still leaning right,
+/// off the target.
+const BOW_CANT: f32 = -0.30;
+
+/// The bow drawn to the cheek, with the sights raised: out at arm's length
+/// straight in front, the arrow on the shelf just under the eye and pointing
+/// down the line of sight, and the nock drawn back to the face. Relative to
+/// the eye, as the gun's hold is ([`hold_raised`] puts the holder there).
+pub fn bow_at_anchor() -> Transform {
+    let turn = Quat::from_rotation_z(BOW_CANT);
+    let shelf = turn * bow::SHELF;
+    Transform::from_xyz(-shelf.x, -shelf.y - ARROW_UNDER_EYE, -BOW_ARM).with_rotation(turn)
+}
+
+/// Where the holder goes when the sights are raised on a gun: turned so its
+/// line of sight ([`sight_picture`]) runs straight ahead, and moved so the
+/// line passes through the eye, the eye `cheek` metres behind the gun's
+/// origin — the cheek on the stock. The bow's holder goes to the eye itself,
+/// and the bow in it to [`bow_at_anchor`].
+pub fn at_the_eye(weapon: Weapon, cheek: f32) -> Transform {
+    let Some((rear, front)) = sight_picture(weapon) else {
+        return Transform::IDENTITY;
+    };
+    let along = front - rear;
+    let eye = rear + along * ((cheek - rear.z) / along.z.min(-1e-4));
+    let turn = Quat::from_rotation_arc(along.normalize(), Vec3::NEG_Z);
+    Transform {
+        translation: -(turn * eye),
+        rotation: turn,
+        ..default()
+    }
+}
+
 /// A unit cylinder along Y, laid from `from` to `to`: a length of string.
 fn strand(from: Vec3, to: Vec3) -> Transform {
     let along = to - from;
@@ -350,6 +393,8 @@ pub mod crossbow {
     pub const RISER: Vec3 = Vec3::new(0.0, 0.0, -0.70);
     /// The latch, which holds the spanned string and the bolt's nock.
     pub const LATCH: Vec3 = Vec3::new(0.0, 0.018, -0.17);
+    /// The reflex sight's dot, in the middle of its window over the latch.
+    pub const DOT: Vec3 = Vec3::new(0.0, 0.050, -0.16);
 
     /// Where the middle of the string is: at the latch when spanned, and
     /// straight across between the tips when it has been loosed.
@@ -360,6 +405,101 @@ pub mod crossbow {
             Vec3::new(0.0, TIP.y, TIP.z)
         }
     }
+}
+
+/// The line of sight in each gun's own frame, as two points on it: one at
+/// the back — the rear sight's notch, the reflex sight's window, the scope's
+/// eyepiece, or for a gun with only a bead the top of the breech — and the
+/// front: the top of the bead or post, the reflex dot, the scope's objective.
+/// Raising the sights puts this line through the eye ([`at_the_eye`]). The
+/// bow has none: it is drawn to the cheek instead ([`bow_at_anchor`]).
+pub fn sight_picture(weapon: Weapon) -> Option<(Vec3, Vec3)> {
+    let v = Vec3::new;
+    Some(match weapon {
+        Weapon::SemiAuto => (
+            v(0.0, SEMI_SCOPE_AXIS, -0.02),
+            v(0.0, SEMI_SCOPE_AXIS, -0.355),
+        ),
+        Weapon::HeavySemiAuto => (
+            v(0.0, HEAVY_SCOPE_AXIS, -0.01),
+            v(0.0, HEAVY_SCOPE_AXIS, -0.375),
+        ),
+        // Down the rib from the top of the action to the bead, between the
+        // hammers.
+        Weapon::DoubleRifle => (
+            v(0.0, DOUBLE_BEAD_TOP + 0.016, -0.06),
+            v(0.0, DOUBLE_BEAD_TOP, -0.19 - DOUBLE_BARREL + 0.01),
+        ),
+        Weapon::Nitro => (
+            v(0.0, NITRO_BEAD_TOP + NITRO_DROP, NITRO_LEAF),
+            v(0.0, NITRO_BEAD_TOP, -0.19 - NITRO_BARREL + 0.012),
+        ),
+        Weapon::LeverAction => (
+            v(0.0, LEVER_SIGHT_TOP + LEVER_DROP, LEVER_NOTCH),
+            v(0.0, LEVER_SIGHT_TOP, -0.765),
+        ),
+        Weapon::Shotgun => (
+            v(0.0, SHOTGUN_BEAD_TOP + 0.010, -0.03),
+            v(0.0, SHOTGUN_BEAD_TOP, -0.715),
+        ),
+        Weapon::Tranquiliser => (
+            v(0.0, DART_SIGHT_TOP + DART_DROP, DART_NOTCH),
+            v(0.0, DART_SIGHT_TOP, DART_POST),
+        ),
+        Weapon::Crossbow => (crossbow::DOT + Vec3::Z * 0.025, crossbow::DOT),
+        Weapon::Bow => return None,
+    })
+}
+
+/// The rear sights' places along the guns.
+const NITRO_LEAF: f32 = -0.29;
+const LEVER_NOTCH: f32 = -0.26;
+const DART_NOTCH: f32 = -0.30;
+const DART_POST: f32 = -0.72;
+/// How much higher the rear sights stand than the front: the line of sight
+/// drops a little to the muzzle, as a real gun's does, so the eye looks down
+/// over the breech at the barrel rather than into the back of the action.
+const NITRO_DROP: f32 = 0.008;
+const LEVER_DROP: f32 = 0.006;
+const DART_DROP: f32 = 0.006;
+
+const SEMI_SCOPE_AXIS: f32 = 0.068;
+const HEAVY_SCOPE_AXIS: f32 = 0.080;
+/// The double's rib, and its bead's top.
+const DOUBLE_RIB: f32 = 0.008 + DOUBLE_BORE * 0.62;
+const DOUBLE_BEAD_TOP: f32 = DOUBLE_RIB + 0.009;
+/// The Nitro's: the rib's top, the bead's top level with the notch's sight
+/// picture.
+const NITRO_AXIS: f32 = 0.012;
+const NITRO_RIB: f32 = NITRO_AXIS + NITRO_BORE * 0.85;
+const NITRO_BEAD_TOP: f32 = NITRO_RIB + 0.013;
+const LEVER_SIGHT_TOP: f32 = 0.040;
+const SHOTGUN_BEAD_TOP: f32 = 0.040;
+/// The tranquiliser's sights stand tall enough to see over the dart sitting
+/// in its breech.
+const DART_SIGHT_TOP: f32 = 0.050;
+
+/// The stock's wrist behind an open-sighted gun's action, its top level with
+/// the action's: what the cheek sees running forward into the breech when
+/// the gun is at the eye, rather than the action's back face. `top` is the
+/// action's top and `back` its rear face.
+fn wrist(top: f32, back: f32, width: f32, finish: Finish) -> Part {
+    block(
+        Vec3::new(width, 0.03, 0.16),
+        Vec3::new(0.0, top - 0.015, back + 0.08),
+        finish,
+    )
+}
+
+/// A rear sight with a notch: two leaves either side of the line of sight,
+/// their tops at `top`, standing `height` off what they sit on, at `z`.
+fn notch(top: f32, height: f32, gap: f32, width: f32, z: f32) -> [Part; 2] {
+    let size = Vec3::new(width, height, 0.006);
+    let x = (gap + width) * 0.5;
+    [
+        block(size, Vec3::new(-x, top - height * 0.5, z), Finish::Steel),
+        block(size, Vec3::new(x, top - height * 0.5, z), Finish::Steel),
+    ]
 }
 
 /// The guns. Only the front two-thirds of each is ever on screen — the
@@ -378,8 +518,8 @@ fn parts(weapon: Weapon) -> Vec<Part> {
             tube(0.011, 0.62, v(0.0, 0.008, -0.58), Steel),
             tube(0.016, 0.03, v(0.0, 0.008, -0.885), Steel),
             // The scope, on two rings.
-            tube(0.017, 0.30, v(0.0, 0.068, -0.17), Steel),
-            tube(0.022, 0.04, v(0.0, 0.068, -0.335), Steel),
+            tube(0.017, 0.30, v(0.0, SEMI_SCOPE_AXIS, -0.17), Steel),
+            tube(0.022, 0.04, v(0.0, SEMI_SCOPE_AXIS, -0.335), Steel),
             block(v(0.018, 0.03, 0.018), v(0.0, 0.045, -0.10), Steel),
             block(v(0.018, 0.03, 0.018), v(0.0, 0.045, -0.24), Steel),
         ],
@@ -398,6 +538,7 @@ fn parts(weapon: Weapon) -> Vec<Part> {
                 // Stock, wrist and action.
                 block(v(0.05, 0.085, 0.34), v(0.0, -0.04, 0.13), Wood),
                 block(v(0.064, 0.066, 0.13), v(0.0, -0.008, -0.125), Steel),
+                wrist(0.025, -0.06, 0.032, Wood),
                 // The splinter forend under the barrels' back third.
                 block(v(0.044, 0.032, 0.20), v(0.0, -0.030, breech - 0.11), Wood),
                 // A trigger guard under the action.
@@ -427,7 +568,7 @@ fn parts(weapon: Weapon) -> Vec<Part> {
             parts.extend([
                 block(
                     v(0.006, 0.006, DOUBLE_BARREL),
-                    v(0.0, 0.008 + DOUBLE_BORE * 0.62, middle),
+                    v(0.0, DOUBLE_RIB, middle),
                     Steel,
                 ),
                 block(
@@ -437,7 +578,7 @@ fn parts(weapon: Weapon) -> Vec<Part> {
                 ),
                 block(
                     v(0.006, 0.006, 0.006),
-                    v(0.0, 0.008 + DOUBLE_BORE * 0.62 + 0.006, muzzle + 0.01),
+                    v(0.0, DOUBLE_BEAD_TOP - 0.003, muzzle + 0.01),
                     Brass,
                 ),
             ]);
@@ -445,15 +586,32 @@ fn parts(weapon: Weapon) -> Vec<Part> {
         }
         // A gas dart rifle: one fat olive barrel, the silver CO2 cylinder
         // slung under it, a dark action with an open breech — and the dart.
-        Weapon::Tranquiliser => vec![
-            block(v(0.05, 0.08, 0.34), v(0.0, -0.035, 0.12), Paint),
-            block(v(0.056, 0.07, 0.20), v(0.0, -0.002, -0.14), Steel),
-            tube(0.017, 0.52, v(0.0, 0.01, -0.48), Paint),
-            tube(0.02, 0.03, v(0.0, 0.01, -0.745), Steel),
-            tube(0.014, 0.30, v(0.0, -0.035, -0.38), Bright),
-            block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.25), Steel),
-            block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.50), Steel),
-        ],
+        Weapon::Tranquiliser => {
+            let mut parts = vec![
+                block(v(0.05, 0.08, 0.34), v(0.0, -0.035, 0.12), Paint),
+                block(v(0.056, 0.07, 0.20), v(0.0, -0.002, -0.14), Steel),
+                wrist(0.033, -0.04, 0.032, Paint),
+                tube(0.017, 0.52, v(0.0, 0.01, -0.48), Paint),
+                tube(0.02, 0.03, v(0.0, 0.01, -0.745), Steel),
+                tube(0.014, 0.30, v(0.0, -0.035, -0.38), Bright),
+                block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.25), Steel),
+                block(v(0.01, 0.03, 0.01), v(0.0, -0.022, -0.50), Steel),
+                // Open sights, a post and a notch, off the barrel's top.
+                block(
+                    v(0.005, DART_SIGHT_TOP - 0.027, 0.008),
+                    v(0.0, (DART_SIGHT_TOP + 0.027) * 0.5, DART_POST),
+                    Steel,
+                ),
+            ];
+            parts.extend(notch(
+                DART_SIGHT_TOP + DART_DROP + 0.003,
+                DART_SIGHT_TOP + DART_DROP + 0.003 - 0.027,
+                0.006,
+                0.009,
+                DART_NOTCH,
+            ));
+            parts
+        }
         Weapon::Bow => bow_parts(),
         Weapon::LeverAction => lever_parts(),
         Weapon::HeavySemiAuto => heavy_parts(),
@@ -470,11 +628,12 @@ fn parts(weapon: Weapon) -> Vec<Part> {
 fn lever_parts() -> Vec<Part> {
     use Finish::*;
     let v = Vec3::new;
-    vec![
+    let mut parts = vec![
         block(v(0.046, 0.08, 0.34), v(0.0, -0.035, 0.13), Wood),
         block(v(0.046, 0.072, 0.19), v(0.0, -0.004, -0.115), Brass),
+        wrist(0.032, -0.02, 0.030, Wood),
         // A hammer, cocked, at the back of the receiver.
-        block(v(0.010, 0.032, 0.014), v(0.0, 0.040, -0.03), Steel)
+        block(v(0.010, 0.032, 0.014), v(0.0, 0.020, -0.03), Steel)
             .turned(Quat::from_rotation_x(0.45)),
         tube(0.0125, 0.57, v(0.0, 0.016, -0.495), Blued),
         tube(0.0085, 0.50, v(0.0, -0.014, -0.46), Blued),
@@ -483,13 +642,27 @@ fn lever_parts() -> Vec<Part> {
         block(v(0.040, 0.036, 0.20), v(0.0, -0.014, -0.31), Wood),
         // The band holding barrel and tube at the muzzle, and the bead.
         block(v(0.030, 0.052, 0.016), v(0.0, 0.001, -0.70), Steel),
-        block(v(0.005, 0.012, 0.010), v(0.0, 0.034, -0.765), Brass),
+        block(
+            v(0.005, 0.012, 0.010),
+            v(0.0, LEVER_SIGHT_TOP - 0.006, -0.765),
+            Brass,
+        ),
         // The lever: a loop of steel under the action, and the trigger in it.
         block(v(0.008, 0.056, 0.008), v(0.0, -0.068, -0.125), Steel),
         block(v(0.008, 0.050, 0.008), v(0.0, -0.075, -0.005), Steel),
         block(v(0.008, 0.008, 0.128), v(0.0, -0.098, -0.065), Steel),
         block(v(0.006, 0.026, 0.006), v(0.0, -0.052, -0.075), Steel),
-    ]
+    ];
+    // The rear sight, a notch on the barrel ahead of the receiver, its
+    // shoulders a touch over the bead so the bead sits down in it.
+    parts.extend(notch(
+        LEVER_SIGHT_TOP + LEVER_DROP + 0.003,
+        LEVER_SIGHT_TOP + LEVER_DROP + 0.003 - 0.0285,
+        0.005,
+        0.009,
+        LEVER_NOTCH,
+    ));
+    parts
 }
 
 /// A heavy semi-auto: the semi-auto's layout, but everything thicker — a
@@ -511,8 +684,8 @@ fn heavy_parts() -> Vec<Part> {
         block(v(0.050, 0.010, 0.022), v(0.0, 0.010, -0.895), Bright),
         // Scope, on a rail.
         block(v(0.024, 0.012, 0.26), v(0.0, 0.044, -0.17), Steel),
-        tube(0.021, 0.32, v(0.0, 0.080, -0.17), Steel),
-        tube(0.028, 0.05, v(0.0, 0.080, -0.35), Steel),
+        tube(0.021, 0.32, v(0.0, HEAVY_SCOPE_AXIS, -0.17), Steel),
+        tube(0.028, 0.05, v(0.0, HEAVY_SCOPE_AXIS, -0.35), Steel),
         block(v(0.020, 0.030, 0.020), v(0.0, 0.058, -0.08), Steel),
         block(v(0.020, 0.030, 0.020), v(0.0, 0.058, -0.25), Steel),
     ]
@@ -529,13 +702,14 @@ fn nitro_parts() -> Vec<Part> {
     let breech = -0.19;
     let middle = breech - NITRO_BARREL * 0.5;
     let muzzle = breech - NITRO_BARREL;
-    let axis = 0.012;
+    let axis = NITRO_AXIS;
     let mut parts = vec![
         block(v(0.060, 0.095, 0.34), v(0.0, -0.045, 0.13), Wood),
         block(v(0.064, 0.100, 0.04), v(0.0, -0.045, 0.31), Leather),
         // The action: broader than the double's, blacked, with bright
         // engraved side plates.
         block(v(0.084, 0.074, 0.13), v(0.0, -0.010, -0.12), Steel),
+        wrist(0.027, -0.055, 0.036, Wood),
         block(v(0.004, 0.050, 0.09), v(0.043, -0.012, -0.12), Bright),
         block(v(0.004, 0.050, 0.09), v(-0.043, -0.012, -0.12), Bright),
         // The top lever over the action.
@@ -556,20 +730,10 @@ fn nitro_parts() -> Vec<Part> {
         ));
     }
     parts.extend([
-        // The raised quarter rib and its standing express leaves.
+        // The raised quarter rib.
         block(
             v(0.012, 0.010, NITRO_BARREL),
-            v(0.0, axis + NITRO_BORE * 0.85, middle),
-            Steel,
-        ),
-        block(
-            v(0.030, 0.016, 0.006),
-            v(0.0, axis + NITRO_BORE * 0.85 + 0.012, breech - 0.10),
-            Steel,
-        ),
-        block(
-            v(0.030, 0.012, 0.006),
-            v(0.0, axis + NITRO_BORE * 0.85 + 0.010, breech - 0.14),
+            v(0.0, NITRO_RIB, middle),
             Steel,
         ),
         // The band at the muzzles, and a brass bead.
@@ -580,10 +744,27 @@ fn nitro_parts() -> Vec<Part> {
         ),
         block(
             v(0.007, 0.008, 0.007),
-            v(0.0, axis + NITRO_BORE * 0.85 + 0.009, muzzle + 0.012),
+            v(0.0, NITRO_BEAD_TOP - 0.004, muzzle + 0.012),
             Brass,
         ),
     ]);
+    // The standing express leaf and the folded one ahead of it, each with a
+    // notch the bead sits down in when the gun is at the eye: the notch's
+    // floor is the rib's top, under the bead's.
+    parts.extend(notch(
+        NITRO_BEAD_TOP + 0.013,
+        0.021,
+        0.008,
+        0.011,
+        NITRO_LEAF,
+    ));
+    parts.extend(notch(
+        NITRO_BEAD_TOP + 0.011,
+        0.019,
+        0.008,
+        0.011,
+        breech - 0.14,
+    ));
     parts
 }
 
@@ -598,6 +779,7 @@ fn crossbow_parts() -> Vec<Part> {
         block(v(0.046, 0.080, 0.40), v(0.0, -0.045, 0.10), Wood),
         block(v(0.030, 0.034, 0.56), v(0.0, -0.004, -0.42), Steel),
         block(v(0.044, 0.044, 0.08), v(0.0, 0.004, -0.15), Steel),
+        wrist(0.026, -0.11, 0.030, Wood),
         block(v(0.008, 0.030, 0.008), v(0.0, -0.040, -0.14), Steel),
         block(
             v(0.076, 0.050, 0.05),
@@ -608,8 +790,29 @@ fn crossbow_parts() -> Vec<Part> {
         block(v(0.064, 0.008, 0.010), v(0.0, -0.070, -0.775), Steel),
         block(v(0.008, 0.070, 0.010), v(0.032, -0.035, -0.765), Steel),
         block(v(0.008, 0.070, 0.010), v(-0.032, -0.035, -0.765), Steel),
-        // A red-dot sight on the latch box.
-        tube(0.012, 0.07, v(0.0, 0.050, -0.15), Steel),
+        // A reflex sight on the latch box: an open window with a red dot
+        // in it, which the eye looks through with the crossbow raised.
+        block(
+            v(0.038, 0.006, 0.03),
+            v(0.0, 0.029, crossbow::DOT.z + 0.01),
+            Steel,
+        ),
+        block(
+            v(0.004, 0.036, 0.03),
+            v(0.017, 0.049, crossbow::DOT.z + 0.01),
+            Steel,
+        ),
+        block(
+            v(0.004, 0.036, 0.03),
+            v(-0.017, 0.049, crossbow::DOT.z + 0.01),
+            Steel,
+        ),
+        block(
+            v(0.038, 0.004, 0.03),
+            v(0.0, 0.069, crossbow::DOT.z + 0.01),
+            Steel,
+        ),
+        block(v(0.0016, 0.0016, 0.001), crossbow::DOT, Glow),
     ];
     for side in [1.0f32, -1.0] {
         let root = crossbow::RISER + Vec3::new(side * 0.035, 0.0, 0.0);
@@ -669,6 +872,7 @@ fn shotgun_parts() -> Vec<Part> {
     let mut parts = vec![
         block(v(0.048, 0.088, 0.34), v(0.0, -0.040, 0.12), Wood),
         block(v(0.052, 0.072, 0.21), v(0.0, -0.006, -0.13), Steel),
+        wrist(0.030, -0.025, 0.032, Wood),
         block(v(0.003, 0.022, 0.055), v(0.027, 0.006, -0.12), Bright),
         block(v(0.008, 0.030, 0.07), v(0.0, -0.055, -0.07), Steel),
         tube(0.0155, 0.50, v(0.0, 0.016, -0.48), Blued),
@@ -721,11 +925,17 @@ fn build_guns(
             Finish::Limb => (Color::srgb(0.62, 0.40, 0.18), 0.0, 0.45),
             Finish::Ash => (Color::srgb(0.80, 0.70, 0.52), 0.0, 0.6),
             Finish::Blued => (Color::srgb(0.20, 0.21, 0.24), 0.75, 0.30),
+            Finish::Glow => (Color::srgb(1.0, 0.05, 0.02), 0.0, 0.9),
         };
         materials.add(StandardMaterial {
             base_color: colour,
             metallic,
             perceptual_roughness: roughness,
+            emissive: if matches!(finish, Finish::Glow) {
+                LinearRgba::rgb(6.0, 0.08, 0.03)
+            } else {
+                LinearRgba::BLACK
+            },
             ..default()
         })
     };
@@ -851,6 +1061,7 @@ pub fn kick_of(weapon: Weapon) -> f32 {
 
 /// How the gun sits this frame: shouldered, kicked back by a shot, lowered
 /// and canted for a reload, swaying with the stride. Pure, for the test.
+#[cfg(test)]
 pub fn hold(
     params: &ViewmodelParams,
     kick: f32,
@@ -858,15 +1069,40 @@ pub fn hold(
     stride: f32,
     pace: f32,
 ) -> Transform {
+    hold_raised(
+        params,
+        kick,
+        lowered,
+        stride,
+        pace,
+        0.0,
+        Transform::IDENTITY,
+    )
+}
+
+/// [`hold`], with the sights `raised` 0 to 1 towards the holder's place at
+/// the eye, `eye` ([`at_the_eye`]): the gun comes in to the centre, its
+/// in-turned yaw straightens out so its sights run down the line of sight,
+/// and the stride's bob all but goes. Pure, for the test.
+pub fn hold_raised(
+    params: &ViewmodelParams,
+    kick: f32,
+    lowered: f32,
+    stride: f32,
+    pace: f32,
+    raised: f32,
+    eye: Transform,
+) -> Transform {
+    let raised = crate::sights::ease(raised);
     let kick = kick * params.recoil.max(0.0);
-    let bob = pace * params.sway.max(0.0);
-    let translation = params.offset
+    let bob = pace * params.sway.max(0.0) * (1.0 - 0.8 * raised);
+    let translation = params.offset.lerp(eye.translation, raised)
         + Vec3::new(0.0, 0.012, 0.07) * kick
         + Vec3::new(-0.03, -0.07, 0.05) * lowered
         + Vec3::new(stride.sin() * 0.010, -stride.cos().abs() * 0.012, 0.0) * bob;
     // A sliver of yaw so the barrel points in towards the crosshair rather
     // than parallel to the line of sight, the way a shouldered gun looks.
-    let rotation = Quat::from_rotation_y(0.035)
+    let rotation = Quat::from_rotation_y(0.035).slerp(eye.rotation, raised)
         * Quat::from_rotation_x(0.16 * kick - 0.40 * lowered)
         * Quat::from_rotation_z(0.45 * lowered + stride.sin() * 0.01 * bob);
     Transform {
@@ -883,12 +1119,16 @@ type HeldGun<'w, 's> = Single<
     (&'static mut Transform, &'static mut Visibility),
     (With<GunRoot>, Without<Player>),
 >;
-/// The three models, one shown.
+/// The models, one shown, and the bow's place in the hands.
 type GunModels<'w, 's> = Query<
     'w,
     's,
-    (&'static GunModel, &'static mut Visibility),
-    (Without<GunRoot>, Without<LoadedDart>),
+    (
+        &'static GunModel,
+        &'static mut Visibility,
+        &'static mut Transform,
+    ),
+    (Without<GunRoot>, Without<LoadedDart>, Without<Player>),
 >;
 /// The dart in the breech.
 type Breech<'w, 's> =
@@ -909,6 +1149,10 @@ fn hold_the_gun(
     climb: Res<Climb>,
     session: Res<crate::session::Session>,
     sway: Res<crate::aim::AimSway>,
+    sights: (
+        Res<crate::sights::Sighting>,
+        Res<crate::sights::SightParams>,
+    ),
     mut state: ResMut<Hold>,
     player: Single<(&Transform, &Player)>,
     root: HeldGun,
@@ -918,6 +1162,10 @@ fn hold_the_gun(
     let dt = time.delta_secs();
     let (at, hunter) = *player;
     let weapon = hunt.weapon();
+    let (sighting, sight_params) = sights;
+    let raised = sighting.raised;
+    // Looking through the scope, the gun is out of sight behind it.
+    let scoped = crate::sights::scope_shown(&sight_params, weapon, raised);
 
     // Hands full or nothing to hold it for: swimming (no shooting, Andrew),
     // on the trunk or lying stunned, flying the dev camera, or the hunt over.
@@ -928,17 +1176,27 @@ fn hold_the_gun(
         && climb.stunned_for <= 0.0
         && !session.over();
     let (mut transform, mut visibility) = root.into_inner();
-    *visibility = if holding {
+    *visibility = if holding && !scoped {
         Visibility::Inherited
     } else {
         Visibility::Hidden
     };
-    for (model, mut shown) in &mut models {
+    for (model, mut shown, mut place) in &mut models {
         *shown = if model.0 == weapon {
             Visibility::Inherited
         } else {
             Visibility::Hidden
         };
+        if model.0 == Weapon::Bow {
+            // Drawn from the hand to the cheek as the sights come up.
+            let (from, to) = (bow_in_hand(), bow_at_anchor());
+            let s = crate::sights::ease(raised);
+            *place = Transform {
+                translation: from.translation.lerp(to.translation, s),
+                rotation: from.rotation.slerp(to.rotation, s),
+                ..default()
+            };
+        }
     }
     for mut shown in &mut dart {
         *shown = if armoury.rounds > 0 && armoury.reloading_for <= 0.0 {
@@ -983,12 +1241,14 @@ fn hold_the_gun(
 
     // The aim's sway turns the whole hold about the eye, as it turns the
     // shot, so the barrel points where the round will go.
-    *transform = Transform::from_rotation(sway.rotation()).mul_transform(hold(
+    *transform = Transform::from_rotation(sway.rotation()).mul_transform(hold_raised(
         &params,
         state.kick,
         state.lowered,
         state.stride,
         pace,
+        raised,
+        at_the_eye(weapon, sight_params.cheek),
     ));
 }
 
@@ -1286,5 +1546,98 @@ mod tests {
         }
         assert!(draw > 0.85, "drawn to {draw} after 0.2 s");
         assert!(draw <= 1.0);
+    }
+
+    /// Whether a point in a gun's frame is inside one of its parts — near
+    /// enough: a part's turn is ignored, and the turned parts (hammers, a top
+    /// lever, the prod's limbs) stand off the line of sight.
+    fn inside(parts: &[Part], point: Vec3) -> bool {
+        parts.iter().any(|part| {
+            let d = point - part.at;
+            match part.shape {
+                Shape::Block(size) => d.abs().cmplt(size * 0.5).all(),
+                Shape::Tube(radius, length) => d.xy().length() < radius && d.z.abs() < length * 0.5,
+            }
+        })
+    }
+
+    /// Andrew's spec: with the sights up, the bead (or post, or dot) is on
+    /// the crosshair's spot. Raised, every gun's two sight points land on the
+    /// screen's centre, out past the near plane — and on the open-sighted
+    /// guns nothing of the gun stands in the line between the eye and the
+    /// front sight, loaded or not.
+    #[test]
+    fn raised_the_sights_line_up_on_the_screen_centre() {
+        let params = ViewmodelParams {
+            shown: true,
+            ..ViewmodelParams::default()
+        };
+        let cheek = crate::sights::SightParams::default().cheek;
+        for weapon in Weapon::ALL {
+            let Some((rear, front)) = sight_picture(weapon) else {
+                assert_eq!(weapon, Weapon::Bow);
+                continue;
+            };
+            let eye = at_the_eye(weapon, cheek);
+            let held = hold_raised(&params, 0.0, 0.0, 0.0, 0.0, 1.0, eye);
+            for point in [rear, front] {
+                let seen = held.transform_point(point);
+                assert!(
+                    seen.xy().length() < 1e-4,
+                    "{}: a sight at {seen}",
+                    weapon.name()
+                );
+                assert!(seen.z < -0.1, "{}: past the near plane", weapon.name());
+            }
+            // The rest pose is untouched by it.
+            let rest = hold_raised(&params, 0.0, 0.0, 0.0, 0.0, 0.0, eye);
+            let plain = hold(&params, 0.0, 0.0, 0.0, 0.0);
+            assert!(rest.translation.distance(plain.translation) < 1e-6);
+            assert!(rest.rotation.dot(plain.rotation).abs() > 0.999_999);
+            if crate::sights::sight_of(weapon) == crate::sights::Sight::Scope {
+                continue;
+            }
+            let mut all = parts(weapon);
+            if weapon == Weapon::Tranquiliser {
+                all.extend(dart_in_the_breech());
+            }
+            if weapon == Weapon::Crossbow {
+                all.extend(loaded_bolt());
+            }
+            let inverse = held.compute_affine().inverse();
+            for step in 0..200 {
+                // From the near plane to just short of the front sight.
+                let depth = 0.05 + step as f32 / 200.0 * (-held.transform_point(front).z - 0.06);
+                let point = inverse.transform_point3(Vec3::NEG_Z * depth);
+                assert!(
+                    !inside(&all, point),
+                    "{}: something in the line of sight at {point}",
+                    weapon.name()
+                );
+            }
+        }
+    }
+
+    /// The bow at the cheek: the arrow runs straight down the line of
+    /// sight just under the eye, its head out at arm's length and more, and
+    /// the nock drawn back to the face.
+    #[test]
+    fn the_bow_draws_to_the_cheek_with_the_arrow_under_the_eye() {
+        let anchor = bow_at_anchor();
+        let nock = anchor.transform_point(bow::nock(1.0));
+        let head = anchor.transform_point(bow::nock(1.0) - Vec3::Z * crate::arrows::ARROW_LENGTH);
+        for point in [nock, head] {
+            assert!(point.x.abs() < 1e-4, "centred: {point}");
+            assert!(
+                (point.y + ARROW_UNDER_EYE).abs() < 1e-4,
+                "under the eye: {point}"
+            );
+        }
+        assert!(
+            nock.z < -0.02 && nock.z > -0.12,
+            "the nock at the face: {nock}"
+        );
+        assert!(head.z < -0.7, "the head well out: {head}");
+        assert_eq!(at_the_eye(Weapon::Bow, 0.15), Transform::IDENTITY);
     }
 }
