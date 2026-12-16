@@ -22,6 +22,7 @@ mod photos;
 mod player;
 mod profile;
 mod progression;
+mod recovery;
 mod session;
 mod settings;
 mod sights;
@@ -127,6 +128,9 @@ fn main() -> AppExit {
             gear::GearPlugin,
             thermal::ThermalPlugin,
         ))
+        // M6's recovery: the ship sent to a darted specimen, and the stand
+        // while it comes.
+        .add_plugins(recovery::RecoveryPlugin)
         // Returned, so a self-test that writes a failing AppExit fails the
         // process too, and a script can tell.
         .run()

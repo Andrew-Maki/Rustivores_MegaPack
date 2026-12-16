@@ -276,6 +276,57 @@ pub fn spawn(
     entities[0]
 }
 
+/// How far along the torso a bite is taken, hips to shoulder: the belly and
+/// ribs, where an animal feeding on a carcass starts.
+const BITE_ALONG: f32 = 0.45;
+
+/// A bite out of an animal: a wet red wound with a dark hollow in it on each
+/// flank of the torso, children of `torso` (the root, whose mesh is the
+/// torso) so they go wherever the animal does — lying on the island, or
+/// standing on a plinth. Andrew, 2026-12-16: "a ruined recovery will just go
+/// to the trophy room with a bite out of it." Each flank, because a jaw
+/// closes from both sides, and because one side or the other always faces
+/// the camera.
+pub fn bite(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    torso: Entity,
+    species: &Species,
+    layers: Option<&RenderLayers>,
+) {
+    let r = species.body_radius;
+    let flank = body::torso_radius(r, BITE_ALONG);
+    let along = species.body_length * BITE_ALONG;
+    let wound = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.46, 0.04, 0.03),
+        perceptual_roughness: 0.3,
+        ..default()
+    });
+    let hollow = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.1, 0.01, 0.01),
+        perceptual_roughness: 0.9,
+        ..default()
+    });
+    let ball = meshes.add(Sphere::new(1.0).mesh().uv(16, 10));
+    for side in [-1.0f32, 1.0] {
+        for (material, out, size) in [
+            (wound.clone(), 0.9, Vec3::new(0.16, 0.42, 0.62)),
+            (hollow.clone(), 0.97, Vec3::new(0.1, 0.27, 0.42)),
+        ] {
+            let mut part = commands.spawn((
+                ChildOf(torso),
+                Mesh3d(ball.clone()),
+                MeshMaterial3d(material),
+                Transform::from_xyz(side * flank * out, r * 0.12, along).with_scale(size * r),
+            ));
+            if let Some(layers) = layers {
+                part.insert(layers.clone());
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

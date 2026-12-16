@@ -65,6 +65,10 @@ pub struct Trophy {
     /// `userdata/photos` ([`crate::photos`]). `None` for a trophy from
     /// before there were photographs, or one whose photograph failed.
     pub photo: Option<String>,
+    /// A recovery's specimen a predator fed on before the ship came. Andrew,
+    /// 2026-12-16: "a ruined recovery will just go to the trophy room with a
+    /// bite out of it." Its mount shows the bite ([`crate::creatures::mount::bite`]).
+    pub bitten: bool,
 }
 
 impl Default for Trophy {
@@ -76,6 +80,7 @@ impl Default for Trophy {
             island: Island::default(),
             hunt_seconds: 0.0,
             photo: None,
+            bitten: false,
         }
     }
 }
@@ -94,6 +99,7 @@ impl Trophy {
             island,
             hunt_seconds,
             photo: None,
+            bitten: false,
         }
     }
 }
@@ -232,6 +238,7 @@ pub fn sample_profile() -> Profile {
         island,
         hunt_seconds: minutes * 60.0,
         photo: None,
+        bitten: false,
     };
     Profile {
         name: "Muldoon".into(),
@@ -310,7 +317,8 @@ impl Plugin for ProfilePlugin {
         // of its own so the load path it takes is the real one. Its first
         // mount has a photograph of its taking beside it, as a hunt leaves
         // one (`crate::photos`) — a drawn stand-in, so the room is seen with
-        // one in it.
+        // one in it — and its last has a bite out of it, as a recovery a
+        // predator got to first leaves one.
         if store == Store::Nowhere && crate::devtools::has_flag("--trophy-shot") {
             let sample = std::env::temp_dir().join("rustivores-trophy-shot.ron");
             let photo = std::env::temp_dir().join("rustivores-trophy-shot-photo.png");
@@ -320,6 +328,9 @@ impl Plugin for ProfilePlugin {
                     profile.trophies[0].photo = Some(photo.to_string_lossy().replace('\\', "/"))
                 }
                 Err(err) => warn!("--trophy-shot: no sample photograph: {err}"),
+            }
+            if let Some(last) = profile.trophies.last_mut() {
+                last.bitten = true;
             }
             match profile.write(&sample) {
                 Ok(()) => store = Store::File(sample),
@@ -381,6 +392,7 @@ impl Plugin for ProfilePlugin {
 )]
 fn record_trophies(
     session: Res<Session>,
+    hunt: Res<crate::weapons::Hunt>,
     roster: Res<CreatureParams>,
     terrain: Res<TerrainParams>,
     rebuild: Res<WorldRebuild>,
@@ -399,7 +411,13 @@ fn record_trophies(
     if session.paid.len() == *recorded && session.culled.len() == *recorded_culls {
         return;
     }
-    let new: Vec<String> = session.paid[*recorded..].to_vec();
+    // Each new trophy with whether it was bitten, by its place in the list.
+    let first = *recorded;
+    let new: Vec<(String, bool)> = session.paid[first..]
+        .iter()
+        .enumerate()
+        .map(|(k, name)| (name.clone(), session.bitten.contains(&(first + k))))
+        .collect();
     let new_culls: Vec<String> = session.culled[*recorded_culls..].to_vec();
     *recorded = session.paid.len();
     *recorded_culls = session.culled.len();
@@ -427,16 +445,37 @@ fn record_trophies(
                     .find(|it| it.name == name)
             })
     };
-    for (name, cull) in new
+    for (name, cull, bitten) in new
         .iter()
-        .map(|it| (it, false))
-        .chain(new_culls.iter().map(|it| (it, true)))
+        .map(|(it, bitten)| (it, false, *bitten))
+        .chain(new_culls.iter().map(|it| (it, true, false)))
     {
         let Some(species) = taken(name) else {
             warn!("Profile: a {name} was captured but no such species is known");
             continue;
         };
-        let record = Trophy::taken_now(species, island, session.elapsed);
+        let mut record = Trophy::taken_now(species, island, session.elapsed);
+        record.bitten = bitten;
+        // A recovery pays when the ship lifts the specimen out, long after
+        // its photograph was taken where it was darted — too long for
+        // `crate::photos` to pair the two — so its trophy takes that
+        // photograph here: the latest capture of its species this hunt that
+        // no record has yet.
+        if !cull && hunt.kind == crate::weapons::HuntType::Recovery {
+            record.photo = session
+                .photos
+                .iter()
+                .rev()
+                .filter(|it| it.species == *name && it.taken == crate::photos::Taken::Capture)
+                .map(|it| it.file.clone())
+                .find(|file| {
+                    !profile
+                        .trophies
+                        .iter()
+                        .chain(&profile.culls)
+                        .any(|it| it.photo.as_ref() == Some(file))
+                });
+        }
         if cull {
             profile.culls.push(record);
             info!(

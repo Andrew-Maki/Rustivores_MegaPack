@@ -49,6 +49,15 @@ pub struct SessionParams {
     pub ship_height: f32,
     /// DESIGN.md: one in five.
     pub marine_chance: f32,
+    /// A recovery: seconds from darting the specimen to the ship over it.
+    /// Andrew, 2026-12-16: 30.
+    pub specimen_seconds: f32,
+    /// A recovery: seconds of a predator feeding on the sleeping specimen
+    /// before it is ruined — a bite out of it. Andrew, 2026-12-16: 10, "a
+    /// window to dart it or draw it off first"; and later the same day, "a
+    /// ruined recovery will just go to the trophy room with a bite out of
+    /// it". So the ship still lifts it and it still pays, with the bite.
+    pub specimen_ruined_after: f32,
 }
 
 impl Default for SessionParams {
@@ -60,6 +69,8 @@ impl Default for SessionParams {
             beam_seconds: 3.0,
             ship_height: 28.0,
             marine_chance: 0.2,
+            specimen_seconds: 30.0,
+            specimen_ruined_after: 10.0,
         }
     }
 }
@@ -169,6 +180,17 @@ pub struct Session {
     /// the bottle.
     pub sprays: u32,
     pub masked_for: f32,
+    /// A recovery's specimens the ship has lifted out: each one a trophy
+    /// ([`crate::recovery`]).
+    pub recovered: usize,
+    /// Which of [`Self::paid`] — by place in it — have a bite out of them: a
+    /// recovery a predator fed on before the ship came, which still goes to
+    /// the trophy room (Andrew, 2026-12-16) and whose mount shows the bite.
+    pub bitten: Vec<usize>,
+    /// A line per specimen waiting for the ship — where it is, how long the
+    /// ship will be, whether something is feeding on it — written each frame
+    /// by [`crate::recovery`] for the HUD.
+    pub specimen_lines: Vec<String>,
 }
 
 /// One species on the island, as the hunter's survey has it.
@@ -288,6 +310,22 @@ pub fn island_lines(session: &Session, kind: HuntType, open: bool) -> Vec<String
             }
             lines.push(danger_line);
         }
+        (HuntType::Recovery, _) => {
+            if let Some(name) = &session.quarry {
+                lines.push(format!(
+                    "recover: {name} — {} on the island, {} lifted out",
+                    session.quarry_alive.unwrap_or(0),
+                    session.recovered
+                ));
+            } else if session.survival_run {
+                lines.push("nothing left to recover — get to the obelisk".into());
+            }
+            lines.extend(session.specimen_lines.iter().cloned());
+            if !session.culled.is_empty() {
+                lines.push(format!("culled, no trophy: {}", tallied(&session.culled)));
+            }
+            lines.push(danger_line);
+        }
     }
     lines
 }
@@ -297,7 +335,7 @@ impl Session {
         self.ending.is_some()
     }
 
-    fn say(&mut self, text: impl Into<String>) {
+    pub fn say(&mut self, text: impl Into<String>) {
         let text = text.into();
         info!("{text}");
         self.message = Some((text, 0.0));
@@ -486,6 +524,11 @@ fn follow_the_quarry(
         // being culled is counted by what is left of it.
         note_culls(&mut session, risen);
         cull_quarry(&mut session, &living, chosen.0.as_deref());
+    } else if hunt.kind == HuntType::Recovery {
+        // Other species taken are culls; the quarry's captures are
+        // specimens, which pay when the ship lifts them (`crate::recovery`).
+        note_culls(&mut session, risen);
+        recovery_quarry(&mut session, &living, &bodies, chosen.0.as_deref());
     } else if hunt.open() {
         // "Any animal": no quarry to name, lose or reassign — DESIGN.md, so
         // neither reassignment message applies — and every capture of
@@ -605,6 +648,67 @@ fn cull_quarry(
         ));
         session.prompt_for = 12.0;
     }
+}
+
+/// A recovery: choose the species, announce it, and watch it. A capture of
+/// it is a specimen, which [`crate::recovery`] sends the ship for and pays
+/// for when it is lifted out; this only chooses, and says when the quarry is
+/// lost. A specimen waiting for the ship is a captured body of the species,
+/// so "nothing left" is none alive and none waiting.
+fn recovery_quarry(
+    session: &mut Session,
+    living: &Query<&Species, With<Creature>>,
+    bodies: &Query<(&Species, &Body)>,
+    chosen: Option<&str>,
+) {
+    if session.survival_run {
+        return;
+    }
+    let Some(name) = session.quarry.clone() else {
+        let present: Vec<String> = session
+            .census
+            .iter()
+            .filter(|it| it.alive > 0)
+            .map(|it| it.name.clone())
+            .collect();
+        let Some(name) = choose_species(&present, chosen) else {
+            return;
+        };
+        let count = living.iter().filter(|it| it.name == name).count();
+        let a = crate::util::a_or_an(&name);
+        session.say(format!(
+            "Recover {a} {name}: {count} on the island. Dart one, and hold the site until the \
+             ship lifts it out."
+        ));
+        session.quarry = Some(name);
+        session.quarry_alive = Some(count);
+        session.quarry_captured = 0;
+        return;
+    };
+    let alive = living.iter().filter(|it| it.name == name).count();
+    let waiting = bodies
+        .iter()
+        .filter(|(species, body)| species.name == name && body.captured)
+        .count();
+    if let Some(before) = session.quarry_alive
+        && alive < before
+        && waiting <= session.quarry_captured
+        && alive > 0
+    {
+        // One of the quarry died, and not by the dart.
+        session.say("Main Quarry died .. selecting new");
+    }
+    if alive == 0 && waiting == 0 {
+        // Every one is gone: killed, ruined or lifted out. After a recovery
+        // that is the hunt done, and the summary says so; before one, there
+        // is nothing to take.
+        if session.recovered == 0 {
+            session.say("No trophies available .. survival mode now");
+        }
+        session.survival_run = true;
+    }
+    session.quarry_alive = Some(alive);
+    session.quarry_captured = waiting;
 }
 
 /// A named trophy hunt: choose the species, announce it, and watch it.
@@ -808,6 +912,40 @@ pub fn call(
         "Pickup called. Survive {:.0} seconds, then get into the beam.",
         params.call_seconds
     ));
+    // Starts high and comes down over the wait, so the countdown is visible
+    // in the sky as well as on the HUD.
+    let (ship, beam) = spawn_ship(
+        commands,
+        meshes,
+        materials,
+        params,
+        obelisk + Vec3::Y * SHIP_START,
+    );
+    commands.entity(ship).insert(Ship);
+    commands.entity(beam).insert(Beam);
+}
+
+/// How high above its pickup a ship starts its descent, metres.
+pub const SHIP_START: f32 = 400.0;
+
+/// Where a descending ship is, `left` seconds out of `total`: falling fast
+/// from [`SHIP_START`] and slowing to its hover, so the countdown can be read
+/// in the sky.
+pub fn ship_height(ground: f32, params: &SessionParams, left: f32, total: f32) -> f32 {
+    let progress = 1.0 - (left / total.max(0.1)).clamp(0.0, 1.0);
+    ground + params.ship_height + (SHIP_START - params.ship_height) * (1.0 - progress).powi(2)
+}
+
+/// A ship, and its beam (hidden until it is on): the hull, a glowing ring,
+/// and a beam as wide as [`SessionParams::beam_radius`]. Shared by the pickup
+/// at the obelisk and a recovery's ship, which mark them as their own.
+pub fn spawn_ship(
+    commands: &mut Commands,
+    meshes: &mut Assets<Mesh>,
+    materials: &mut Assets<StandardMaterial>,
+    params: &SessionParams,
+    at: Vec3,
+) -> (Entity, Entity) {
     let hull = materials.add(StandardMaterial {
         base_color: Color::srgb(0.55, 0.58, 0.62),
         metallic: 0.8,
@@ -819,7 +957,7 @@ pub fn call(
         emissive: LinearRgba::rgb(3.0, 14.0, 10.0),
         ..default()
     });
-    let beam = materials.add(StandardMaterial {
+    let glow = materials.add(StandardMaterial {
         base_color: Color::srgba(0.4, 1.0, 0.9, 0.22),
         emissive: LinearRgba::rgb(0.6, 2.5, 2.0),
         alpha_mode: AlphaMode::Blend,
@@ -828,14 +966,20 @@ pub fn call(
         cull_mode: None,
         ..default()
     });
-    // Starts high and comes down over the wait, so the countdown is visible
-    // in the sky as well as on the HUD.
-    commands
+    let beam = commands
+        .spawn((
+            Mesh3d(meshes.add(Cylinder::new(params.beam_radius, 1.0))),
+            MeshMaterial3d(glow),
+            // Sized each frame to reach the ground; hidden until it is on.
+            Transform::from_xyz(0.0, -1.0, 0.0),
+            Visibility::Hidden,
+        ))
+        .id();
+    let ship = commands
         .spawn((
             Mesh3d(meshes.add(Cylinder::new(9.0, 2.2))),
             MeshMaterial3d(hull),
-            Transform::from_translation(obelisk + Vec3::Y * 400.0),
-            Ship,
+            Transform::from_translation(at),
             WorldEntity,
         ))
         .with_children(|ship| {
@@ -844,15 +988,10 @@ pub fn call(
                 MeshMaterial3d(ring),
                 Transform::from_xyz(0.0, -1.2, 0.0),
             ));
-            ship.spawn((
-                Mesh3d(meshes.add(Cylinder::new(params.beam_radius, 1.0))),
-                MeshMaterial3d(beam),
-                // Sized each frame to reach the ground; hidden until it is on.
-                Transform::from_xyz(0.0, -1.0, 0.0),
-                Visibility::Hidden,
-                Beam,
-            ));
-        });
+        })
+        .add_child(beam)
+        .id();
+    (ship, beam)
 }
 
 /// The four transforms the pickup touches, kept provably apart so Bevy can
@@ -982,6 +1121,10 @@ fn show_the_summary(
         (Some(name), HuntType::Cull) => format!(
             "cull: {name} - {} left on the island, no trophy\n",
             session.quarry_alive.unwrap_or(0)
+        ),
+        (Some(name), HuntType::Recovery) => format!(
+            "recovery: {name}   lifted out {}   trophies {}\n",
+            session.recovered, session.trophies
         ),
         (None, HuntType::Trophy) if session.survival_run => {
             "quarry: none left — it became a survival run\n".into()

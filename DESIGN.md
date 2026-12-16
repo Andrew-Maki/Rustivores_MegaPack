@@ -2740,13 +2740,53 @@ floor spec with budget to spare.
     shows beside the mount. A small camera draws for the first seconds of a
     run, so the first photograph is not taken before its pipelines are built:
     the first try photographed an empty sky.
-  - **Recovery** is still to define.
+  - **Recovery**: specimen extraction, defined by Andrew and built on
+    2026-12-16. See "Andrew's calls, 2026-12-16" below.
 
   **Andrew's calls, 2026-12-16:**
   - **Recovery is specimen extraction** (his pick of four offered). Dart a
     named animal, and the ship comes to the body rather than to the obelisk:
     the hunter holds the capture site until it lifts the animal out. A
-    capture becomes a stand against whatever smells it. To be built.
+    capture becomes a stand against whatever smells it. His calls on it, the
+    same day:
+    - **The tranquiliser only.** A recovery is a capture, so the trophy
+      hunter's rule holds: no lethal weapon. The site is held with darts,
+      or by drawing a predator off.
+    - **The ship comes 30 s after the capture.**
+    - **A predator that reaches the specimen ruins it after 10 s of
+      feeding**, so there is a window to dart it or draw it off first.
+    - **"A ruined recovery will just go to the trophy room with a bite out
+      of it"** (later the same day). So a ruined specimen is not lost: the
+      ship still lifts it, it still pays, and its mount shows the bite.
+      Holding the site wins a clean trophy.
+    - **The ship lifts the specimen whether or not the hunter is there.**
+      Staying is the hunter's choice, and the hunter's risk.
+  - **Recovery, as built** (`src/recovery.rs`). `HuntType::Recovery`, the
+    hub's fifth hunt (`--hunt recovery`, Tab and the dev panel too):
+    - **The quarry is named or random**, as on a named hunt, and guaranteed
+      on the island. Other species darted on the way are culls.
+    - **A darted quarry becomes a specimen.** A ship spawns 400 m over it
+      and comes down over the wait (the obelisk's curve), then beams the
+      animal up over 3 s. Each specimen has its own ship, so several can
+      wait at once. A lifted specimen pays a trophy and keeps the
+      photograph taken where it was darted.
+    - **A specimen smells.** Any other capture draws nothing, but a
+      specimen is put on the wind like a kill the hunter left. The first
+      predator downwind of it within its scent range claims it and comes
+      to feed (`smell_carcasses`). As with any carcass, one predator claims
+      it and no second comes.
+    - **The bite:** after 10 s of feeding in all, a wet red wound with a
+      dark hollow appears on each flank, on the island and on the mount
+      (`mount::bite`). `Trophy::bitten` records it, and the trophy card
+      says so.
+    - **The HUD** shows the specimen's range and bearing, the ship's
+      countdown, and when something is feeding on it, how long until the
+      bite.
+    - **Tunables:** `SessionParams::specimen_seconds` (30) and
+      `specimen_ruined_after` (10), as sliders in the panel's hunt section.
+    - **`--recovery-test`**: one specimen lifted and paid, then one an
+      Allosaurus smells, feeds on and bites, which is lifted and paid with
+      the bite. Photographs `recovery-lift.png` and `recovery-bitten.png`.
   - **A cull completes however the last one goes.** A predator taking the
     last of the species still completes the cull and pays its trophy, as
     built: the objective is the species gone from the island.
@@ -2955,7 +2995,8 @@ The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
 `F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
 Tuning animal behaviour without it would have meant a rebuild per guess.
 
-Current milestone: **M6 — Objectives**, as of 2026-12-14. M4 (the compound) and
+Current milestone: **M6 — Objectives**, as of 2026-12-14; all three objectives
+(cull, photograph, recovery) are built as of 2026-12-16. M4 (the compound) and
 M5 (the hub: armoury, quarry pick, the saved trophy room, named hunters,
 trophy progression with weapons, dart upgrades and perks, and settings) are
 complete. Gear (binoculars, scent masking, a motion tracker, and minimap

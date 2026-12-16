@@ -5,7 +5,67 @@ Working notes for picking this up cold. Design rationale lives in
 
 ## 2026-12-16 — pick up here
 
-**The deferred test run is done, and everything passes.** 269 tests;
+**Testing agreement (Andrew, 2026-12-16): "only run tests for newly created
+items for a few days. We will run a full test on friday."** Until Friday
+2026-12-18, run only the unit tests and self-tests for what is new, plus
+any existing test an edit touches, along with `cargo build` with no
+warnings and `cargo fmt`. The full `cargo test`, `cargo clippy
+--all-targets` and the whole self-test sweep are for Friday, as on 12-15.
+
+**End of the day: M6 is complete, committed and pushed** (Andrew: "commit
+and push and wrap it up for the day"). After the morning's test run, two
+things were built. DESIGN.md has both under "Andrew's calls, 2026-12-16".
+
+- **Gunfire is heard at the speed of sound** (`5bfad09`).
+  `behaviour::hear_gunfire` sends each shot's report outward, and an
+  animal takes its step as the report passes it. The speed is
+  `AudioParams::speed_of_sound`, the same number the hit thump uses. A
+  round always lands before its report. `--shoot-test` waits for the last
+  report before judging each phase.
+- **Recovery, the third M6 objective: specimen extraction**
+  (`src/recovery.rs`). The hub's fifth hunt, `--hunt recovery`. Dart the
+  quarry, and a ship comes down over it for 30 s and then lifts it out,
+  which pays a trophy. While it waits, the specimen is on the wind like a
+  kill, so a predator downwind comes to feed. Andrew's rules: tranquiliser
+  only, 30 s, the ship lifts it whether or not the hunter is there, and
+  after 10 s of feeding **"a ruined recovery will just go to the trophy
+  room with a bite out of it"**. So a bitten specimen still goes up and
+  still pays; `Trophy::bitten` and `mount::bite` put the wound on the
+  mount, and the card says so.
+
+**Tested, per the agreement (only what is new or touched):**
+- 9 targeted unit tests: the 2 new ones in `recovery`, plus the hub, Tab,
+  trophy-hunt weapon and HUD tests the edits touched.
+- `--recovery-test`: 7 clean runs in a row, across 6 winds.
+- `--hub-shot`, which now photographs the recovery card
+  (`hub-recovery.png`).
+- Looked at: the recovery card, the specimen in the beam
+  (`recovery-lift.png`), and the Allosaurus at a bitten specimen
+  (`recovery-bitten.png`).
+
+**Not yet seen: the bite on a trophy-room mount.** `--trophy-shot`'s
+sample hunter now has a bitten last trophy (the Megaloceros,
+`trophy-3.png`), but the shot has not been run since. On the island the
+wound reads at 20 m, though small. Look at `trophy-3.png` on Friday.
+
+**`--recovery-test` found a steering limit, and the test works round it.**
+On some winds the site was 12 m up the 30° slope where the hunter lands,
+and the Allosaurus stood below it for the whole test, never climbing to
+feed. That is local steering's known limit ("Why no navmesh yet"), not the
+recovery. The test now stands on level ground (`recovery::level_stand`). In
+play, a specimen darted at the top of a steep bank is safer than one on the
+flat. It also logs what the predator is doing every 3 s until it feeds.
+
+**Open for Andrew:**
+- Once one predator claims a specimen, no second one comes, even if the
+  first is darted. That is the carcass rule. Should a darted claimant free
+  the specimen for the next predator downwind?
+- Since a bitten specimen still pays, the only stake in holding the site
+  is a clean mount. Is that the weight he wants?
+- `flattest_near` does not avoid compound pads (found this morning). It is
+  harmless for the tests that use it now.
+
+**The deferred test run (the morning) is done, and everything passed.** 269 tests;
 clippy and fmt clean; all 23 self-tests exit 0 with no FAIL line in any
 log. Correction to the 12-15 notes below: `9d74747` *was* pushed (the
 remote's reflog says so), so "not pushed" there is stale.
@@ -52,10 +112,11 @@ remote's reflog says so), so "not pushed" there is stale.
 
 **Andrew's answers today** (DESIGN.md, "Andrew's calls, 2026-12-16"):
 - Recovery is **specimen extraction**: the ship comes to the darted body,
-  and you hold the site until it lifts it out. *To build.*
+  and you hold the site until it lifts it out. *Built that afternoon (see
+  above).*
 - A cull that a predator completes still pays (as built).
 - The MP5 numbers stay.
-- **Gunfire waits for the speed of sound.** *To build.*
+- **Gunfire waits for the speed of sound.** *Built that afternoon.*
 - Push today's sweep fixes: yes.
 
 ## 2026-12-15 — earlier state

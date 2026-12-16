@@ -2107,6 +2107,7 @@ fn panel_ui(
                         crate::weapons::HuntType::Survival,
                         crate::weapons::HuntType::Trophy,
                         crate::weapons::HuntType::Cull,
+                        crate::weapons::HuntType::Recovery,
                     ] {
                         if ui
                             .selectable_label(movement.hunt.kind == kind, kind.name())
@@ -2449,6 +2450,24 @@ fn panel_ui(
                     0.0..=1.0,
                     "chance the sea takes you",
                     "",
+                );
+                ui.label(
+                    "a recovery: the ship comes to a darted specimen, and a predator \
+                     feeding on it takes a bite out of it, which the mount keeps.",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.specimen_seconds,
+                    1.0..=180.0,
+                    "ship reaches a specimen after",
+                    " s",
+                );
+                slide(
+                    ui,
+                    &mut hunt_rules.specimen_ruined_after,
+                    1.0..=60.0,
+                    "a bite out of it after feeding for",
+                    " s",
                 );
                 slide(ui, &mut human.swim_speed, 0.2..=6.0, "swim speed", " m/s");
 

@@ -88,6 +88,11 @@ pub enum HuntType {
     /// in a predator's jaws — completes it, for one trophy. With a survival
     /// weapon or the tranquiliser, chosen in the hub ([`Hunt::darts`]).
     Cull,
+    /// Specimen extraction (Andrew, 2026-12-16): dart one of a named species
+    /// and the ship comes to it, not to the obelisk; hold the site until it
+    /// lifts the animal out. Tranquiliser only, as a trophy hunt. See
+    /// [`crate::recovery`].
+    Recovery,
 }
 
 impl HuntType {
@@ -96,6 +101,7 @@ impl HuntType {
             HuntType::Trophy => "trophy hunt",
             HuntType::Survival => "hunt and survive",
             HuntType::Cull => "cull",
+            HuntType::Recovery => "recovery",
         }
     }
 }
@@ -326,7 +332,7 @@ impl Hunt {
     /// the hunter chose.
     pub fn weapon(&self) -> Weapon {
         match self.kind {
-            HuntType::Trophy => Weapon::Tranquiliser,
+            HuntType::Trophy | HuntType::Recovery => Weapon::Tranquiliser,
             HuntType::Survival => self.rifle.weapon(),
             HuntType::Cull if self.darts => Weapon::Tranquiliser,
             HuntType::Cull => self.rifle.weapon(),
@@ -348,13 +354,15 @@ impl Hunt {
     }
 
     /// `Tab`, for development until the lodge chooses: survival, then a named
-    /// trophy hunt, then an open one, then a cull, then round again.
+    /// trophy hunt, then an open one, then a cull, then a recovery, then round
+    /// again.
     pub fn cycle(&mut self) {
         (self.kind, self.any_animal) = match (self.kind, self.any_animal) {
             (HuntType::Survival, _) => (HuntType::Trophy, false),
             (HuntType::Trophy, false) => (HuntType::Trophy, true),
             (HuntType::Trophy, true) => (HuntType::Cull, false),
-            (HuntType::Cull, _) => (HuntType::Survival, false),
+            (HuntType::Cull, _) => (HuntType::Recovery, false),
+            (HuntType::Recovery, _) => (HuntType::Survival, false),
         };
     }
 }
@@ -1287,6 +1295,8 @@ impl Plugin for WeaponsPlugin {
                 HuntType::Trophy
             } else if flag("--hunt", "cull") || flag("--hunt", "cull-darts") {
                 HuntType::Cull
+            } else if flag("--hunt", "recovery") {
+                HuntType::Recovery
             } else {
                 HuntType::Survival
             },
@@ -2097,13 +2107,17 @@ mod tests {
         assert_eq!(Rifle::ALL.len(), 9);
         for &rifle in Rifle::ALL {
             for any_animal in [false, true] {
-                let trophy = Hunt {
-                    kind: HuntType::Trophy,
-                    rifle,
-                    any_animal,
-                    darts: false,
-                };
-                assert_eq!(trophy.weapon(), Weapon::Tranquiliser, "{rifle:?}");
+                // A recovery is a capture, so it carries what a trophy hunt
+                // does (Andrew, 2026-12-16: "tranquiliser only").
+                for kind in [HuntType::Trophy, HuntType::Recovery] {
+                    let trophy = Hunt {
+                        kind,
+                        rifle,
+                        any_animal,
+                        darts: false,
+                    };
+                    assert_eq!(trophy.weapon(), Weapon::Tranquiliser, "{kind:?} {rifle:?}");
+                }
             }
         }
         let semi = Hunt {
@@ -3079,15 +3093,16 @@ mod tests {
         );
     }
 
-    /// `Tab` visits all four hunts and comes back: survival, a named trophy
-    /// hunt, an open one, a cull. "Any animal" is a trophy hunt — it carries
-    /// the dart — and never leaks into a survival hunt; a cull carries the
-    /// survival weapon, or the dart if that was the choice.
+    /// `Tab` visits all five hunts and comes back: survival, a named trophy
+    /// hunt, an open one, a cull, a recovery. "Any animal" is a trophy hunt —
+    /// it carries the dart — and never leaks into a survival hunt; a cull
+    /// carries the survival weapon, or the dart if that was the choice; a
+    /// recovery carries the dart whatever was chosen.
     #[test]
     fn tab_visits_every_hunt_and_any_animal_is_a_trophy_hunt() {
         let mut hunt = Hunt::default();
         let mut seen = Vec::new();
-        for _ in 0..4 {
+        for _ in 0..5 {
             seen.push((hunt.kind, hunt.open()));
             hunt.cycle();
         }
@@ -3098,9 +3113,18 @@ mod tests {
                 (HuntType::Trophy, false),
                 (HuntType::Trophy, true),
                 (HuntType::Cull, false),
+                (HuntType::Recovery, false),
             ]
         );
         assert_eq!((hunt.kind, hunt.open()), (HuntType::Survival, false));
+        let recovery = Hunt {
+            kind: HuntType::Recovery,
+            rifle: Rifle::Nitro,
+            any_animal: true,
+            ..default()
+        };
+        assert_eq!(recovery.weapon(), Weapon::Tranquiliser);
+        assert!(!recovery.open(), "a recovery is for a named species");
         let stray = Hunt {
             kind: HuntType::Survival,
             any_animal: true,

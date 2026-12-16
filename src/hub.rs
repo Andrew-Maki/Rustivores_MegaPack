@@ -143,7 +143,7 @@ impl Page {
     }
 }
 
-/// The three hunts, as the player chooses them.
+/// The hunts, as the player chooses them.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum HuntChoice {
     #[default]
@@ -157,14 +157,19 @@ pub enum HuntChoice {
     /// with a survival weapon or the tranquiliser. A completed cull is a
     /// trophy.
     Cull,
+    /// Specimen extraction (Andrew, 2026-12-16): dart one of a named species
+    /// and hold the site until the ship lifts it out. Tranquiliser only; each
+    /// one lifted is a trophy.
+    Recovery,
 }
 
 impl HuntChoice {
-    pub const ALL: [HuntChoice; 4] = [
+    pub const ALL: [HuntChoice; 5] = [
         HuntChoice::Survive,
         HuntChoice::Named,
         HuntChoice::AnyAnimal,
         HuntChoice::Cull,
+        HuntChoice::Recovery,
     ];
 
     pub fn name(self) -> &'static str {
@@ -173,6 +178,7 @@ impl HuntChoice {
             HuntChoice::Named => "named trophy hunt",
             HuntChoice::AnyAnimal => "any animal",
             HuntChoice::Cull => "cull",
+            HuntChoice::Recovery => "recovery",
         }
     }
 
@@ -182,6 +188,7 @@ impl HuntChoice {
             (HuntType::Trophy, false) => HuntChoice::Named,
             (HuntType::Trophy, true) => HuntChoice::AnyAnimal,
             (HuntType::Cull, _) => HuntChoice::Cull,
+            (HuntType::Recovery, _) => HuntChoice::Recovery,
         }
     }
 }
@@ -241,6 +248,7 @@ impl Choices {
             HuntChoice::Survive => HuntType::Survival,
             HuntChoice::Named | HuntChoice::AnyAnimal => HuntType::Trophy,
             HuntChoice::Cull => HuntType::Cull,
+            HuntChoice::Recovery => HuntType::Recovery,
         };
         (
             kind,
@@ -250,11 +258,11 @@ impl Choices {
         )
     }
 
-    /// The species the island must hold: on a named hunt or a cull with one
-    /// picked.
+    /// The species the island must hold: on a named hunt, a cull or a
+    /// recovery with one picked.
     pub fn chosen_quarry(&self) -> Option<String> {
         match self.hunt {
-            HuntChoice::Named | HuntChoice::Cull => self.quarry.clone(),
+            HuntChoice::Named | HuntChoice::Cull | HuntChoice::Recovery => self.quarry.clone(),
             _ => None,
         }
     }
@@ -283,7 +291,9 @@ impl Choices {
     pub fn armoury(&self) -> Armoury {
         match self.hunt {
             HuntChoice::Survive => Armoury::Choose(Rifle::ALL),
-            HuntChoice::Named | HuntChoice::AnyAnimal => Armoury::Fixed(Weapon::Tranquiliser),
+            HuntChoice::Named | HuntChoice::AnyAnimal | HuntChoice::Recovery => {
+                Armoury::Fixed(Weapon::Tranquiliser)
+            }
             HuntChoice::Cull => Armoury::Either(Rifle::ALL),
         }
     }
@@ -319,6 +329,15 @@ impl Choices {
                     None => "a species named when you land".to_string(),
                 },
                 hunt.weapon().name()
+            ),
+            HuntChoice::Recovery => format!(
+                "A recovery of {}.\nTranquiliser only. Dart one, and the ship comes for it:\n\
+                 hold the site until it lifts the animal out.\nWhatever smells it will come. \
+                 Each one lifted is a trophy and a mount.",
+                match &self.quarry {
+                    Some(name) => format!("the {name}, which will be on the island"),
+                    None => "a species named when you land".to_string(),
+                }
             ),
         };
         format!("{island}\n\n{what}")
@@ -361,7 +380,10 @@ pub fn rows(page: Page, choices: &Choices) -> Vec<Row> {
             if matches!(choices.hunt, HuntChoice::Survive | HuntChoice::Cull) {
                 rows.push(Row::Weapon);
             }
-            if matches!(choices.hunt, HuntChoice::Named | HuntChoice::Cull) {
+            if matches!(
+                choices.hunt,
+                HuntChoice::Named | HuntChoice::Cull | HuntChoice::Recovery
+            ) {
                 rows.push(Row::Quarry);
             }
             rows.extend([Row::Seed, Row::Land]);
@@ -1356,7 +1378,7 @@ fn build_the_room(
             params.plinth_height + prepared.hips() * *scale,
             -centre.z,
         );
-        mount::spawn(
+        let root = mount::spawn(
             &mut commands,
             &mut build.materials,
             &mut build.images,
@@ -1367,6 +1389,20 @@ fn build_the_room(
             &layers,
             HubEntity,
         );
+        // A recovery a predator fed on before the ship came hangs here with
+        // the bite in it (Andrew, 2026-12-16).
+        if let Some(trophy) = profile.trophies.get(i)
+            && trophy.bitten
+        {
+            mount::bite(
+                &mut commands,
+                &mut build.meshes,
+                &mut build.materials,
+                root,
+                &trophy.species,
+                Some(&layers),
+            );
+        }
     }
 
     // The hall: a floor, and a wall behind the deepest mount.
@@ -1900,7 +1936,11 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, kit: &
                             badge(it, weapon.name(), font);
                             text(
                                 it,
-                                "a trophy hunt carries the tranquiliser and nothing else",
+                                if choices.hunt == HuntChoice::Recovery {
+                                    "a recovery carries the tranquiliser and nothing else"
+                                } else {
+                                    "a trophy hunt carries the tranquiliser and nothing else"
+                                },
                                 font * 0.8,
                                 DIM,
                             );
@@ -1918,7 +1958,10 @@ fn hunt_page(root: &mut ChildSpawnerCommands, hub: &Hub, trophies: usize, kit: &
                     }
                 });
                 line(list, "Quarry", on(Row::Quarry), font, |it| {
-                    if matches!(choices.hunt, HuntChoice::Named | HuntChoice::Cull) {
+                    if matches!(
+                        choices.hunt,
+                        HuntChoice::Named | HuntChoice::Cull | HuntChoice::Recovery
+                    ) {
                         chip(
                             it,
                             "random",
@@ -2177,16 +2220,21 @@ fn trophy_page(
                 LIGHT,
             );
             let scale = scene.scales.get(at).copied().unwrap_or(1.0);
+            let bite = if trophy.bitten {
+                "   |   a bite out of it, before the ship came"
+            } else {
+                ""
+            };
             text(
                 it,
                 &if scale < 0.995 {
                     format!(
-                        "{} of {count}   |   shown at {:.0}% of life size",
+                        "{} of {count}   |   shown at {:.0}% of life size{bite}",
                         at + 1,
                         scale * 100.0
                     )
                 } else {
-                    format!("{} of {count}   |   life size", at + 1)
+                    format!("{} of {count}   |   life size{bite}", at + 1)
                 },
                 font * 0.8,
                 DIM,
@@ -2422,6 +2470,11 @@ impl Shot {
                 Step::Choose(HuntChoice::Named, Some("Triceratops")),
                 Step::Wait(1.0),
                 Step::Photograph("hub-named"),
+                // The recovery's card, then back to the named hunt it lands on.
+                Step::Choose(HuntChoice::Recovery, Some("Triceratops")),
+                Step::Wait(1.0),
+                Step::Photograph("hub-recovery"),
+                Step::Choose(HuntChoice::Named, Some("Triceratops")),
                 Step::Show(Page::Settings),
                 Step::Wait(1.0),
                 Step::Photograph("hub-settings"),
@@ -2635,6 +2688,14 @@ mod tests {
                         }
                         .apply(&mut darted);
                         assert_eq!(darted.weapon(), Weapon::Tranquiliser);
+                    }
+                    // A recovery: the dart whatever the survival weapon, and
+                    // the species guaranteed on the island like a quarry.
+                    HuntChoice::Recovery => {
+                        assert_eq!(hunt.kind, HuntType::Recovery);
+                        assert_eq!(hunt.weapon(), Weapon::Tranquiliser, "{rifle:?}");
+                        assert_eq!(choices.armoury(), Armoury::Fixed(Weapon::Tranquiliser));
+                        assert_eq!(choices.chosen_quarry().as_deref(), Some("Triceratops"));
                     }
                 }
             }

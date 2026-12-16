@@ -2166,19 +2166,27 @@ pub fn hear_gunfire(
 /// The first predator to smell it claims it and nobody else comes, for the
 /// same reason a predator's own kill is its own: five carnivores converging
 /// on one body would make every kill a brawl.
+///
+/// A capture draws nothing — asleep, not dead — except a recovery's
+/// specimen waiting for its ship ([`crate::recovery::Specimen`]): that one is
+/// on the wind like a kill, which is what makes holding the site a stand.
 pub fn smell_carcasses(
     params: Res<BehaviourParams>,
     field: Res<Heightfield>,
     wind: Res<crate::world::wind::Wind>,
     wind_params: Res<crate::world::wind::WindParams>,
     perception: Res<crate::perception::PerceptionParams>,
-    mut bodies: Query<(&Transform, &mut crate::creatures::Body)>,
+    mut bodies: Query<(
+        &Transform,
+        &mut crate::creatures::Body,
+        Has<crate::recovery::Specimen>,
+    )>,
     mut predators: Query<(&Transform, &mut Behaviour, &Species)>,
 ) {
     let flow = wind.flow();
     let plume = perception.plume_half_angle.to_radians().cos();
-    for (at, mut body) in &mut bodies {
-        if body.claimed || body.captured {
+    for (at, mut body, specimen) in &mut bodies {
+        if body.claimed || (body.captured && !specimen) {
             continue;
         }
         let spot = at.translation.xz();
@@ -2193,8 +2201,15 @@ pub fn smell_carcasses(
                 continue;
             }
             info!(
-                "A {} has smelled the body at {:.0}, {:.0} and is coming to feed",
-                species.name, spot.x, spot.y,
+                "{} {} has smelled the body at {:.0}, {:.0} and is coming to feed",
+                if crate::util::a_or_an(&species.name) == "an" {
+                    "An"
+                } else {
+                    "A"
+                },
+                species.name,
+                spot.x,
+                spot.y,
             );
             behaviour.carcass = Some(spot);
             behaviour.meals_left = params.carcass_meals.max(1);

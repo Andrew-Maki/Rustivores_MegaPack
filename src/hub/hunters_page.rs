@@ -746,6 +746,10 @@ fn last_hunt(profile: &Profile) -> String {
                 last.rifle.name()
             }
         ),
+        HuntChoice::Recovery => format!(
+            " of the {}",
+            last.quarry.as_deref().unwrap_or("species named on landing")
+        ),
     };
     format!(
         "Last chosen: {} on a {} island{detail}.",
