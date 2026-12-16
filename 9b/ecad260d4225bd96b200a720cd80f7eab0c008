@@ -1,0 +1,49 @@
+src/world/grass.rs
+  s_2e935a63bb0fc1::t_69dafe4b18d3e8 139
+  s_2e935a63bb0fc1::t_34bfaf07972a8a 119-120,122-123
+  s_2e935a63bb0fc1::t_198bed34d2c4c4 121
+src/thermal.rs
+  s_2e935a63bb0fc1::t_6704c6a4a09967 99,101,105-109,114
+  s_2e935a63bb0fc1::t_198bed34d2c4c4 100
+src/hud.rs
+  s_2e935a63bb0fc1::t_86914e12e0c8bc 77-87,101
+src/devtools.rs
+  s_2e935a63bb0fc1::t_74313b4fb2b2e5 1087,1229,1614,2093,2131-2144,3096,3211,3222,3235,3469,3481,3494,3698,3953,4042,4187,4283,4294,4375,4423,4473-4477,4479,4486-4488,4490-4493,4529,4689-4700,4716-4717,4722,4739-4757,4854,5424,5461,5564-5568,5602,5676,5700,5741
+src/util.rs
+  s_2e935a63bb0fc1::t_6ce8d8b1478c05 43-75
+src/weapons.rs
+  s_2e935a63bb0fc1::t_b17a88e6dd0ffb 1997-2001
+  s_2e935a63bb0fc1::t_2f3641ce66590b 1515
+  s_2e935a63bb0fc1::t_f427827622aace 1540
+DESIGN.md
+  s_2e935a63bb0fc1::t_aed97c348e4d00 2745-2762
+RESUME_TOMORROW.md
+  s_2e935a63bb0fc1::t_2163380eb5b477 6-32,38-61
+  s_2e935a63bb0fc1::t_10aa1860a7bf04 33-37
+src/profile.rs
+  s_2e935a63bb0fc1::t_94d2dac83eaec7 310-313,316-324
+  s_2e935a63bb0fc1::t_9489584d412d5c 258-300
+src/creatures/behaviour.rs
+  s_2e935a63bb0fc1::t_d582e758764c9b 1587,1590,1599-1603,1605
+src/session.rs
+  s_2e935a63bb0fc1::t_c99c19775fc9e6 1076-1077
+  s_2e935a63bb0fc1::t_b0e7f9455e3d9a 502,504
+  s_2e935a63bb0fc1::t_0363a62c55dcba 542,544
+  s_2e935a63bb0fc1::t_d08f4b2869fb16 671,673
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9becad260d4225bd96b200a720cd80f7eab0c008",
+  "prompts": {},
+  "sessions": {
+    "s_2e935a63bb0fc1": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d800d1442ffemQIkj9NX0t0466",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
