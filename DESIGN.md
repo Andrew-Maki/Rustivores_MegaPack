@@ -2757,8 +2757,12 @@ floor spec with budget to spare.
     fired. Found while fixing `--shoot-test`: every animal in 300 m turned
     the frame the trigger was pulled, so at 100 m an animal could swing its
     head about 0.9 m clear of a well-aimed round still in the air. The round
-    always lands first, as it does in life. The hit's thump already waited
-    for the sound. To be built.
+    always lands first, as it does in life. **Built:** `hear_gunfire` sends
+    each shot's report out across the island and each animal takes its step
+    as the report passes it: 0.3 s to 100 m, 0.9 s to the rule's 300 m, 2.2 s
+    to the .600 Nitro's 750 m. The speed is `AudioParams::speed_of_sound`,
+    the same number the hit's thump waits for. The rule is otherwise
+    unchanged: one step per pull, for everything in earshot.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,

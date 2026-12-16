@@ -2269,36 +2269,73 @@ mod tests {
         assert!(reaches(Weapon::SemiAuto) < 600.0 && reaches(Weapon::Nitro) > 600.0);
         assert!(reaches(Weapon::HeavySemiAuto) > reaches(Weapon::SemiAuto));
 
-        let runs = |loudness: f32| {
-            let mut app = App::new();
-            app.init_resource::<BehaviourParams>()
-                .add_message::<Gunshot>()
-                .add_systems(Update, crate::creatures::behaviour::hear_gunfire);
-            let species = Species::triceratops();
-            let at = Vec3::new(600.0, 0.0, 0.0);
-            let animal = app
-                .world_mut()
-                .spawn((
-                    Transform::from_translation(at),
-                    Behaviour::roll(&BehaviourParams::default(), at.xz(), 3),
-                    species,
-                ))
-                .id();
-            app.world_mut().write_message(Gunshot {
-                at: Vec3::ZERO,
-                loudness,
-            });
-            app.update();
-            app.world()
-                .get::<Behaviour>(animal)
-                .and_then(|it| it.errand)
-                .is_some_and(|it| it.act == Act::Flee)
-        };
+        // Three seconds is long enough for any report to reach 600 m.
+        let runs =
+            |loudness: f32| fled_after(Vec3::new(600.0, 0.0, 0.0), loudness, &[1.0, 1.0, 1.0]).1;
         assert!(
             !runs(params.gun(Weapon::SemiAuto).report),
             "a rifle at 600 m"
         );
         assert!(runs(params.gun(Weapon::Nitro).report), "the Nitro at 600 m");
+    }
+
+    /// Andrew, 2026-12-16: an animal answers a shot when its report reaches
+    /// it, at the speed of sound — 200 m off, that is 0.58 s after the shot,
+    /// and not a frame before. Long after a round at 760 m/s has landed.
+    #[test]
+    fn an_animal_answers_a_shot_when_the_report_reaches_it() {
+        let speed = crate::audio::AudioParams::default().speed_of_sound;
+        let at = Vec3::new(0.0, 0.0, 200.0);
+        let arrives = 200.0 / speed;
+        let round = 200.0 / WeaponParams::default().rifle_speed;
+        assert!(round < arrives * 0.5, "the round lands first");
+        let steps = [0.1, 0.2, arrives - 0.31, 0.02, 0.1];
+        let (when, fled) = fled_after(at, 1.0, &steps);
+        assert!(fled, "it heard the shot");
+        let heard_at: f32 = steps[..=when.unwrap()].iter().sum();
+        assert!(
+            heard_at >= arrives && heard_at - arrives < 0.11,
+            "heard at {heard_at:.2} s, the report arriving at {arrives:.2}"
+        );
+    }
+
+    /// A Triceratops at `at`, a gun of `loudness` going off at the origin, and
+    /// time passing in `steps` (seconds a frame): the frame it ran from the
+    /// shot, if it did.
+    fn fled_after(at: Vec3, loudness: f32, steps: &[f32]) -> (Option<usize>, bool) {
+        let mut app = App::new();
+        app.init_resource::<BehaviourParams>()
+            .init_resource::<crate::audio::AudioParams>()
+            .init_resource::<Time>()
+            .add_message::<Gunshot>()
+            .add_systems(Update, crate::creatures::behaviour::hear_gunfire);
+        let animal = app
+            .world_mut()
+            .spawn((
+                Transform::from_translation(at),
+                Behaviour::roll(&BehaviourParams::default(), at.xz(), 3),
+                Species::triceratops(),
+            ))
+            .id();
+        app.world_mut().write_message(Gunshot {
+            at: Vec3::ZERO,
+            loudness,
+        });
+        for (frame, step) in steps.iter().enumerate() {
+            app.world_mut()
+                .resource_mut::<Time>()
+                .advance_by(std::time::Duration::from_secs_f32(*step));
+            app.update();
+            let fled = app
+                .world()
+                .get::<Behaviour>(animal)
+                .and_then(|it| it.errand)
+                .is_some_and(|it| it.act == Act::Flee);
+            if fled {
+                return (Some(frame), true);
+            }
+        }
+        (None, false)
     }
 
     /// Andrew, 2026-12-14: unlimited arrows, 0.3 s apart. One click is one

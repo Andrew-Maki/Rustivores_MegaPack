@@ -578,6 +578,9 @@ struct ShootTest {
     fled_after_first_dart: bool,
     /// The target's position last frame, for leading it.
     target_was: Option<Vec3>,
+    /// When the last shot was fired: the gunfire rule is judged once its
+    /// report has had time to reach everything in earshot.
+    last_shot: f32,
     failures: Vec<String>,
 }
 
@@ -4453,6 +4456,7 @@ fn shoot_test(
     armoury: Res<crate::weapons::Armoury>,
     params: Res<BehaviourParams>,
     weapon_params: Res<crate::weapons::WeaponParams>,
+    audio: Res<crate::audio::AudioParams>,
     mut state: ResMut<ShootTest>,
     mut fire: MessageWriter<crate::weapons::Fire>,
     mut heard: MessageReader<crate::weapons::Gunshot>,
@@ -4625,10 +4629,23 @@ fn shoot_test(
         fire.write(crate::weapons::Fire { from, dir });
         state.shots += 1;
         state.next_shot = now + cadence;
+        state.last_shot = now;
     }
 
     let down = state.target.is_some() && !alive(&animals, state.target);
     let timed_out = elapsed > SHOOT_TEST_PHASE_SECONDS;
+    // Since 2026-12-16 an animal answers a shot when its report reaches it,
+    // at the speed of sound. So each phase waits for the last shot's report
+    // to pass everything in earshot before it is judged and the next animal
+    // is placed: the gunfire rule is judged on every shot heard, not on the
+    // ones that had reached the Allosaurus by the time the target dropped,
+    // and the next animal is placed calm on a quiet island rather than
+    // overtaken by a report still on its way out.
+    let reported =
+        now - state.last_shot >= params.gunfire_radius / audio.speed_of_sound.max(1.0) + 0.1;
+    if down && !reported && !timed_out {
+        return;
+    }
     if !down && !timed_out {
         if state.phase == 4
             && let Some((_, _, Some(behaviour), ..)) =

@@ -117,7 +117,10 @@ pub struct AudioParams {
     /// range, so every hit the gun can make can be heard.
     pub hit_distance: f32,
     /// Metres a second. Why the thump comes late: at 200 m it is back over
-    /// half a second after the round arrived.
+    /// half a second after the round arrived. And why an animal answers a
+    /// shot late: the gunfire rule acts when the report reaches it
+    /// ([`crate::creatures::behaviour::hear_gunfire`]), so this one number
+    /// times both.
     pub speed_of_sound: f32,
     /// The gun's action through a reload, in the hunter's hands. The animals
     /// do not hear it — it is the hunter's cue, not a noise rule.

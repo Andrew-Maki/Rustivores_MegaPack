@@ -1995,8 +1995,8 @@ pub fn shake_the_tree(
 }
 
 /// The score of a run from something that **hit** the animal — a dart or a
-/// round. Above the gunfire rule's push, which the same shot raises a frame
-/// later and must not overwrite.
+/// round. Above the gunfire rule's push, which the same shot's report raises
+/// when it arrives, after the round, and must not overwrite.
 pub const BOLT_SCORE: f32 = 6.6;
 
 /// What one gunshot does to one animal: the step DESIGN.md specifies, or
@@ -2055,52 +2055,102 @@ pub fn gunfire_errand(
     }
 }
 
-/// Every animal in earshot of a gunshot takes its step.
+/// A shot's report on its way out across the island: what the gunfire rule
+/// answers, as it reaches each animal.
+pub struct Report {
+    at: Vec2,
+    /// How far this gun is heard: the rule's radius times its loudness.
+    reach: f32,
+    /// How far the sound has got so far.
+    out: f32,
+    /// Which shot of the run this was, for each animal's roll.
+    shot: u32,
+    /// Who has heard it, so that nobody answers one shot twice.
+    heard: Vec<Entity>,
+    pulled: u32,
+    pushed: u32,
+}
+
+/// Every animal in earshot of a gunshot takes its step — **when the report
+/// reaches it**, at the speed of sound (Andrew, 2026-12-16). Until then every
+/// animal within 300 m answered in the frame the trigger was pulled, so one
+/// facing the hunter 100 m off could swing its head clear of a well-aimed
+/// round that takes 0.13 s to get there. A round outruns its own report (760
+/// m/s against 343), so now the shot lands first, as in life, and the report
+/// follows it out: 0.3 s to 100 m, 0.9 s to the rule's 300 m. The speed is
+/// the one the hit's thump already waits for
+/// ([`crate::audio::AudioParams::speed_of_sound`]), so what the hunter hears
+/// and what the island hears cannot disagree.
 pub fn hear_gunfire(
+    time: Res<Time>,
     params: Res<BehaviourParams>,
+    audio: Res<crate::audio::AudioParams>,
     mut shots: MessageReader<crate::weapons::Gunshot>,
-    mut animals: Query<(&Transform, &mut Behaviour, &Species)>,
+    mut animals: Query<(Entity, &Transform, &mut Behaviour, &Species)>,
+    mut reports: Local<Vec<Report>>,
     mut fired: Local<u32>,
 ) {
     for shot in shots.read() {
         *fired = fired.wrapping_add(1);
-        let mut pulled = 0;
-        let mut pushed = 0;
-        // A louder gun is heard further off — the heavy semi-auto, the .600
-        // Nitro — and answered the same way by everything that hears it.
-        let heard = BehaviourParams {
-            gunfire_radius: params.gunfire_radius * shot.loudness.max(0.0),
+        reports.push(Report {
+            at: shot.at.xz(),
+            // A louder gun is heard further off — the heavy semi-auto, the
+            // .600 Nitro — and answered the same way by everything that
+            // hears it.
+            reach: params.gunfire_radius * shot.loudness.max(0.0),
+            out: 0.0,
+            shot: *fired,
+            heard: Vec::new(),
+            pulled: 0,
+            pushed: 0,
+        });
+    }
+    let travel = audio.speed_of_sound.max(1.0) * time.delta_secs();
+    for report in reports.iter_mut() {
+        report.out += travel;
+        let heard_as = BehaviourParams {
+            gunfire_radius: report.reach,
             ..params.clone()
         };
-        let params = &heard;
-        for (transform, mut behaviour, species) in &mut animals {
+        let front = report.out.min(report.reach);
+        for (entity, transform, mut behaviour, species) in &mut animals {
             let here = transform.translation.xz();
-            if here.distance(shot.at.xz()) > params.gunfire_radius {
+            if here.distance(report.at) > front || report.heard.contains(&entity) {
                 continue;
             }
-            let roll = unit(hash3(behaviour.id, *fired, 0x6A9F));
+            report.heard.push(entity);
+            let roll = unit(hash3(behaviour.id, report.shot, 0x6A9F));
             behaviour.errand = gunfire_errand(
                 here,
                 behaviour.errand,
                 species.temperament,
-                shot.at.xz(),
-                params,
+                report.at,
+                &heard_as,
                 roll,
             );
             match species.temperament {
-                Temperament::Dangerous => pulled += 1,
-                Temperament::Benign => pushed += 1,
+                Temperament::Dangerous => report.pulled += 1,
+                Temperament::Benign => report.pushed += 1,
             }
         }
-        if pulled + pushed > 0 {
+    }
+    // Gone past everything in earshot: said once, for the whole shot.
+    reports.retain(|report| {
+        if report.out < report.reach {
+            return true;
+        }
+        if report.pulled + report.pushed > 0 {
             info!(
-                "Gunshot: {pulled} predator{} drawn {:.0} m closer, {pushed} herbivore{} pushed away",
-                if pulled == 1 { "" } else { "s" },
+                "Gunshot: {} predator{} drawn {:.0} m closer, {} herbivore{} pushed away",
+                report.pulled,
+                if report.pulled == 1 { "" } else { "s" },
                 params.gunfire_pull,
-                if pushed == 1 { "" } else { "s" },
+                report.pushed,
+                if report.pushed == 1 { "" } else { "s" },
             );
         }
-    }
+        false
+    });
 }
 
 /// A body the player left, smelled on the wind by a predator, becomes that
