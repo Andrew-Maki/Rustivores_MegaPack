@@ -74,6 +74,17 @@ fn spawn_hud(mut commands: Commands) {
     ));
 }
 
+/// What the weapon line reads: the hunt's gun, its state, what the trophies
+/// have opened, and the gear in hand.
+type WeaponLine<'w> = (
+    Res<'w, Hunt>,
+    Res<'w, Armoury>,
+    Res<'w, WeaponParams>,
+    Res<'w, crate::progression::Unlocked>,
+    Res<'w, crate::gear::GearParams>,
+    Res<'w, crate::thermal::Thermal>,
+);
+
 #[allow(clippy::too_many_arguments)]
 fn update_hud(
     diagnostics: Res<DiagnosticsStore>,
@@ -87,14 +98,7 @@ fn update_hud(
     signals: Res<HunterSignals>,
     climb: Res<Climb>,
     climb_params: Res<ClimbParams>,
-    weapons: (
-        Res<Hunt>,
-        Res<Armoury>,
-        Res<WeaponParams>,
-        Res<crate::progression::Unlocked>,
-        Res<crate::gear::GearParams>,
-        Res<crate::thermal::Thermal>,
-    ),
+    weapons: WeaponLine,
     session: Res<Session>,
     player: Option<Single<(&Transform, &Player)>>,
     hud: Single<&mut Text, With<HudText>>,

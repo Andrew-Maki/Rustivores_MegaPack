@@ -2742,6 +2742,24 @@ floor spec with budget to spare.
     the first try photographed an empty sky.
   - **Recovery** is still to define.
 
+  **Andrew's calls, 2026-12-16:**
+  - **Recovery is specimen extraction** (his pick of four offered). Dart a
+    named animal, and the ship comes to the body rather than to the obelisk:
+    the hunter holds the capture site until it lifts the animal out. A
+    capture becomes a stand against whatever smells it. To be built.
+  - **A cull completes however the last one goes.** A predator taking the
+    last of the species still completes the cull and pays its trophy, as
+    built: the objective is the species gone from the island.
+  - **The MP5's numbers stay as built** (0.4 of a round each, 150 m, heard
+    at 240 m).
+  - **Gunfire is heard at the speed of sound.** An animal answers a shot
+    when the report reaches it (distance ÷ 343 m/s), not the moment it is
+    fired. Found while fixing `--shoot-test`: every animal in 300 m turned
+    the frame the trigger was pulled, so at 100 m an animal could swing its
+    head about 0.9 m clear of a well-aimed round still in the air. The round
+    always lands first, as it does in life. The hit's thump already waited
+    for the sound. To be built.
+
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,
   as built". How it was built:

@@ -1584,9 +1584,10 @@ pub fn strike_the_hunter(
             at: signals.eye.xz(),
         });
 
+        let a = crate::util::a_or_an(&species.name);
         if vitals.health > 0.0 {
             warn!(
-                "{} by a {} for {bite:.0} — {:.0} health left of {:.0}, and nothing heals",
+                "{} by {a} {} for {bite:.0} — {:.0} health left of {:.0}, and nothing heals",
                 blow.past(),
                 species.name,
                 vitals.health,
@@ -1595,9 +1596,13 @@ pub fn strike_the_hunter(
         } else {
             // DESIGN.md: "death ends the hunt". The session puts up the
             // summary; this records what did it.
-            warn!("{} by a {}. The hunt is over.", blow.killed(), species.name);
+            warn!(
+                "{} by {a} {}. The hunt is over.",
+                blow.killed(),
+                species.name
+            );
             vitals.killed_by = Some(format!(
-                "{} by a {}",
+                "{} by {a} {}",
                 blow.killed().to_lowercase(),
                 species.name
             ));

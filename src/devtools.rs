@@ -1084,7 +1084,7 @@ fn track_test(
             } else {
                 warn!("--track-test: FAIL — {}", state.failures.join(", "));
             }
-            exit.write(AppExit::Success);
+            exit.write(verdict(state.failures.is_empty()));
         }
     }
 }
@@ -1226,7 +1226,7 @@ fn miss_test(
                 warn!("--miss-test: FAIL — {}", state.failures.join(", "));
             }
             state.step = 3;
-            exit.write(AppExit::Success);
+            exit.write(verdict(state.failures.is_empty()));
         }
         return;
     }
@@ -1611,7 +1611,7 @@ fn bow_test(
             let triceratops = by_name("Triceratops");
             if pachys.len() < 3 || allosaurus.is_empty() || triceratops.is_empty() {
                 warn!("--bow-test: FAIL — the roster did not place");
-                exit.write(AppExit::Success);
+                exit.write(AppExit::error());
                 state.phase = 99;
                 return;
             }
@@ -2090,7 +2090,7 @@ fn bow_test(
             } else {
                 warn!("--bow-test: FAIL — {}", state.failures.join(", "));
             }
-            exit.write(AppExit::Success);
+            exit.write(verdict(state.failures.is_empty()));
             state.phase = 99;
         }
         _ => {}
@@ -2128,6 +2128,20 @@ const SESSION_TEST_TIMEOUT: f32 = 25.0;
 /// for a test the human did not ask to watch takes their pointer away from
 /// whatever they were doing until the process exits — which is exactly what it
 /// did before this existed.
+/// How a self-test leaves: an error exit when it failed, so the shell — and
+/// any sweep of the self-tests that reads exit codes — sees it, since `main`
+/// returns the [`AppExit`]. Until 2026-12-16 every self-test in this file left
+/// with `Success` whatever it had found, so a failure was only in the log: a
+/// sweep reported `--shoot-test` passing while its log said the head shot and
+/// the darts had failed.
+pub(crate) fn verdict(passed: bool) -> AppExit {
+    if passed {
+        AppExit::Success
+    } else {
+        AppExit::error()
+    }
+}
+
 pub fn is_automated() -> bool {
     // Every flag that drives itself and exits on its own. New self-tests go
     // here as they are written, or they take the human's mouse and speakers
@@ -3079,7 +3093,7 @@ fn benchmark(
              creatures have to fit into."
         );
     }
-    exit.write(AppExit::Success);
+    exit.write(verdict(gameplay_holds));
 }
 
 /// The path itself, kept separate so the phases read as a description of what
@@ -3194,7 +3208,7 @@ fn perception_test(
         None => {
             let Some(first) = creatures.iter().next().map(|(entity, ..)| entity) else {
                 warn!("--perception-test: no creatures on this island");
-                exit.write(AppExit::Success);
+                exit.write(AppExit::error());
                 return;
             };
             state.target = Some(first);
@@ -3205,7 +3219,7 @@ fn perception_test(
 
     let Ok((_, animal, creature, senses, species)) = creatures.get(target) else {
         warn!("--perception-test: the animal under test is gone");
-        exit.write(AppExit::Success);
+        exit.write(AppExit::error());
         return;
     };
 
@@ -3218,7 +3232,7 @@ fn perception_test(
                 "FAILED — see the placements above."
             }
         );
-        exit.write(AppExit::Success);
+        exit.write(verdict(state.all_passed));
         return;
     };
 
@@ -3452,7 +3466,7 @@ fn behaviour_test(
         None => {
             let Some(first) = creatures.iter().next().map(|(entity, ..)| entity) else {
                 warn!("--behaviour-test: no creatures on this island");
-                exit.write(AppExit::Success);
+                exit.write(AppExit::error());
                 return;
             };
             state.target = Some(first);
@@ -3464,7 +3478,7 @@ fn behaviour_test(
     let Ok((_, animal, creature, behaviour, senses, mut species)) = creatures.get_mut(target)
     else {
         warn!("--behaviour-test: the animal under test is gone");
-        exit.write(AppExit::Success);
+        exit.write(AppExit::error());
         return;
     };
 
@@ -3477,7 +3491,7 @@ fn behaviour_test(
                 "FAILED — see the situations above."
             }
         );
-        exit.write(AppExit::Success);
+        exit.write(verdict(state.all_passed));
         return;
     };
 
@@ -3681,7 +3695,7 @@ fn clash_test(
              pecking order not sending both of them away from each other.",
         );
     }
-    exit.write(AppExit::Success);
+    exit.write(verdict(passed));
 }
 
 /// Gather the herbivores, attack the middle of them, and follow the scatter.
@@ -3936,7 +3950,7 @@ fn scatter_test(
             warn!("--scatter-test: FAIL — {failure}");
         }
     }
-    exit.write(AppExit::Success);
+    exit.write(verdict(failures.is_empty()));
 }
 
 /// Put the hunter up a tree, send one predator at a time at it, and report.
@@ -4025,7 +4039,7 @@ fn climb_test(
         }) else {
             if now > 5.0 {
                 warn!("--climb-test: FAIL — no climbable tree with room around it");
-                exit.write(AppExit::Success);
+                exit.write(AppExit::error());
             }
             return;
         };
@@ -4170,7 +4184,7 @@ fn climb_test(
     } else {
         warn!("--climb-test: FAIL");
     }
-    exit.write(AppExit::Success);
+    exit.write(verdict(state.passed_first && passed));
 }
 
 /// A shore, the water beside it, and dry ground behind it: where to put the
@@ -4266,7 +4280,7 @@ fn lake_test(
     if state.phase == 0 {
         let Some(lake) = field.lake().copied() else {
             warn!("--lake-test: FAIL — this island has a volcano and no lake; try --seed 2");
-            exit.write(AppExit::Success);
+            exit.write(AppExit::error());
             state.phase = 3;
             return;
         };
@@ -4277,7 +4291,7 @@ fn lake_test(
             player_params.stand_eye_height,
         ) else {
             warn!("--lake-test: FAIL — no shore round the lake with room to stand");
-            exit.write(AppExit::Success);
+            exit.write(AppExit::error());
             state.phase = 3;
             return;
         };
@@ -4358,7 +4372,7 @@ fn lake_test(
             player_params.stand_eye_height,
         ) else {
             warn!("--lake-test: FAIL — no coast with room to stand");
-            exit.write(AppExit::Success);
+            exit.write(AppExit::error());
             state.phase = 3;
             return;
         };
@@ -4406,7 +4420,7 @@ fn lake_test(
         warn!("--lake-test: FAIL");
     }
     state.phase = 3;
-    exit.write(AppExit::Success);
+    exit.write(verdict(state.passed_lake && passed));
 }
 
 type ShootAnimals<'w, 's> = Query<
@@ -4456,16 +4470,27 @@ fn shoot_test(
     let (mut hunter, mut hunter_state) = player.into_inner();
 
     // Stand an animal at an offset from the anchor, at home there, with
-    // nothing on its mind.
+    // nothing on its mind — and standing still. It is calmed as well as
+    // moved, because "nothing on its mind" is what each shot is judged
+    // against: without it an animal carried the flight the last phase's
+    // gunfire had started into the new one, turning at full rate as it
+    // arrived, and the head shot and the darts landed or missed by chance.
     let place = |animals: &mut ShootAnimals, entity: Entity, anchor: Vec3, offset: Vec2| {
-        if let Ok((_, mut at, behaviour, species, ..)) = animals.get_mut(entity) {
+        if let Ok((_, mut at, behaviour, species, creature, _)) = animals.get_mut(entity) {
             let spot = anchor.xz() + offset;
             at.translation = Vec3::new(
                 spot.x,
                 field.height_at(spot.x, spot.y) + species.leg_length,
                 spot.y,
             );
+            if let Some(mut creature) = creature {
+                creature.gait = 0.0;
+            }
             if let Some(mut behaviour) = behaviour {
+                behaviour.act = Act::Idle;
+                behaviour.committed_for = 0.0;
+                behaviour.fled_from = None;
+                behaviour.scatter = Scatter::Settled;
                 behaviour.home = spot;
                 behaviour.errand = None;
             }
@@ -4501,7 +4526,7 @@ fn shoot_test(
         let triceratops = by_name("Triceratops");
         if allosaurus.is_empty() || stegosaurs.len() < 3 || triceratops.len() < 2 {
             warn!("--shoot-test: FAIL — the roster did not place");
-            exit.write(AppExit::Success);
+            exit.write(AppExit::error());
             return;
         }
         place(&mut animals, allosaurus[0], anchor, Vec2::new(-200.0, 0.0));
@@ -4661,7 +4686,18 @@ fn shoot_test(
 
             hunt.rifle = Rifle::Double;
             let next = state.stegosaurs[1];
-            place(&mut animals, next, anchor, Vec2::new(40.0, 15.0));
+            let stand = Vec2::new(40.0, 15.0);
+            place(&mut animals, next, anchor, stand);
+            // Broadside and unaware until the first round lands, as the darted
+            // Triceratops is below: seeing the hunter, it bolted in the half
+            // second before the first shot and took it in the leg one time in
+            // eight — a third shot for the right reason, as a minor wound, but
+            // not the double rifle's two.
+            if let Ok((_, _, Some(mut behaviour), _, Some(mut creature), _)) = animals.get_mut(next)
+            {
+                creature.heading = broadside(stand);
+                behaviour.ignoring_hunter_for = SHOOT_TEST_PHASE_SECONDS;
+            }
             state.target = Some(next);
             info!("--shoot-test: 2 — double rifle into a second Stegosaurus");
         }
@@ -4677,13 +4713,13 @@ fn shoot_test(
             }
             hunt.rifle = Rifle::SemiAuto;
             let next = state.stegosaurs[2];
-            place(&mut animals, next, anchor, Vec2::new(40.0, -15.0));
+            let stand = Vec2::new(40.0, -15.0);
+            place(&mut animals, next, anchor, stand);
             // Side-on to the hunter, so the skull is not behind the body. A
             // head shot through the torso *should* miss the head, and the
             // first run of this phase found exactly that.
             if let Ok((.., Some(mut creature), _)) = animals.get_mut(next) {
-                let to_hunter = -Vec2::new(40.0, -15.0).normalize();
-                creature.heading = to_hunter.x.atan2(to_hunter.y) + std::f32::consts::FRAC_PI_2;
+                creature.heading = broadside(stand);
             }
             state.target = Some(next);
             info!("--shoot-test: 3 — one semi-auto round through a third Stegosaurus's head");
@@ -4700,14 +4736,25 @@ fn shoot_test(
             }
             hunt.kind = HuntType::Trophy;
             if let Some(trike) = state.dart_target {
-                place(&mut animals, trike, anchor, Vec2::new(25.0, -30.0));
-                // Facing away, unaware: a Triceratops that sees the hunter is
-                // already running at eight metres a second, and since darts
-                // fly at 120 m/s that is a marksmanship test, not a capture
-                // test. The pair goes before the first lands.
-                if let Ok((.., Some(mut creature), _)) = animals.get_mut(trike) {
-                    let away = Vec2::new(25.0, -30.0).normalize();
-                    creature.heading = away.x.atan2(away.y);
+                let stand = Vec2::new(25.0, -30.0);
+                place(&mut animals, trike, anchor, stand);
+                // Broadside, and unaware of the hunter. Unaware, because a
+                // Triceratops that sees the hunter is already running at eight
+                // metres a second, and since darts fly at 120 m/s that is a
+                // marksmanship test, not a capture test. Broadside, because the
+                // second dart lands a quarter of a second after the first, when
+                // the animal has begun to bolt: this used to be a Triceratops
+                // facing away, and on the hillside the hunter lands on its run
+                // lifted its tail into the second dart's path about one time in
+                // three — which, since a dart in the tail stopped counting
+                // (2026-12-15), left the capture to a third dart at 75 m over
+                // the brow of the hill. Side-on, the first steps of a bolt
+                // carry the body across the dart's path, not out of it.
+                if let Ok((_, _, Some(mut behaviour), _, Some(mut creature), _)) =
+                    animals.get_mut(trike)
+                {
+                    creature.heading = broadside(stand);
+                    behaviour.ignoring_hunter_for = SHOOT_TEST_PHASE_SECONDS;
                 }
             }
             state.target = state.dart_target;
@@ -4804,7 +4851,7 @@ fn shoot_test(
                 state.next_shot = f32::MAX;
             }
             if elapsed > 1.0 + SHOT_WRITE_GRACE {
-                exit.write(AppExit::Success);
+                exit.write(verdict(state.failures.is_empty()));
             }
             return;
         }
@@ -5374,7 +5421,7 @@ fn session_test(
             } else {
                 warn!("--session-test: FAIL — {}", state.failures.join(", "));
             }
-            exit.write(AppExit::Success);
+            exit.write(verdict(state.failures.is_empty()));
         }
         _ => {}
     }
@@ -5411,7 +5458,7 @@ fn predation_test(
             .collect();
         if dens.is_empty() {
             warn!("--predation-test: no predators — pass --creatures 4 or more");
-            exit.write(AppExit::Success);
+            exit.write(AppExit::error());
             return;
         }
 
@@ -5514,7 +5561,11 @@ fn predation_test(
                 state.most_scattered,
             );
         }
-        exit.write(AppExit::Success);
+        // Something ate, something was taken, and the taking scattered the
+        // herd: the three FAIL lines above, as one verdict.
+        exit.write(verdict(
+            state.most_eating > 0 && state.kills > 0 && state.most_scattered > 0,
+        ));
     }
 }
 
@@ -5548,7 +5599,7 @@ fn attack_test(
         .find(|(.., species)| species.temperament == Temperament::Dangerous)
     else {
         warn!("--attack-test: no carnivore on this island");
-        exit.write(AppExit::Success);
+        exit.write(AppExit::error());
         return;
     };
 
@@ -5622,7 +5673,7 @@ fn attack_test(
             behaviour.act.name(),
             vitals.health,
         );
-        exit.write(AppExit::Success);
+        exit.write(AppExit::error());
     }
 }
 
@@ -5646,7 +5697,7 @@ fn lava_test(
 
         let Some(site) = field.volcano().copied() else {
             warn!("--lava-test: this island has no volcano — reroll the seed");
-            exit.write(AppExit::Success);
+            exit.write(AppExit::error());
             return;
         };
 
@@ -5687,7 +5738,7 @@ fn lava_test(
             vitals.health,
             vitals.killed_by.as_deref().unwrap_or("never took damage"),
         );
-        exit.write(AppExit::Success);
+        exit.write(verdict(killed));
     }
 }
 

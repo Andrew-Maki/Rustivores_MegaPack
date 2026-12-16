@@ -655,11 +655,6 @@ pub fn readout(range: Option<(f32, Ranged)>, bearing_degrees: f32) -> String {
 
 /// The lenses shown while the binoculars are up and the reading on them;
 /// redrawn if a slider moved their shape.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the view reads the binoculars, their numbers and where the eye \
-              faces, and lays out, shows and repaints its parts"
-)]
 fn show_the_lenses(
     params: Res<GearParams>,
     binoculars: Res<Binoculars>,

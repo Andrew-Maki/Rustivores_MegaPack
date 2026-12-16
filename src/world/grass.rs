@@ -116,6 +116,11 @@ impl Plugin for GrassPlugin {
     }
 }
 
+/// The camera the patch grows around: the island's, never a photograph's.
+type PatchCamera<'w, 's> = Option<
+    Single<'w, 's, &'static Transform, (With<Camera3d>, Without<crate::photos::PhotoCamera>)>,
+>;
+
 #[expect(
     clippy::too_many_arguments,
     reason = "a scatter needs the terrain it scatters onto, its own parameters, \
@@ -131,7 +136,7 @@ fn update_patch(
     generation: Res<GrassGeneration>,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    camera: Option<Single<&Transform, (With<Camera3d>, Without<crate::photos::PhotoCamera>)>>,
+    camera: PatchCamera,
 ) {
     let Some(camera) = camera else {
         return;

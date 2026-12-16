@@ -499,8 +499,9 @@ fn follow_the_quarry(
                 .extend(std::iter::repeat_n(name.clone(), *rise));
         }
         if let Some((name, _)) = risen.last() {
+            let a = crate::util::a_or_an(name);
             session.say(format!(
-                "TROPHY — a {name}. F to finish the hunt here, or keep hunting, or walk to the \
+                "TROPHY — {a} {name}. F to finish the hunt here, or keep hunting, or walk to the \
                  obelisk."
             ));
             session.prompt_for = 12.0;
@@ -538,8 +539,9 @@ fn note_culls(session: &mut Session, risen: Vec<(String, usize)>) {
             .extend(std::iter::repeat_n(name.clone(), *rise));
     }
     if let Some((name, _)) = culls.last() {
+        let a = crate::util::a_or_an(name);
         session.say(format!(
-            "CULLED — a {name}. Not your quarry: no trophy, but it goes on your cull list."
+            "CULLED — {a} {name}. Not your quarry: no trophy, but it goes on your cull list."
         ));
     }
 }
@@ -666,8 +668,9 @@ fn named_quarry(
         let rise = captured - session.quarry_captured;
         session.trophies += rise;
         session.paid.extend(std::iter::repeat_n(name.clone(), rise));
+        let a = crate::util::a_or_an(&name);
         session.say(format!(
-            "QUARRY CAPTURED — a {name}. F to finish the hunt here, or keep hunting, \
+            "QUARRY CAPTURED — {a} {name}. F to finish the hunt here, or keep hunting, \
              or walk to the obelisk."
         ));
         session.prompt_for = 12.0;
@@ -1070,7 +1073,8 @@ fn show_the_summary(
                             ));
                             it.spawn((
                                 Text::new(format!(
-                                    "a {}, {} at {:.0} min",
+                                    "{} {}, {} at {:.0} min",
+                                    crate::util::a_or_an(&photo.species),
                                     photo.species,
                                     photo.taken.name(),
                                     photo.hunt_seconds / 60.0

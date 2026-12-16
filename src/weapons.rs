@@ -1512,7 +1512,7 @@ fn fire_rounds(
         burst.next_in -= dt;
         while burst.left > 0 && burst.next_in <= 0.0 && armoury.burst_round(gun) {
             let dir = burst_dir(burst.dir, gun.climb, burst.fired, *next_id);
-            send(&mut in_flight, &mut *next_id, burst.from, dir);
+            send(&mut in_flight, &mut next_id, burst.from, dir);
             burst.fired += 1;
             burst.left -= 1;
             burst.next_in += gun.burst_gap.max(1e-3);
@@ -1537,7 +1537,7 @@ fn fire_rounds(
             loosed.write(Loosed);
         }
         for dir in pellet_dirs(shot.dir, gun.pellets, gun.spread, next_id.wrapping_add(1)) {
-            send(&mut in_flight, &mut *next_id, shot.from, dir);
+            send(&mut in_flight, &mut next_id, shot.from, dir);
         }
         if gun.burst > 1 && armoury.rounds > 0 {
             armoury.burst = Some(Burst {
@@ -1994,7 +1994,11 @@ fn take_effect(
         behaviour.dart_onset_left = 0.0;
         if behaviour.darts >= darts_needed(species.total_length()) {
             armoury.captures += 1;
-            let text = format!("CAPTURED a {}", species.name);
+            let text = format!(
+                "CAPTURED {} {}",
+                crate::util::a_or_an(&species.name),
+                species.name
+            );
             info!("{text}");
             armoury.last_result = Some((text, 0.0));
             // Asleep, not dead: nothing will come to eat it.

@@ -255,6 +255,49 @@ pub fn sample_profile() -> Profile {
     }
 }
 
+/// A stand-in photograph of a kill site for `--trophy-shot`: sky, ground and
+/// a body lying on it, drawn rather than shipped like every other picture in
+/// the game, at a photograph's size.
+fn sample_photo(at: &Path) -> Result<(), String> {
+    use bevy::asset::RenderAssetUsages;
+    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+    let defaults = crate::photos::PhotoParams::default();
+    let (width, height) = (defaults.width, defaults.height);
+    let mut data = Vec::with_capacity((width * height * 4) as usize);
+    for y in 0..height {
+        for x in 0..width {
+            let (u, v) = (x as f32 / width as f32, y as f32 / height as f32);
+            let body = ((u - 0.5) / 0.22).powi(2) + ((v - 0.7) / 0.07).powi(2) < 1.0;
+            let colour = if body {
+                [0.55, 0.3, 0.18]
+            } else if v < 0.5 {
+                let k = v / 0.5;
+                [0.5 + 0.3 * k, 0.65 + 0.22 * k, 0.88 + 0.07 * k]
+            } else {
+                let k = (v - 0.5) / 0.5;
+                [0.45 - 0.17 * k, 0.52 - 0.2 * k, 0.28 - 0.1 * k]
+            };
+            data.extend(colour.map(|c| (c.clamp(0.0, 1.0) * 255.0) as u8));
+            data.push(255);
+        }
+    }
+    Image::new(
+        Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        TextureDimension::D2,
+        data,
+        TextureFormat::Rgba8UnormSrgb,
+        RenderAssetUsages::default(),
+    )
+    .try_into_dynamic()
+    .map_err(|err| err.to_string())?
+    .save(at)
+    .map_err(|err| err.to_string())
+}
+
 pub struct ProfilePlugin;
 
 impl Plugin for ProfilePlugin {
@@ -264,10 +307,21 @@ impl Plugin for ProfilePlugin {
         let params = HunterParams::default();
         let mut store = hunters::store_for(&args, crate::devtools::is_automated());
         // `--trophy-shot` photographs the sample profile, written to a file
-        // of its own so the load path it takes is the real one.
+        // of its own so the load path it takes is the real one. Its first
+        // mount has a photograph of its taking beside it, as a hunt leaves
+        // one (`crate::photos`) — a drawn stand-in, so the room is seen with
+        // one in it.
         if store == Store::Nowhere && crate::devtools::has_flag("--trophy-shot") {
             let sample = std::env::temp_dir().join("rustivores-trophy-shot.ron");
-            match sample_profile().write(&sample) {
+            let photo = std::env::temp_dir().join("rustivores-trophy-shot-photo.png");
+            let mut profile = sample_profile();
+            match sample_photo(&photo) {
+                Ok(()) => {
+                    profile.trophies[0].photo = Some(photo.to_string_lossy().replace('\\', "/"))
+                }
+                Err(err) => warn!("--trophy-shot: no sample photograph: {err}"),
+            }
+            match profile.write(&sample) {
                 Ok(()) => store = Store::File(sample),
                 Err(err) => error!("--trophy-shot: could not write a sample profile: {err}"),
             }

@@ -96,14 +96,22 @@ type Hides<'w, 's> = Query<
     Or<(With<Creature>, With<JointOf>, With<Body>)>,
 >;
 
+/// The island camera, and the grading it carries now.
+type Eye<'w, 's> = Option<Single<'w, 's, (Entity, Option<&'static ColorGrading>), With<Player>>>;
+
 /// The view: the camera's grading, and the hides lit or put out. Hides are
 /// shared by a species, so lighting one lights every animal of it; a herd
 /// built while the view is on is caught the next frame.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the view grades the camera and lights the hides, and remembers \
+              which hides it lit and at what heat so it can put them out"
+)]
 fn see_the_heat(
     mut commands: Commands,
     thermal: Res<Thermal>,
     params: Res<GearParams>,
-    camera: Option<Single<(Entity, Option<&ColorGrading>), With<Player>>>,
+    camera: Eye,
     hides: Hides,
     mut materials: ResMut<Assets<StandardMaterial>>,
     mut lit: Local<HashSet<AssetId<StandardMaterial>>>,

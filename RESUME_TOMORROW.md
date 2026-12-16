@@ -3,7 +3,62 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
-## 2026-12-15 — pick up here
+## 2026-12-16 — pick up here
+
+**The deferred test run is done, and everything passes.** 269 tests;
+clippy and fmt clean; all 23 self-tests exit 0 with no FAIL line in any
+log. Correction to the 12-15 notes below: `9d74747` *was* pushed (the
+remote's reflog says so), so "not pushed" there is stale.
+
+**What the run found and fixed:**
+- **Clippy had 7 warnings** from 12-15 (clippy was not run that day): two
+  complex types, a missed `too_many_arguments`, two `&mut *` derefs, an
+  `#[expect]` no longer needed. Fixed with type aliases and the usual
+  `#[expect(.., reason)]`.
+- **`--shoot-test` failed about half its runs while exiting 0.** Two
+  causes:
+  - The head shot. The hunter lands on a 30° hillside, and phase 3's
+    Stegosaurus stood above with its low skull carried against the slope.
+    It also arrived still fleeing from phase 2's gunfire, turning at full
+    rate. So the round, passing within 0.3 m of the skull, went into the
+    bank short of it about half the time. A probe of the round's flight
+    showed this.
+  - The darts. The Triceratops faced away. Its bolt after the first dart
+    lifted its tail into the second dart, which no longer counts since
+    12-15, so the capture fell to a third dart over the brow of the hill.
+  - The fix, in the test only: `place` calms each animal (gait, act,
+    flight, scatter), and the double-rifle and dart targets stand broadside
+    and unaware. Ten runs in a row passed.
+  - Tried and dropped: a stand chosen by `flattest_near`. It picked a
+    compound's pad, where the palisade stops every round. Refusing pads
+    then put the stand on 14 m of relief once the dart's run had to stay
+    in view. All of it was reverted. **Worth knowing if `flattest_near` is
+    reused:** it does not avoid compound pads, and a pad is the flattest
+    ground on the island.
+- **Every self-test in `devtools.rs` exited `Success` whatever it found**,
+  so a FAIL showed only in the log. That is how the shoot test's failures
+  passed the sweep. `devtools::verdict(passed)` now gives an error exit for
+  each of them (track, miss, bow, benchmark, perception, behaviour, clash,
+  scatter, climb, lake, shoot, session, predation, attack, lava). **An
+  exit code from a self-test can now be trusted.** Before today it could
+  not, for these.
+- **"killed by a Allosaurus"** on the death screen, and the same on the
+  HUD and summary ("CAPTURED a", "TROPHY — a", "CULLED — a", photo
+  captions). `util::a_or_an` fixes it.
+- **The photograph beside a mount had never been seen.** `--trophy-shot`'s
+  sample hunter now has a drawn stand-in photograph on the first trophy,
+  so `trophy-0.png` shows it. It sits left of the label in the card, at
+  the card's height, and reads well.
+
+**Andrew's answers today** (DESIGN.md, "Andrew's calls, 2026-12-16"):
+- Recovery is **specimen extraction**: the ship comes to the darted body,
+  and you hold the site until it lifts it out. *To build.*
+- A cull that a predator completes still pays (as built).
+- The MP5 numbers stay.
+- **Gunfire waits for the speed of sound.** *To build.*
+- Push today's sweep fixes: yes.
+
+## 2026-12-15 — earlier state
 
 **Latest, the same evening — built, committed locally, not pushed.** The
 details are in DESIGN.md under M5, "Andrew's calls, later on 2026-12-15", and

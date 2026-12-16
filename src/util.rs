@@ -40,3 +40,36 @@ pub fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     let t = ((x - edge0) / (edge1 - edge0)).clamp(0.0, 1.0);
     t * t * (3.0 - 2.0 * t)
 }
+
+/// "a" or "an" before a name, by its first letter: an Allosaurus, an
+/// Elasmotherium, a Stegosaurus, a woolly mammoth. Every name the island can
+/// hold is said the way it is spelt at the front, so the letter is enough.
+/// Before this the death screen read "killed by a Allosaurus", the commonest
+/// way to die on a tropical island.
+pub fn a_or_an(name: &str) -> &'static str {
+    match name.chars().next().map(|c| c.to_ascii_lowercase()) {
+        Some('a' | 'e' | 'i' | 'o' | 'u') => "an",
+        _ => "a",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_allosaurus_and_a_stegosaurus() {
+        for (name, article) in [
+            ("Allosaurus", "an"),
+            ("Ankylosaurus", "an"),
+            ("Elasmotherium", "an"),
+            ("Stegosaurus", "a"),
+            ("Tyrannosaurus", "a"),
+            ("woolly mammoth", "a"),
+            ("Yeti", "a"),
+            ("Mosasaurus", "a"),
+        ] {
+            assert_eq!(a_or_an(name), article, "{name}");
+        }
+    }
+}
