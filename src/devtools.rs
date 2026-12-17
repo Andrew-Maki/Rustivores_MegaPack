@@ -1421,6 +1421,13 @@ fn broadside(offset: Vec2) -> f32 {
 /// clear line from a standing hunter's eye to an animal standing on each,
 /// and dry. The default island is ridged, and a stand picked without this put
 /// a 30 m shot twenty metres uphill and the head shot into a bank.
+///
+/// **It does not avoid a compound's pad.** A pad is the flattest ground on
+/// the island, and the palisade round it stops every round. That is harmless
+/// for `--bow-test`, `--gun-shots` and `--sights-shots`, which use it now.
+/// Anything new that uses it near a compound should refuse pads
+/// (`Heightfield::on_pad`), as `recovery::level_stand` does. Found on
+/// 2026-12-16, when a stand for `--shoot-test` landed on one.
 pub(crate) fn flattest_near(field: &Heightfield, around: Vec2, spots: &[Vec2]) -> (Vec2, f32) {
     let mut best = (f32::MAX, around);
     for gx in -16..=16 {

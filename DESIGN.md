@@ -236,6 +236,15 @@ surfaces that change footing and noise propagation, whiteout weather that
 cuts visibility both ways. Cold is a resource: time away from shelter costs
 you.
 
+**Superseded in part.** Andrew's later calls removed three things from this
+plan:
+- cold and the whiteout rule (2026-12-15: glacier climate has no effect on
+  play);
+- footing (2026-12-17: no slipping on surfaces, so no ice footing and no
+  frozen-lake surface).
+
+Surfaces still change how far footsteps carry.
+
 ### 4. Detroit (Cityscape era)
 
 A **procedurally generated downtown** on a Detroit-flavoured preset —
@@ -2920,6 +2929,9 @@ floor spec with budget to spare.
       it is not to be written.**
     - **Rounds passing through flyers is acceptable**, as written.
     - **Moschops and Dimetrodon left out is fine.**
+  - **No slipping on surfaces.** There is no ice footing and no frozen-lake
+    surface: no environment change alters how the hunter or an animal keeps
+    its feet. Surfaces still change how far footsteps carry, as built.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,
@@ -3110,8 +3122,11 @@ floor spec with budget to spare.
   over the dinosaur islands, ravens and golden eagles over the glacier.
   Built 2026-12-17; see "Ambient life, as built" under Species.
 - **M7 — Second island & glacier.** A second dinosaur island with the same
-  dinosaurs and a new landscape (Andrew, 2026-12-17). Ice Age rules,
-  weather, cold.
+  dinosaurs and a new landscape (Andrew, 2026-12-17), and the Ice Age rules.
+  Two things are excluded:
+  - climate rules: no cold and no whiteout (Andrew, 2026-12-15);
+  - slipping on surfaces: no ice footing and no frozen-lake surface
+    (Andrew, 2026-12-17).
 - **M8 — Detroit.** City generator and Siege mode.
 
 The live tuning panel was pulled forward out of M4 and built on 2026-12-02:

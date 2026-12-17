@@ -85,9 +85,19 @@ recorded in DESIGN.md and are not to be reopened:
 
 Nothing about ambient life is waiting on him.
 
-**Still open from before:** `flattest_near` does not avoid compound pads.
-The trophy-room bite (`trophy-3.png`) is for Friday. Ice footing and a
-frozen-lake surface are not built.
+**No slipping on surfaces** (Andrew, the same day). There is no ice
+footing and no frozen-lake surface, and no environment change of that
+kind. This is recorded in DESIGN.md's 12-17 calls, and the glacier plan and
+M7 now say so.
+
+**Still open from before:** only the trophy-room bite (`trophy-3.png`),
+which is for Friday.
+
+**Not for Andrew:** `flattest_near` is a self-test helper in `devtools.rs`
+that finds level ground for a test's shots. It does not avoid compound
+pads. That is a caveat for whoever reuses it, and it is now in its doc
+comment. It was never a question for Andrew, and the 12-16 list below
+should not have put it there.
 
 ## 2026-12-16 — pick up here
 
