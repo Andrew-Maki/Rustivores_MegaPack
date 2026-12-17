@@ -1,0 +1,63 @@
+src/audio/mod.rs
+  s_02a6ab611bff8a::t_a69d2cae306744 701-723,727-749,754-789,791-795,797-807
+  s_02a6ab611bff8a::t_d5d9eed23125a6 790,796
+  s_02a6ab611bff8a::t_f9c83a3c48f533 27
+  s_02a6ab611bff8a::t_414988ba13f5ec 20-22
+  s_02a6ab611bff8a::t_0e922fb1bc91ee 422,424,426
+  s_02a6ab611bff8a::t_6ee0aaa9e66dc5 56-57,60-64
+  s_02a6ab611bff8a::t_b6a58459b035eb 724-726,750-753
+  s_02a6ab611bff8a::t_3b62fb93dbf38e 156-157
+DESIGN.md
+  s_02a6ab611bff8a::t_8fca12b23f7a29 1169-1171
+  s_02a6ab611bff8a::t_024264c657697f 1189-1247
+src/audio/score/sounds.rs
+  s_02a6ab611bff8a::t_433f6a26098bdb 54-55,57
+  s_02a6ab611bff8a::t_d361836f1a6de7 190
+  s_02a6ab611bff8a::t_b6a58459b035eb 23-31,42-45,48-51,110-114,365-368,386-389,392-401
+  s_02a6ab611bff8a::t_dce5ffa7a945a9 168
+  s_02a6ab611bff8a::t_9b0615d77ddcb4 76-78
+  s_02a6ab611bff8a::t_ce2f4c6853c264 1-22,32-41,46-47,52-53,56,58-75,79-109,115-167,169-189,191-364,369-385,390-391,402-403
+src/audio/score/mod.rs
+  s_02a6ab611bff8a::t_6d8c87f0ad6850 1-116,120-125,131-146,150-211,215-262,271-288,294-301,307-322,327-333,339-340,345-362,368-381,386-387,446
+  s_02a6ab611bff8a::t_b6a58459b035eb 117-119,126-130,147-149,212-214,263-270,289-293,302-306,323-326,334-338,341-344,363-367,382-385,396-400,423-442
+  s_02a6ab611bff8a::t_bf75e72994740d 388-395,401-422,443-445
+src/devpanel.rs
+  s_02a6ab611bff8a::t_b6a58459b035eb 1744-1757
+  s_02a6ab611bff8a::t_e7a7a806530b46 1760-1761
+src/hub.rs
+  s_02a6ab611bff8a::t_01b722fad9de37 2328
+src/audio/synth.rs
+  s_02a6ab611bff8a::t_a3d2c2614a9a08 39-42,46-47,54-64,69-82,93-94,103-104,125-129,133,138
+  s_02a6ab611bff8a::t_46daa639b079d7 148
+RESUME_TOMORROW.md
+  s_02a6ab611bff8a::t_a8bddcb892129b 114-124
+src/main.rs
+  s_02a6ab611bff8a::t_03de7dfb9bea90 43-48
+src/audio/score/sheet.rs
+  s_02a6ab611bff8a::t_c18d41a449ef83 434,443
+  s_02a6ab611bff8a::t_f7af3a2ec1c875 129-137
+  s_02a6ab611bff8a::t_b6a58459b035eb 43-48,180-186,188-192,280-286,321-325,352-357,360-364,376-382,401-405,478-483,531-536,551-553,555-559,593-596
+  s_02a6ab611bff8a::t_ca7adec7eb7c4c 1-42,49-128,138-179,187,193-234,236-279,287-308,310-320,326-351,358-359,365-375,383-390,392-400,406-433,435-442,444-477,484-530,537-550,554,560-592,597-604
+  s_02a6ab611bff8a::t_413986ffad77da 235
+  s_02a6ab611bff8a::t_042170315bb89d 309
+  s_02a6ab611bff8a::t_44cfeff5f4b399 391
+src/audio/score/dsp.rs
+  s_02a6ab611bff8a::t_2d27f9a054e8cb 1-7,9-286
+  s_02a6ab611bff8a::t_f0272f58a86113 8
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8a9ef3b72b36be27a546732627724e13a0e767b0",
+  "prompts": {},
+  "sessions": {
+    "s_02a6ab611bff8a": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d7b931f20ffepHPrxGfBqx5uyO",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
