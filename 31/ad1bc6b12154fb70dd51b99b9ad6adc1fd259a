@@ -1,0 +1,27 @@
+src/hunters.rs
+  s_02a6ab611bff8a::t_362b2f7ce22e6a 742
+  s_02a6ab611bff8a::t_815244d9050cbf 741,743-745,763-764,766,768
+  s_02a6ab611bff8a::t_e58c758a5b4c2b 27-30
+  s_02a6ab611bff8a::t_d8a2909c24d6ef 1107-1108,1123-1125,1136-1137,1143-1149,1151
+DESIGN.md
+  s_02a6ab611bff8a::t_5b8bbe01d82de3 3003-3008
+  s_02a6ab611bff8a::t_e2273ee316b96c 3009-3011
+src/hub/hunters_page.rs
+  s_02a6ab611bff8a::t_e666cc57c4bb82 629-635,823-825,910,1005,1009-1013,1113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "31ad1bc6b12154fb70dd51b99b9ad6adc1fd259a",
+  "prompts": {},
+  "sessions": {
+    "s_02a6ab611bff8a": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d7b931f20ffepHPrxGfBqx5uyO",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
