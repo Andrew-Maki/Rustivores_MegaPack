@@ -444,7 +444,10 @@ const SHOT_DIR: &str = "userdata/screenshots";
 /// from where the predator started, which local steering will not climb: it
 /// stood below the specimen for the whole test, never feeding. That is the
 /// steering's known limit ("Why no navmesh yet"), not the recovery's.
-fn level_stand(field: &Heightfield, around: Vec2, offsets: &[Vec2]) -> (Vec2, f32) {
+/// `--flyer-test` stands its hunter the same way: on that hillside, a flock
+/// brought round over the hunter's head circled 29 m over their ground,
+/// held up by the highest ground under its circle, and out of their reach.
+pub(crate) fn level_stand(field: &Heightfield, around: Vec2, offsets: &[Vec2]) -> (Vec2, f32) {
     let mut best = (f32::MAX, around);
     for gx in -12..=12 {
         for gz in -12..=12 {

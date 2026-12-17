@@ -49,6 +49,9 @@ use crate::creatures::{Creature, CreatureParams, Herd, Population, Species};
 struct CreaturePanel<'w> {
     params: ResMut<'w, CreatureParams>,
     herd: Res<'w, Herd>,
+    /// The flyers: animals too, and the panel is at the ceiling.
+    flyers: ResMut<'w, crate::creatures::flyers::FlyerParams>,
+    flocks: Res<'w, crate::creatures::flyers::Flocks>,
 }
 
 /// The player's tunables and their current condition, bundled for the same
@@ -170,6 +173,8 @@ pub struct DevPanel {
     /// two animals. A radio row at the top is how you compare them: flip it and
     /// watch one number move.
     editing: usize,
+    /// Which kind of flyer the Flyers section is editing, for the same reason.
+    flyer_editing: usize,
 }
 
 /// The wind map as an uploaded texture, with the zone shares measured while it
@@ -839,6 +844,13 @@ fn panel_ui(
                     *creatures = CreatureParams::default();
                 }
             });
+
+            crate::creatures::flyers::panel::section(
+                ui,
+                &mut creatures.flyers,
+                &creatures.flocks,
+                &mut panel.flyer_editing,
+            );
 
             // Live, and unusually so: the wind field is a pure function of the
             // heightfield and these numbers, evaluated on demand rather than
@@ -1831,6 +1843,15 @@ fn panel_ui(
                         20.0..=600.0,
                         "heard up to",
                         " m",
+                    );
+                    // How far each kind carries is the flyers' own, in their
+                    // section.
+                    slide(
+                        ui,
+                        &mut mix.flyer_call_volume,
+                        0.0..=1.0,
+                        "pterosaurs' and birds' calls",
+                        "",
                     );
 
                     ui.add_space(4.0);

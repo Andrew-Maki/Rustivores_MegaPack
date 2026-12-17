@@ -3,6 +3,89 @@
 Working notes for picking this up cold. Design rationale lives in
 [DESIGN.md](DESIGN.md); this file is state, gotchas and next actions.
 
+## 2026-12-17 — pick up here
+
+**Friday 2026-12-18 is the full test run** (the 12-16 agreement below):
+the full `cargo test`, `cargo clippy --all-targets` and the whole
+self-test sweep, now including `--flyer-test`. Until then, only what is new
+or touched.
+
+**Ambient life is built, committed locally and not pushed.** Andrew picked
+it on 12-17, ahead of M7. DESIGN.md has his calls under "Andrew's calls,
+2026-12-17" and the as-built record under "Ambient life, as built" in
+Species.
+- **Chasmosaurus**, the thirteenth island species: benign, in herds of 3-5,
+  with a new `Ornament::LongFrill`. It has the sharpest senses of any
+  plant-eater. It sits after the Triceratops in `island_pool()`, which
+  shifts every tropical seed's roll (accepted; self-tests that pin their
+  roster are unaffected).
+- **Flyers** (`src/creatures/flyers/`): Pteranodon and Dimorphodon over the
+  dinosaur islands, ravens and golden eagles over the glacier, six flocks
+  on each. They circle, flush from the hunter and from gunshots (at the
+  speed of sound), call, and the ravens circle fresh kills. They are
+  ambient: not `Creature`s, nothing perceives them, they are not on the
+  map, and rounds pass through them. `FlyerParams` is in the panel's
+  Flyers section. `AudioParams::flyer_call_volume` is saved.
+
+**Bugs found today, all fixed:**
+- **Flyers read the ground along a straight line ahead.** Ravens circling a
+  kill in a valley held 57 m over it, when they were meant to circle at
+  16, because the line ran up the valley walls. They now read the ground
+  round the turn they are in (`flight::along_the_turn`), and come down to
+  26 m in 21 s, which is the clearance over the ground under their circle.
+  This was found through the carrion photograph, in which the ravens could
+  not be seen. It is a gameplay fix, not a test fix.
+- **`--flyer-test` ran its setups on every frame of their first 0.1 s.** On
+  one frame it killed the Stegosaurus, and on the next it found nothing to
+  kill. Each setup now runs once (`FlyerTest::ready`).
+- **The hunter flushed nothing from the hillside they land on.** The circle
+  brought over their head was held over the highest ground under it, 29 m
+  over theirs and 40 m from their eye, beyond the Dimorphodon's 30 m. The
+  test now stands on level ground, using `recovery::level_stand` (now
+  `pub(crate)`).
+- **A seam at the pterosaur wing's wrist** (`mesh::hand_edges`).
+- **The portraits were unreadable.** Shot from above, the dark wings were
+  lost against the sea and the forest; shot level, the wings were edge on.
+  They are now shot from below, against the sky, as a hunter sees them.
+
+**Tested, per the agreement:**
+- 32 targeted unit tests:
+  - the 13 flyer tests, including the new `the_way_ahead_follows_the_turn`;
+  - the frill and ornament tests;
+  - the two flyer-call synth tests;
+  - the 12 existing tests that iterate over `island_pool()` (hub, roster
+    roll, mount, weapons, compound).
+- `--flyer-test` passes on both islands (`--island glacier`).
+- `cargo build` has no warnings, and `cargo fmt` is clean.
+- A normal `--shot` run on each island logs 6 flocks: 17 flyers on the
+  tropical island and 11 on the glacier.
+- `synth::note` now uses `#[expect(.., reason)]` instead of `#[allow]`.
+
+**Looked at:**
+- The Chasmosaurus from the side and the front
+  (`chasmo-side.png`, `chasmo-front.png`).
+- All four flyer portraits from below. The Pteranodon and the Dimorphodon
+  read well. The raven's and the eagle's arm sections are rectangular,
+  which is blocky up close but fine at hunting range; they are a later
+  polish.
+- `flyer-carrion.png` on both islands. On the glacier the body is clear in
+  a snowy hollow. On the tropical test seed the kill lies in a valley: no
+  spot on the ground has the sky behind the ravens, and at 50 m they are
+  specks against the slope. The test's numbers are what verify the
+  behaviour there, not the photograph.
+
+**Open for Andrew** (in DESIGN.md too):
+- Should the island's pterosaurs come to kills? For now only the glacier
+  has that cue.
+- Should a flushed flock alarm the animals under it? Not built.
+- Rounds pass through flyers.
+- Moschops and Dimetrodon, from the source roster, were left off as
+  Permian.
+
+**Still open from before:** `flattest_near` does not avoid compound pads.
+The trophy-room bite (`trophy-3.png`) is for Friday. Ice footing and a
+frozen-lake surface are not built.
+
 ## 2026-12-16 — pick up here
 
 **Testing agreement (Andrew, 2026-12-16): "only run tests for newly created

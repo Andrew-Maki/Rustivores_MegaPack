@@ -301,6 +301,96 @@ unfair rather than hard.
 The **Ice Age roster is next** (Andrew: "pick up ice age shortly"). The
 research for it is recorded under the glacier below.
 
+### Ambient life, as built (2026-12-17)
+
+This was Andrew's pick after M6 (his calls are in the roadmap under
+2026-12-17). It covers the source roster's animals not yet built. Two of the
+source games' ambient animals, the Gallimimus and the Brachiosaurus, are
+already quarry here. Moschops and Dimetrodon are left off: they are Permian,
+older than any dinosaur on the island by some 50 million years.
+
+- **Chasmosaurus**, the thirteenth island species (`Species::chasmosaurus`).
+  - **What it is.** Benign, in herds of 3-5, island weight 0.8, after the
+    Triceratops in `island_pool()`.
+  - **Its look is a new ornament, `Ornament::LongFrill`.** A long shield
+    swept back over the neck and drooping at the sides, with a short nose
+    horn and stubs over the eyes. The frill is what identifies it at range.
+  - **It is the hardest herbivore on the numbers, not on a new rule.** It has
+    the sharpest all-round senses of any plant-eater: 135 m sight over a 290°
+    cone, scent ×1.8, hearing ×1.7. At 10.2 m/s it outruns the Allosaurus and
+    the Ceratosaurus. Two darts, and it fights back when wounded, as every
+    ceratopsian here does.
+  - **Every tropical island's roll has shifted.** Putting it into the pool
+    changed the roll for every seed. This was accepted. Self-tests that pin
+    their roster are unaffected.
+- **Flyers** (`src/creatures/flyers/`): four kinds, in flocks over their own
+  island.
+
+  | Kind | Island | Wingspan | Flocks × size | Circles over | Flushes at | Scavenger |
+  |---|---|---|---|---|---|---|
+  | Pteranodon | tropical | 6.2 m | 3 × 1-3 | the coast, 30-75 m up | 45 m | no |
+  | Dimorphodon | tropical | 1.45 m | 3 × 3-5 | the lowland, 10-28 m up | 30 m | no |
+  | Raven | glacier | 1.3 m | 4 × 2-4 | any land, 15-45 m up | 40 m | yes |
+  | Golden eagle | glacier | 2.1 m | 2 × 1-2 | the high ground, 50-130 m up | 70 m | no |
+
+  The raven and the golden eagle are the 2026-12-11 period-correct swaps
+  for the source game's Archaeopteryx.
+
+  - **They are ambient.** They are not `Creature`s, nothing on the island
+    perceives them, the minimap does not show them, and a round passes
+    through them. The thermal scope lights them (`FlyerPart`).
+  - **Flight.** A flock circles one spot for 40-110 s, then picks another
+    within its kind's range of home, over the ground it likes. Each member
+    follows a vector field onto the circle, turns no tighter than its turn
+    radius, banks into the turn, and flaps in bouts.
+  - **Ground clearance.** Every flyer keeps `clearance` (6 m) above the
+    highest ground under it and on its way, measured round the turn it is in
+    12 s ahead. The first build looked along a straight line ahead. Ravens
+    circling a kill in a valley then read the valley walls and held 57 m over
+    it, when they were meant to circle at 16. Measured round the turn, they
+    were down to 26 m in 21 s, which is the clearance over the valley floor
+    under their circle.
+  - **What flushes a flock:**
+    - the hunter, within the kind's flush distance (half that crouched) or
+      within the footsteps' noise radius;
+    - a gunshot, when its report reaches the flock at the speed of sound,
+      within `gunfire_radius` × loudness, as for the animals.
+
+    The dev noclip camera flushes nothing. A flushed flock calls an alarm,
+    flies away for 18 s climbing 30 m, and settles at least 300 m from what
+    flushed it.
+  - **Carrion.** A scavenger flock within 700 m of a kill less than 600 s old
+    circles it, 16 m up on a 22 m circle, until the time runs out or the body
+    is gone. A capture is asleep, not dead, and draws nothing.
+  - **Calls.** Each kind has one synthesised call (`synth::flyer_call`),
+    heard out to its call distance. They are more frequent from a flushed
+    flock and one at a kill. Volume is `AudioParams::flyer_call_volume`
+    (0.45), which is saved with the settings.
+  - **Tunables.** `FlyerParams`, in the panel's Flyers section, holds every
+    flock's rules and each kind's numbers. Like the roster, it is not saved.
+    Changing a body or a count rebuilds the flocks
+    (`FlyerParams::layout`), as a new island does (`CreatureGeneration`).
+  - **`--flyer-test`** puts all four kinds over one island (`--island
+    glacier` for the other) and checks, in turn, that:
+    1. they fly and keep off the ground;
+    2. each kind's portrait is taken from below (`flyer-<name>.png`);
+    3. a shot flushes a flock 150 m off;
+    4. the hunter flushes one brought low over their head;
+    5. ravens come down low over a kill and the Pteranodons do not
+       (`flyer-carrion.png`).
+
+    The hunter stands on level ground (`recovery::level_stand`). On the
+    hillside they land on, the circle brought over their head was held 29 m
+    over their ground, out of reach.
+  - **`--view-flyer NAME`** puts the camera under one flyer for a `--shot`.
+- **Open, for Andrew:**
+  - **Should the island's pterosaurs come to kills?** The Pteranodon was a
+    fish-eater and the evidence for pterosaur scavenging is thin, so only
+    the glacier has the cue.
+  - **Should a flushed flock alarm the animals under it?** Not built. Flyers
+    change nothing on the ground.
+  - **Rounds pass through flyers.** There is no shooting one.
+
 ### Reference rosters: where to find more animals
 
 Andrew, 2026-12-03, asked for "a couple of URLs listing sample creatures that
@@ -2804,6 +2894,20 @@ floor spec with budget to spare.
     the same number the hit's thump waits for. The rule is otherwise
     unchanged: one step per pull, for everything in earshot.
 
+  **Andrew's calls, 2026-12-17:**
+  - **Ambient life comes next**, ahead of M7 and M8. That means the source
+    roster's animals not built yet: flying reptiles (Pteranodon,
+    Dimorphodon) over the dinosaur islands, birds over the glacier, and
+    Chasmosaurus.
+  - **The second dinosaur island (M7) uses the same dinosaurs with a new
+    landscape.** Both Mesozoic islands roll from one pool of species. Only
+    the terrain, flora and look differ. There is no Jurassic/Cretaceous
+    split.
+  - **A specimen keeps the carcass rule.** One predator claims it and no
+    second one comes, even if the first is darted.
+  - **A bitten specimen still pays, as built.** The only stake in holding
+    the site is a clean mount, and that is the weight he wants.
+
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,
   as built". How it was built:
@@ -2988,17 +3092,24 @@ floor spec with budget to spare.
     rifles. Hub choices are not remembered between sessions.
 - **M6 — Objectives.** The variants beyond the two core hunt types: cull,
   photograph, recovery.
-- **M7 — Second island & glacier.** Ice Age rules, weather, cold.
+- **Ambient life** (Andrew's call, 2026-12-17: ahead of M7 and M8). The
+  Chasmosaurus, and flyers over every island: Pteranodon and Dimorphodon
+  over the dinosaur islands, ravens and golden eagles over the glacier.
+  Built 2026-12-17; see "Ambient life, as built" under Species.
+- **M7 — Second island & glacier.** A second dinosaur island with the same
+  dinosaurs and a new landscape (Andrew, 2026-12-17). Ice Age rules,
+  weather, cold.
 - **M8 — Detroit.** City generator and Siege mode.
 
 The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
 `F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
 Tuning animal behaviour without it would have meant a rebuild per guess.
 
-Current milestone: **M6 — Objectives**, as of 2026-12-14; all three objectives
-(cull, photograph, recovery) are built as of 2026-12-16. M4 (the compound) and
+Current milestone: **Ambient life**, built 2026-12-17; M7 is next. M6
+(Objectives) was the milestone from 2026-12-14, and all three objectives
+(cull, photograph, recovery) were built by 2026-12-16. M4 (the compound) and
 M5 (the hub: armoury, quarry pick, the saved trophy room, named hunters,
 trophy progression with weapons, dart upgrades and perks, and settings) are
 complete. Gear (binoculars, scent masking, a motion tracker, and minimap
 contacts that depend on gear) waits for a milestone of its own, by Andrew's
-call. Which comes first, gear or M6, is his to pick.
+call.

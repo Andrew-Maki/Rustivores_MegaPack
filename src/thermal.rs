@@ -88,12 +88,18 @@ fn switch_the_view(
     }
 }
 
-/// Every animal part's material, alive or down: what glows.
+/// Every animal part's material, alive or down, and every flyer's: what
+/// glows. Birds and pterosaurs are warm too.
 type Hides<'w, 's> = Query<
     'w,
     's,
     &'static MeshMaterial3d<StandardMaterial>,
-    Or<(With<Creature>, With<JointOf>, With<Body>)>,
+    Or<(
+        With<Creature>,
+        With<JointOf>,
+        With<Body>,
+        With<crate::creatures::flyers::FlyerPart>,
+    )>,
 >;
 
 /// The island camera, and the grading it carries now.

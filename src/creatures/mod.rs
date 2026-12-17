@@ -21,6 +21,7 @@
 
 pub mod behaviour;
 pub mod body;
+pub mod flyers;
 pub mod mount;
 pub mod skin;
 pub mod steering;
@@ -381,7 +382,8 @@ impl Species {
     /// Every species the tropical islands can carry, in the order the dev
     /// panel offers them. Andrew, 2026-12-11: the eight from the source
     /// games' island rosters on top of the first four — each a real animal,
-    /// modelled here from its numbers.
+    /// modelled here from its numbers. And 2026-12-17, with the ambient life:
+    /// the Chasmosaurus, the last of the source games' island herbivores.
     pub fn island_pool() -> Vec<Species> {
         vec![
             Self::allosaurus(),
@@ -391,6 +393,7 @@ impl Species {
             Self::spinosaurus(),
             Self::stegosaurus(),
             Self::triceratops(),
+            Self::chasmosaurus(),
             Self::gallimimus(),
             Self::parasaurolophus(),
             Self::ankylosaurus(),
@@ -691,6 +694,61 @@ impl Species {
             ornaments: Vec::new(),
             group: [1, 3],
             island_weight: 0.35,
+            coat: None,
+            upright: 0.0,
+            rear: 0.0,
+        }
+    }
+
+    /// **Chasmosaurus** — the other ceratopsian, and the hard end of
+    /// DESIGN.md's herbivore ordering ("Stegosaurus ... Triceratops,
+    /// Chasmosaurus"). Built 2026-12-17 with the ambient life, Andrew's pick.
+    ///
+    /// Half a Triceratops's length, with its long shield swept back over the
+    /// neck in place of the round frill, a short nose horn and stubs over the
+    /// eyes: the frill is the animal at range, as the three horns are a
+    /// Triceratops. What makes it the hardest herbivore is the numbers, not a
+    /// rule: the sharpest all-round senses of any plant-eater on the island,
+    /// and fast enough to outrun the Allosaurus and the Ceratosaurus but not
+    /// the Spinosaurus, the Tyrannosaurus or a raptor pack. Over the
+    /// polar-bear line, so two darts, and it fights back when wounded and it
+    /// can see you, as every ceratopsian here does.
+    pub fn chasmosaurus() -> Self {
+        Self {
+            name: "Chasmosaurus".into(),
+            body_length: 2.0,
+            body_radius: 0.62,
+            neck_length: 0.45,
+            head_length: 1.2,
+            tail_length: 1.5,
+            leg_length: 1.05,
+            walk_speed: 1.2,
+            stride_rate: 0.8,
+            stride_swing: 0.36,
+            tail_sway: 0.10,
+            head_bob: 0.05,
+            // On four legs, like the Triceratops.
+            foreleg_length: 0.95,
+            gape: 0.05,
+            // Over the Allosaurus's 9.5 and the Ceratosaurus's 10, under the
+            // Spinosaurus's 10.5.
+            charge_speed: 10.2,
+            strike_reach: 2.2,
+            threaten_seconds: 0.8,
+            strike_cooldown: 2.4,
+            senses: SpeciesSenses::chasmosaurus(),
+            temperament: behaviour::Temperament::Benign,
+            neck_rise: 0.42,
+            ornaments: vec![
+                body::Ornament::NoseHorn { length: 0.16 },
+                body::Ornament::BrowHorns { length: 0.22 },
+                body::Ornament::LongFrill {
+                    length: 1.25,
+                    width: 1.2,
+                },
+            ],
+            group: [3, 5],
+            island_weight: 0.8,
             coat: None,
             upright: 0.0,
             rear: 0.0,
@@ -3502,8 +3560,8 @@ mod tests {
         let island = Species::island_pool();
         assert_eq!(
             island.len(),
-            12,
-            "the four first species and Andrew's eight"
+            13,
+            "the four first species, Andrew's eight, and the Chasmosaurus"
         );
         // The glacier's mammals, held to the same rules among themselves:
         // a glacier island never carries a dinosaur to be confused with.

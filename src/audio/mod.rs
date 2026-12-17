@@ -129,6 +129,12 @@ pub struct AudioParams {
     /// the reload, and like it **heard by nothing else**: the bow is silent
     /// to the island. Quiet next to the gun on purpose.
     pub bow_volume: f32,
+    /// Loudest a pterosaur's or a bird's call is, right under it
+    /// (2026-12-17). How far each kind carries is its own
+    /// ([`crate::creatures::flyers::FlyerSpecies::call_distance`]). Muffled
+    /// by the wind in full: a bird's call is a sign, not the warning a
+    /// predator's roar is.
+    pub flyer_call_volume: f32,
 }
 
 impl Default for AudioParams {
@@ -164,6 +170,7 @@ impl Default for AudioParams {
             speed_of_sound: 343.0,
             reload_volume: 0.5,
             bow_volume: 0.35,
+            flyer_call_volume: 0.45,
         }
     }
 }
@@ -320,6 +327,9 @@ pub struct Sounds {
     burst: Handle<Synth>,
     /// One per [`Mechanism`], in [`Mechanism::ALL`] order.
     mechanisms: Vec<Handle<Synth>>,
+    /// One per kind of flyer's call, in
+    /// [`crate::creatures::flyers::Call::ALL`] order.
+    flyer_calls: Vec<Handle<Synth>>,
 }
 
 impl Sounds {
@@ -410,6 +420,7 @@ impl Plugin for GameAudioPlugin {
                 mix_ambience,
                 play_footsteps,
                 voice_the_animals,
+                voice_the_flyers,
                 play_gunshots,
                 play_bow,
                 play_sprays,
@@ -470,6 +481,10 @@ fn generate_sounds(mut commands: Commands, mut sounds: ResMut<Assets<Synth>>) {
         mechanisms: Mechanism::ALL
             .iter()
             .map(|&kind| sounds.add(synth::mechanism(kind)))
+            .collect(),
+        flyer_calls: crate::creatures::flyers::Call::ALL
+            .iter()
+            .map(|&call| sounds.add(synth::flyer_call(call)))
             .collect(),
     });
 }
@@ -926,6 +941,43 @@ fn voice_the_animals(
                 .with_volume(Volume::Linear(level))
                 .with_spatial(true),
             Transform::from_translation(at),
+        ));
+    }
+}
+
+/// A flock's call, where the caller was, if the hunter is in earshot of it:
+/// ravens croaking over a kill, an eagle high over the peaks. Muffled by the
+/// wind in full — `call_carries` is for the predators' roars, which are the
+/// warning evasion depends on; a bird's call is a sign, not an alarm.
+fn voice_the_flyers(
+    mut commands: Commands,
+    audio: Res<AudioParams>,
+    sounds: Res<Sounds>,
+    signals: Res<HunterSignals>,
+    wind_params: Res<WindParams>,
+    mut calls: MessageReader<crate::creatures::flyers::FlyerCalled>,
+) {
+    let masking = wind_params.noise_masking(signals.wind_speed);
+    for call in calls.read() {
+        if !signals.present {
+            continue;
+        }
+        let distance = call.at.distance(signals.eye);
+        if distance > call.distance {
+            continue;
+        }
+        let Some(sound) = sounds.flyer_calls.get(call.call.index()) else {
+            continue;
+        };
+        let near = (1.0 - distance / call.distance.max(1.0)).clamp(0.0, 1.0);
+        let level =
+            audio.sfx() * audio.flyer_call_volume * near * audio.heard_through_wind(masking, 0.0);
+        commands.spawn((
+            AudioPlayer(sound.clone()),
+            PlaybackSettings::DESPAWN
+                .with_volume(Volume::Linear(level))
+                .with_spatial(true),
+            Transform::from_translation(call.at),
         ));
     }
 }

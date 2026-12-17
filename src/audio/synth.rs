@@ -650,9 +650,164 @@ pub fn bow_release() -> Synth {
     Synth::new(samples)
 }
 
+/// One voiced note added into `samples` at `start` seconds: `seconds` long,
+/// its pitch going from `from_hz` to `to_hz`, with `harmonics` overtones
+/// falling off, a breathy layer of noise and a quick rise and slower fall.
+/// What every flyer's call is made of.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "a note is its place, its length, its pitch from and to, its \
+              overtones, its breath and its rattle; each call spells its \
+              notes out with these, and a struct would only rename them"
+)]
+fn note(
+    samples: &mut [f32],
+    start: f32,
+    seconds: f32,
+    from_hz: f32,
+    to_hz: f32,
+    harmonics: usize,
+    breath: f32,
+    rattle_hz: f32,
+    salt: u32,
+) {
+    let rate = SAMPLE_RATE as f32;
+    let first = (start * rate) as usize;
+    let count = (seconds * rate) as usize;
+    let mut phase = 0.0f32;
+    for i in 0..count {
+        let Some(sample) = samples.get_mut(first + i) else {
+            break;
+        };
+        let t = i as f32 / rate;
+        let progress = t / seconds;
+        phase = (phase + (from_hz + (to_hz - from_hz) * progress) / rate).fract();
+        let p = phase * std::f32::consts::TAU;
+        let voice: f32 = (1..=harmonics.max(1))
+            .map(|k| (p * k as f32).sin() / k as f32)
+            .sum();
+        // A rattle is the throat's buzz: a raven's croak is mostly that.
+        let rattle = if rattle_hz > 0.0 {
+            0.6 + 0.4 * (t * rattle_hz * std::f32::consts::TAU).sin()
+        } else {
+            1.0
+        };
+        let envelope = (progress / 0.1).min(1.0) * (1.0 - progress).max(0.0).powf(1.3);
+        *sample += (voice * 0.4 * rattle + noise(first + i, salt) * breath) * envelope;
+    }
+}
+
+/// A flyer's call, 2026-12-17: one per kind, short, and nothing like a
+/// predator's roar, so the hunter never mistakes a bird for a threat.
+///
+/// * **Raven**: two or three deep, buzzing croaks, falling — the "kraa".
+/// * **Golden eagle**: four thin, high yelps, each sliding down.
+/// * **Pteranodon**: a hoarse, low rasp. Nobody knows what one sounded
+///   like; this fits the size and does not sound like a bird.
+/// * **Dimorphodon**: quick, high chittering.
+pub fn flyer_call(call: crate::creatures::flyers::Call) -> Synth {
+    use crate::creatures::flyers::Call;
+    let (seconds, notes): (f32, Vec<(f32, f32, f32, f32)>) = match call {
+        Call::Raven => (
+            1.0,
+            vec![
+                (0.0, 0.22, 400.0, 330.0),
+                (0.34, 0.22, 380.0, 310.0),
+                (0.68, 0.2, 360.0, 300.0),
+            ],
+        ),
+        Call::Eagle => (
+            1.0,
+            (0..4)
+                .map(|k| (k as f32 * 0.22, 0.13, 2500.0, 1750.0))
+                .collect(),
+        ),
+        Call::Pteranodon => (0.7, vec![(0.0, 0.62, 150.0, 105.0)]),
+        Call::Dimorphodon => (
+            0.6,
+            (0..7)
+                .map(|k| {
+                    (
+                        k as f32 * 0.075,
+                        0.045,
+                        3100.0 + (k % 2) as f32 * 300.0,
+                        2700.0,
+                    )
+                })
+                .collect(),
+        ),
+    };
+    let (harmonics, breath, rattle) = match call {
+        Call::Raven => (6, 0.25, 47.0),
+        Call::Eagle => (2, 0.04, 0.0),
+        Call::Pteranodon => (5, 0.7, 31.0),
+        Call::Dimorphodon => (2, 0.08, 0.0),
+    };
+    let mut samples = vec![0.0f32; (seconds * SAMPLE_RATE as f32) as usize];
+    for (k, (start, length, from_hz, to_hz)) in notes.into_iter().enumerate() {
+        note(
+            &mut samples,
+            start,
+            length,
+            from_hz,
+            to_hz,
+            harmonics,
+            breath,
+            rattle,
+            0xF1C0_0000 + call.index() as u32 * 16 + k as u32,
+        );
+    }
+    if call == Call::Pteranodon {
+        // Hoarse: the top taken off.
+        low_pass(&mut samples, 0.25);
+    }
+    normalise(&mut samples, 0.8);
+    Synth::new(samples)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every flyer's call is a short sound that does not clip, shorter than
+    /// a predator's roar, and the birds' and the Dimorphodon's are brighter
+    /// than one. The Pteranodon's rasp is low and hoarse on purpose, so it is
+    /// held only to being short.
+    #[test]
+    fn flyer_calls_are_short_and_not_roars() {
+        use crate::creatures::flyers::Call;
+        let brightness = |sound: &Synth| {
+            let samples: Vec<f32> = sound.decoder().collect();
+            let level = samples.iter().map(|s| s.abs()).sum::<f32>() / samples.len() as f32;
+            let steps = samples
+                .windows(2)
+                .map(|pair| (pair[1] - pair[0]).abs())
+                .sum::<f32>()
+                / samples.len() as f32;
+            steps / level.max(1e-6)
+        };
+        let roar = creature_call(68.0, 1.7);
+        for call in Call::ALL {
+            let sound = flyer_call(call);
+            let loudest = sound.decoder().fold(0.0f32, |worst, s| worst.max(s.abs()));
+            assert!(
+                loudest > 0.1 && loudest <= 1.0,
+                "{call:?} peaks at {loudest}"
+            );
+            assert!(sound.seconds() <= 1.2, "{call:?} is {} s", sound.seconds());
+            assert!(sound.seconds() < roar.seconds(), "{call:?} outlasts a roar");
+            if call != Call::Pteranodon {
+                assert!(
+                    brightness(&sound) > brightness(&roar),
+                    "{call:?} is as dull as a roar"
+                );
+            }
+        }
+        assert!(
+            brightness(&flyer_call(Call::Eagle)) > brightness(&flyer_call(Call::Raven)),
+            "an eagle's yelp should be brighter than a raven's croak"
+        );
+    }
 
     /// Nothing may clip. A sample outside -1..1 is distortion on every
     /// playback, and it is the kind of flaw that is obvious in the ear and

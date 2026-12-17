@@ -297,6 +297,19 @@ impl SpeciesSenses {
             hearing_sensitivity: 0.9,
         }
     }
+
+    /// The sharpest all-round senses of any plant-eater: the reason the
+    /// Chasmosaurus sits at the hard end of DESIGN.md's herbivore ordering.
+    /// Not the best at any one thing — the Gallimimus sees further, the
+    /// Parasaurolophus smells better — but nothing is easier to come at.
+    pub fn chasmosaurus() -> Self {
+        Self {
+            sight_range: 135.0,
+            sight_cone: 290.0,
+            scent_sensitivity: 1.8,
+            hearing_sensitivity: 1.7,
+        }
+    }
 }
 
 impl Default for SpeciesSenses {

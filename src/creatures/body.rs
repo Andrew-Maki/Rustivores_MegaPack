@@ -406,6 +406,12 @@ pub enum Ornament {
     BrowHorns { length: f32 },
     /// A bony shield rising behind the skull (Triceratops).
     Frill { radius: f32 },
+    /// A long shield swept far back over the neck, `length` from the back of
+    /// the skull to its rim and `width` across (Chasmosaurus). Where a
+    /// Triceratops's frill is a round disc standing up behind the head, this
+    /// one lies back along the neck, half again as long as it is wide: the
+    /// silhouette that tells the two ceratopsians apart at range.
+    LongFrill { length: f32, width: f32 },
     /// A tall thin sail along the back (Spinosaurus); `height` above the back.
     Sail { height: f32 },
     /// A row of upright plates along the back, alternating sides (Stegosaurus;
@@ -504,6 +510,11 @@ pub fn ornament_meshes(
         Ornament::NoseHorn { length } => (OrnamentOn::Head, Horn, nose_horn(frame, length)),
         Ornament::BrowHorns { length } => (OrnamentOn::Head, Horn, brow_horns(frame, length)),
         Ornament::Frill { radius } => (OrnamentOn::Head, Hide, frill(frame, radius, skin)),
+        Ornament::LongFrill { length, width } => (
+            OrnamentOn::Head,
+            Hide,
+            long_frill(frame, length, width, skin),
+        ),
         Ornament::Sail { height } => (OrnamentOn::Torso, Hide, sail(frame, height, skin)),
         Ornament::Plates { count: 0, .. } => return Vec::new(),
         Ornament::Plates { count, height } => {
@@ -739,6 +750,55 @@ fn frill(frame: &OrnamentFrame, radius: f32, skin: &Skin) -> MeshBuilder {
         skin,
         Region::Head,
     );
+    builder
+}
+
+/// How far a Chasmosaurus's shield leans back from upright, in radians:
+/// further than a Triceratops's, so it lies back along the neck rather than
+/// standing up behind the head.
+const LONG_FRILL_LEAN: f32 = 0.9;
+/// How far each half of the shield droops at its outer edge, in radians.
+const LONG_FRILL_DROOP: f32 = 0.5;
+
+/// A Chasmosaurus frill: a long oval shield from the back of the skull,
+/// swept back and up over the neck, saddled — its two sides drooping from a
+/// ridge down the middle.
+///
+/// Drawn the way the Triceratops's disc is — thick, capped tubes — but as two
+/// halves stretched to `length` along the lean, tipped down at their outer
+/// edges and meeting along the midline. Flat, it was edge-on from the side
+/// and read as a rod behind the head (the first screenshot); the droop puts
+/// some of its face into a side view. Its near rim is buried in the top of
+/// the skull, so it grows out of the head rather than hanging behind it; its
+/// far rim stands over the shoulders.
+fn long_frill(frame: &OrnamentFrame, length: f32, width: f32, skin: &Skin) -> MeshBuilder {
+    let h = frame.head_radius;
+    let back = Vec3::new(0.0, -LONG_FRILL_LEAN.sin(), -LONG_FRILL_LEAN.cos());
+    let up = Vec3::new(0.0, LONG_FRILL_LEAN.cos(), -LONG_FRILL_LEAN.sin());
+    let thickness = width * 0.07;
+    let root = Vec3::new(0.0, h * 0.55, frame.head_length * 0.12);
+    let centre = root + up * length * 0.45;
+    let mut builder = MeshBuilder::new();
+    for side in [-1.0f32, 1.0] {
+        // A unit disc stretched in its own plane, `aim(back)` turning its
+        // local X across the head and its local Y up the lean, then rolled
+        // about that long axis so its outer edge drops (local X is the
+        // head's −X, hence the sign).
+        tube(
+            &mut builder,
+            Mat4::from_translation(centre + Vec3::X * side * width * 0.24 - back * thickness * 0.5)
+                * aim(back)
+                * Mat4::from_rotation_y(side * LONG_FRILL_DROOP)
+                * Mat4::from_scale(Vec3::new(width * 0.30, length * 0.5, 1.0)),
+            thickness,
+            1.0,
+            0.92,
+            0.0,
+            1,
+            skin,
+            Region::Head,
+        );
+    }
     builder
 }
 
@@ -1369,7 +1429,7 @@ mod tests {
     }
 
     /// One of every ornament, at sizes a species might use.
-    fn every() -> [Ornament; 18] {
+    fn every() -> [Ornament; 19] {
         [
             Ornament::Crest { length: 1.2 },
             Ornament::NoseHorn { length: 0.5 },
@@ -1392,12 +1452,17 @@ mod tests {
             Ornament::ForeheadHorn { length: 0.6 },
             Ornament::Ears { size: 0.3 },
             Ornament::Shag { length: 0.6 },
+            // Chasmosaurus, 2026-12-17.
+            Ornament::LongFrill {
+                length: 1.5,
+                width: 1.2,
+            },
         ]
     }
 
     /// The ornaments the Ice Age mammals brought, which are held to a budget.
     fn mammal() -> [Ornament; 9] {
-        every()[9..].try_into().expect("nine mammal ornaments")
+        every()[9..18].try_into().expect("nine mammal ornaments")
     }
 
     fn points(mesh: &Mesh) -> Vec<Vec3> {
@@ -1563,6 +1628,78 @@ mod tests {
             let top = highest(&only(ornament));
             assert!(top.y > skull_top(&f), "{ornament:?} tops out at {top}");
         }
+    }
+
+    /// The Chasmosaurus's shield lies back over the neck, where the
+    /// Triceratops's stands up behind the head: its far rim well behind the
+    /// skull and above it, as wide as asked, saddled — each half lower at its
+    /// outer edge than along the ridge — and closed, every face of each half
+    /// facing out.
+    #[test]
+    fn a_long_frill_lies_back_over_the_neck() {
+        let f = frame();
+        let (length, width) = (1.5, 1.2);
+        let shield = Ornament::LongFrill { length, width };
+        let p = only(shield);
+        let furthest = *p.iter().min_by(|a, b| a.z.total_cmp(&b.z)).expect("points");
+        assert!(
+            furthest.z < -0.6 * length,
+            "the shield reaches back only to {furthest}"
+        );
+        assert!(
+            highest(&p).y > skull_top(&f) + 0.3 * length,
+            "the shield tops out at {}",
+            highest(&p)
+        );
+        let across = p.iter().map(|v| v.x.abs()).fold(0.0, f32::max) * 2.0;
+        assert!(
+            (across - width).abs() < 0.1 * width,
+            "{across} across for a width of {width}"
+        );
+        // Longer along its lean than it is wide: the reach back and up from
+        // the nearest point to the furthest.
+        let nearest = *p.iter().max_by(|a, b| a.z.total_cmp(&b.z)).expect("points");
+        assert!(
+            nearest.distance(furthest) > width,
+            "the shield is {} long and {width} wide",
+            nearest.distance(furthest)
+        );
+        // Saddled: halfway up the lean, the outer edges sit lower than the
+        // ridge, so a side view sees some of each face.
+        let mid = (nearest.z + furthest.z) * 0.5;
+        let band: Vec<Vec3> = p
+            .iter()
+            .copied()
+            .filter(|v| (v.z - mid).abs() < 0.1 * length)
+            .collect();
+        let edge = band
+            .iter()
+            .max_by(|a, b| a.x.abs().total_cmp(&b.x.abs()))
+            .expect("points halfway up");
+        let ridge = band
+            .iter()
+            .filter(|v| v.x.abs() < 0.1 * width)
+            .map(|v| v.y)
+            .fold(f32::MIN, f32::max);
+        assert!(
+            edge.y < ridge - 0.1 * width,
+            "the edge at {edge} is not below the ridge at {ridge}"
+        );
+        // Each half is a closed, convex slab: checked away from the middle,
+        // where the two overlap.
+        for side in [-1.0f32, 1.0] {
+            faces_away_from_the_middle(shield, |c| c.x * side > 0.12 * width);
+        }
+        // And it is not the round frill: a Triceratops's never reaches this
+        // far back.
+        let round = only(Ornament::Frill {
+            radius: width * 0.5,
+        });
+        let round_back = round.iter().map(|v| v.z).fold(f32::MAX, f32::min);
+        assert!(
+            furthest.z < round_back - 0.3,
+            "no further back than a round frill"
+        );
     }
 
     /// Each triangle of an ornament's one mesh, as its corners.
@@ -1967,6 +2104,8 @@ mod tests {
             (Head, Horn),
             (Head, Hide),
             (Torso, Hide),
+            // LongFrill.
+            (Head, Hide),
         ];
         let skin = Skin::new(Pattern::Herbivore);
         for (ornament, (on, material)) in every().into_iter().zip(expected) {

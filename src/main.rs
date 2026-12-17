@@ -131,6 +131,9 @@ fn main() -> AppExit {
         // M6's recovery: the ship sent to a darted specimen, and the stand
         // while it comes.
         .add_plugins(recovery::RecoveryPlugin)
+        // Ambient life in the air: pterosaurs over the dinosaur islands,
+        // ravens and eagles over the glacier (2026-12-17).
+        .add_plugins(creatures::flyers::FlyersPlugin)
         // Returned, so a self-test that writes a failing AppExit fails the
         // process too, and a script can tell.
         .run()

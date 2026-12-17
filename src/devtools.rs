@@ -2176,6 +2176,7 @@ pub fn is_automated() -> bool {
         "--profiles-shot",
         "--perks-shot",
         "--recovery-test",
+        "--flyer-test",
     ]
     .iter()
     .any(|flag| has_flag(flag))
