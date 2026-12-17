@@ -1,0 +1,22 @@
+RESUME_TOMORROW.md
+  s_02a6ab611bff8a::t_67bcc37960944a 77-86
+DESIGN.md
+  s_02a6ab611bff8a::t_579acb197b0fba 2914-2922
+  s_02a6ab611bff8a::t_9c6e106e2827b1 386-396
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12ba83f96093c6b1186cf2b0af495cbaa41a7ea7",
+  "prompts": {},
+  "sessions": {
+    "s_02a6ab611bff8a": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d7b931f20ffepHPrxGfBqx5uyO",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
