@@ -40,6 +40,12 @@ use bevy::render::settings::{PowerPreference, RenderCreation, WgpuSettings};
 use bevy::window::{PresentMode, WindowResolution};
 
 fn main() -> AppExit {
+    // `--music-wav`: the lodge's score written to a file to be listened to,
+    // with no window and no game.
+    if devtools::has_flag("--music-wav") {
+        return audio::score::export();
+    }
+
     // A frame-rate measurement has to be taken at the resolution the target is
     // stated in, with the frame rate uncapped — behind vsync every result is
     // just the refresh rate, which says nothing about headroom.

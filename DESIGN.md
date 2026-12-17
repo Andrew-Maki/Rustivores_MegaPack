@@ -1166,8 +1166,9 @@ That the player's own footfalls follow the same four gait tiers the animals
 hear is the point rather than a detail: a footstep sound playing while the
 hunter was mechanically silent would teach the player the wrong rule.
 
-**No music in play.** Lodge and menus only. The bus exists, is mixed and has
-its toggle; music masks the exact cues the perception mechanic rests on.
+**No music in play.** The lodge only: the hub plays its own score (see
+"Lodge music, as built" below), and the bus is silent on an island, because
+music masks the exact cues the perception mechanic rests on.
 
 **Unattended runs mute the master rather than skipping the plugin.** Skipping
 would mean `--shot` and `--benchmark` never execute a line of audio code, so
@@ -1184,6 +1185,65 @@ only a person with speakers can make.
 fading at the mountain peaks as the wind rule intends; a Tyrannosaurus calling
 ("I think"). So the mix works in the direction that matters. Not yet judged:
 whether the synthesised sounds are good enough, which is a polish question.
+
+### Lodge music, as built (2026-12-17)
+
+Andrew asked for it on 2026-12-17: the music "should be reminiscent of
+Rammstein songs like Deutschland, Ich tu dir weh, Links 2 3 4". He first
+allowed sampling the records he owns, then decided: "we will skip the
+sampling .. let's just use original score you create". So
+`src/audio/score/` is an original piece, synthesised in code like every
+other sound in the game. No riff, melody or sample of theirs is in it. What
+it takes is the genre's grammar (Neue Deutsche Härte).
+
+- **The piece** (`score::sheet`). 32 bars at 116 bpm, 66 s, looping, in D
+  minor, with the guitars in drop D.
+
+  | Bars | Section |
+  |---|---|
+  | 1-4 | The sequencer synth alone, its filter opening; a side drum's cadence marches in, with the kick on the beat. |
+  | 5-12 | The riff: palm-muted chugs on D answered by open F, E♭ and C chords; the kick doubles every attack. It ends on a held B♭ and a fill down the toms. |
+  | 13-20 | The verse: the guitars only stab an open D, the bass keeps eighths, the kick stamps four to the bar, and the side drum creeps back in, rolling up. |
+  | 21-28 | The chorus: Dm, B♭, F, C, Dm, B♭, Gm, A, each rung open and chugged half-muted in eighths. A choir of men on "ah" holds each chord, its top voice moving by step. |
+  | 29-32 | The riff again, then a last open D that rings across the loop into bar 1 as the synth comes back. |
+- **The sound** (`score::sounds`, `score::dsp`). Every distinct sound is
+  rendered once and placed wherever the score has it.
+  - **Guitars:** two takes, hard left and right, the right a few ms behind.
+    Each is a Karplus–Strong power chord struck as a downstroke, through a
+    tightened, lopsided high-gain drive and a cabinet's voice, then gated.
+  - **Bass:** a picked bass an octave under the guitars.
+  - **Drums:** a pitch-swept kick, a snare and a tighter side drum, cymbals
+    from inharmonic square waves, and toms.
+  - **Synth and choir:** a two-saw synth through a swept resonant filter,
+    and a choir of detuned saws through three formants.
+  - **The room and the master:** a Freeverb-style room under the snare, the
+    synth and the choir, then a memoryless soft saturation into a 0.89
+    ceiling.
+- **No seam.** The score is rendered 4 s past its end and the tail is folded
+  onto its start, so the loop plays as if the song went round twice. The
+  test is that the jump at the seam is no bigger than the music's
+  99.9th-percentile step.
+- **Where it plays.** While the hub is open, and only then: never on a hunt,
+  per "No music in play" above. It comes up over `music_fade_in` (2.5 s) and
+  goes over `music_fade_out` (1.5 s) when the hub closes, and starts from
+  the top each time the hub opens.
+  - **Bus:** the music bus, so the settings page's music level and mute, and
+    the master, govern it.
+  - **Generation:** about 0.5 s of work on a thread of its own at startup,
+    so the first frame does not wait for it.
+  - **Format:** stereo at 32 kHz, so the cymbals keep their top. Every
+    other sound is mono at 22 kHz.
+- **`--music-wav`** writes it, twice round so the loop's seam can be heard,
+  to `userdata/music/lodge-score.wav`, without opening the game.
+- **Not yet heard.** The tests check that it:
+  - is the right length and tempo;
+  - never clips;
+  - has no seam;
+  - has a verse lighter than its chorus;
+  - has guitars that stand left and right;
+  - has a riff with weight under 150 Hz.
+
+  Whether it is good is for Andrew's ears.
 
 ### Gunfire
 

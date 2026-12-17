@@ -111,8 +111,17 @@ DESIGN.md's 12-17 calls.
 - **Lodge music:** "reminiscent of Rammstein songs like Deutschland, Ich tu
   dir weh, Links 2 3 4". He first allowed sampling his own records, then
   decided: "we will skip the sampling .. let's just use original score you
-  create". So it is an original score, synthesised in code, with nothing of
-  theirs in it. Being built.
+  create". **Built** (`src/audio/score/`; DESIGN.md, "Lodge music, as
+  built"). It is an original drop-D score: 32 bars at 116 bpm, looping,
+  synthesised at startup on its own thread, and playing only while the hub
+  is open. `cargo run -- --music-wav` writes it to
+  `userdata/music/lodge-score.wav` for him to listen to.
+  - **Tested:** 16 unit tests (length and tempo, no clipping, no seam, verse
+    lighter than chorus, stereo guitars, low end, the sheet's structure, the
+    instruments, the DSP, the WAV). `--hub-shot` logs it starting, fading
+    out for the hunt and starting again.
+  - **Not yet heard by anyone.** The first thing to ask him is how it
+    sounds.
 - **Not answered yet:**
   - the terrain panel's reset also resets compound siting;
   - the decoy caller and the flare (12-01 gear plan, unbuilt);

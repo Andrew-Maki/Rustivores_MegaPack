@@ -2325,7 +2325,7 @@ fn settings_page(
                 "Music",
                 audio.music_volume,
                 audio.music_muted,
-                "no music yet; the bus is ready for it",
+                "the lodge's own score; never on a hunt",
             ),
         ] {
             line(list, name, on(row), font, |it| {

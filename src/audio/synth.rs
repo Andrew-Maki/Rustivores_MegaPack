@@ -36,21 +36,50 @@ use crate::util::{hash3, unit};
 /// ring in those is under 6 kHz, and none has anything to say at 20 kHz.
 pub const SAMPLE_RATE: u32 = 22_050;
 
-/// A buffer of mono samples, playable by Bevy.
+/// A buffer of samples, playable by Bevy: mono at [`SAMPLE_RATE`] for every
+/// sound in the world, or interleaved stereo at a rate of its own for the
+/// lodge's music ([`crate::audio::score`]), which is never positioned and
+/// wants the cymbals a 22 kHz buffer would dull.
 #[derive(Asset, TypePath, Clone, Debug)]
 pub struct Synth {
     samples: Arc<[f32]>,
+    channels: u16,
+    rate: u32,
 }
 
 impl Synth {
     pub fn new(samples: Vec<f32>) -> Self {
         Self {
             samples: samples.into(),
+            channels: 1,
+            rate: SAMPLE_RATE,
+        }
+    }
+
+    /// Interleaved stereo, left then right, at `rate` samples a second.
+    pub fn stereo(rate: u32, interleaved: Vec<f32>) -> Self {
+        Self {
+            samples: interleaved.into(),
+            channels: 2,
+            rate: rate.max(1),
         }
     }
 
     pub fn seconds(&self) -> f32 {
-        self.samples.len() as f32 / SAMPLE_RATE as f32
+        self.samples.len() as f32 / (self.rate as f32 * self.channels as f32)
+    }
+
+    /// Every sample, interleaved if there is more than one channel.
+    pub fn samples(&self) -> &[f32] {
+        &self.samples
+    }
+
+    pub fn channels(&self) -> u16 {
+        self.channels
+    }
+
+    pub fn rate(&self) -> u32 {
+        self.rate
     }
 }
 
@@ -61,6 +90,8 @@ impl Decodable for Synth {
         SynthPlayback {
             samples: self.samples.clone(),
             next: 0,
+            channels: self.channels,
+            rate: self.rate,
         }
     }
 }
@@ -69,6 +100,8 @@ impl Decodable for Synth {
 pub struct SynthPlayback {
     samples: Arc<[f32]>,
     next: usize,
+    channels: u16,
+    rate: u32,
 }
 
 impl Iterator for SynthPlayback {
@@ -89,19 +122,20 @@ impl Source for SynthPlayback {
     }
 
     fn channels(&self) -> ChannelCount {
-        // Mono. Spatial audio in Bevy is stereo panning of a source, so a
-        // mono buffer is what a positioned sound wants; a stereo one would
-        // already have its own left-right balance to argue with.
-        NonZero::new(1).expect("1 is not zero")
+        // Mono for everything in the world. Spatial audio in Bevy is stereo
+        // panning of a source, so a mono buffer is what a positioned sound
+        // wants; a stereo one would already have its own left-right balance
+        // to argue with. The music is the one stereo buffer.
+        NonZero::new(self.channels.max(1)).expect("at least one channel")
     }
 
     fn sample_rate(&self) -> SampleRate {
-        NonZero::new(SAMPLE_RATE).expect("the sample rate is not zero")
+        NonZero::new(self.rate.max(1)).expect("the sample rate is not zero")
     }
 
     fn total_duration(&self) -> Option<Duration> {
         Some(Duration::from_secs_f32(
-            self.samples.len() as f32 / SAMPLE_RATE as f32,
+            self.samples.len() as f32 / (self.rate.max(1) as f32 * self.channels.max(1) as f32),
         ))
     }
 }
@@ -111,7 +145,7 @@ impl Source for SynthPlayback {
 /// Hashed from the sample index rather than drawn from an RNG, for the reason
 /// every other random thing in this project is hashed: the same build makes the
 /// same sound, so a test can assert against it and a bug reproduces.
-fn noise(index: usize, salt: u32) -> f32 {
+pub(super) fn noise(index: usize, salt: u32) -> f32 {
     unit(hash3(index as u32, salt, 0x9E37_79B9)) * 2.0 - 1.0
 }
 

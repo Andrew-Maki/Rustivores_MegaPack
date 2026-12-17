@@ -1741,10 +1741,24 @@ fn panel_ui(
                     slide(ui, &mut mix.master_volume, 0.0..=1.0, "master", "");
                     slide(ui, &mut mix.sfx_volume, 0.0..=1.0, "SFX", "");
                     slide(ui, &mut mix.music_volume, 0.0..=1.0, "music", "");
+                    slide(
+                        ui,
+                        &mut mix.music_fade_in,
+                        0.1..=10.0,
+                        "music comes up over",
+                        " s",
+                    );
+                    slide(
+                        ui,
+                        &mut mix.music_fade_out,
+                        0.1..=10.0,
+                        "and goes over",
+                        " s",
+                    );
                     ui.label(
                         "no music plays during a hunt by design — it would mask the sound \
-                         cues the whole perception mechanic rests on. The bus is here for \
-                         the lodge and the menus.",
+                         cues the whole perception mechanic rests on. The lodge's own score \
+                         plays while the hub is open, and fades as it closes.",
                     );
 
                     ui.add_space(4.0);

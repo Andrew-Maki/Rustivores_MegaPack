@@ -17,12 +17,14 @@
 //!
 //! **No music during a hunt.** Also Andrew's, and for a reason worth keeping:
 //! music masks the exact cues the perception mechanic is built on. The music
-//! bus exists, is mixed and has its toggle — it is simply silent on an island,
-//! and the lodge and menus are where it will play.
+//! bus is silent on an island; the lodge is where it plays, its own score
+//! ([`score`], 2026-12-17), coming up as the hub opens and gone before a hunt
+//! begins.
 //!
 //! Everything is synthesised at startup — see [`synth`]. No audio files, so
 //! nothing to credit and nothing to download.
 
+pub mod score;
 pub mod synth;
 
 use bevy::audio::{AddAudioSource, AudioSink, AudioSinkPlayback, SpatialListener, Volume};
@@ -51,10 +53,15 @@ pub struct AudioParams {
     pub master_muted: bool,
     pub sfx_volume: f32,
     pub sfx_muted: bool,
-    /// Silent on an island by design. The bus exists for the lodge and menus,
-    /// and so that the toggle is there from the start rather than retrofitted.
+    /// Silent on an island by design. The bus is for the lodge's score
+    /// ([`score`]), which plays while the hub is open and nowhere else.
     pub music_volume: f32,
     pub music_muted: bool,
+    /// Seconds the lodge's music takes to come up when the hub opens.
+    pub music_fade_in: f32,
+    /// Seconds it takes to go when the hub closes for a hunt. It is gone
+    /// before the island's first sound matters.
+    pub music_fade_out: f32,
 
     /// Loudest the surf gets, standing at the waterline.
     pub surf_volume: f32,
@@ -146,6 +153,8 @@ impl Default for AudioParams {
             sfx_muted: false,
             music_volume: 0.6,
             music_muted: false,
+            music_fade_in: 2.5,
+            music_fade_out: 1.5,
             surf_volume: 0.45,
             surf_distance: 220.0,
             // A gale takes most of the world's sound away, but not all: total
@@ -410,9 +419,11 @@ impl Plugin for GameAudioPlugin {
         })
         .init_resource::<Strides>()
         .init_resource::<Heard>()
+        .init_resource::<Music>()
         .add_audio_source::<Synth>()
-        .add_systems(Startup, generate_sounds)
+        .add_systems(Startup, (generate_sounds, start_composing))
         .add_systems(PostStartup, start_ambience.after(generate_sounds))
+        .add_systems(Update, play_lodge_music)
         .add_systems(
             Update,
             (
@@ -685,6 +696,113 @@ fn start_ambience(mut commands: Commands, sounds: Res<Sounds>) {
         PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
         SurfVoice,
     ));
+}
+
+/// The lodge's score being made, on a thread of its own: half a second of
+/// work at startup that the first frame should not wait for.
+#[derive(Resource)]
+struct Composing(std::sync::Mutex<Option<std::thread::JoinHandle<(Synth, score::Mixed)>>>);
+
+/// The lodge's music: the score once it is made, and how far up it is.
+#[derive(Resource, Default)]
+struct Music {
+    score: Option<Handle<Synth>>,
+    /// 0 silent to 1 full, eased in as the hub opens and out as it closes.
+    fade: f32,
+}
+
+/// Marks the lodge music's voice, to find its sink again.
+#[derive(Component)]
+struct MusicVoice;
+
+fn start_composing(mut commands: Commands) {
+    match std::thread::Builder::new()
+        .name("lodge score".into())
+        .spawn(score::lodge_score)
+    {
+        Ok(handle) => commands.insert_resource(Composing(std::sync::Mutex::new(Some(handle)))),
+        Err(err) => {
+            warn!("Audio: could not start composing the lodge score ({err}); the lodge is silent")
+        }
+    }
+}
+
+/// The lodge's music: up while the hub is open, down and gone when it
+/// closes for a hunt, and started from the top each time it opens. Never on
+/// a hunt (DESIGN.md, "No music in play"). On the music bus, so the
+/// settings page's music slider and mute are what turn it down.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the music collects its score from the thread making it, reads \
+              the hub and the mix, and drives its one voice"
+)]
+fn play_lodge_music(
+    mut commands: Commands,
+    time: Res<Time>,
+    audio: Res<AudioParams>,
+    hub: Option<Res<crate::hub::Hub>>,
+    composing: Option<Res<Composing>>,
+    mut synths: ResMut<Assets<Synth>>,
+    mut music: ResMut<Music>,
+    mut voice: Query<(Entity, Option<&mut AudioSink>), With<MusicVoice>>,
+) {
+    if let Some(composing) = composing {
+        let mut slot = composing
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if slot.as_ref().is_some_and(|it| it.is_finished()) {
+            match slot.take().map(|it| it.join()) {
+                Some(Ok((made, mixed))) => {
+                    info!(
+                        "Audio: the lodge score, {} bars at {} bpm ({:.1} s round), {} notes from {} \
+                         sounds, made on a thread of its own",
+                        score::BARS,
+                        score::BPM,
+                        made.seconds(),
+                        mixed.notes,
+                        mixed.sounds,
+                    );
+                    music.score = Some(synths.add(made));
+                }
+                _ => warn!("Audio: composing the lodge score failed; the lodge is silent"),
+            }
+            commands.remove_resource::<Composing>();
+        }
+    }
+
+    let in_the_lodge = hub.is_some_and(|hub| hub.enabled && hub.open);
+    let dt = time.delta_secs();
+    music.fade = if in_the_lodge {
+        (music.fade + dt / audio.music_fade_in.max(0.05)).min(1.0)
+    } else {
+        (music.fade - dt / audio.music_fade_out.max(0.05)).max(0.0)
+    };
+    // Squared, so the fade sounds even to the ear rather than all at the
+    // quiet end.
+    let level = audio.music() * music.fade * music.fade;
+    match voice.iter_mut().next() {
+        Some((entity, sink)) => {
+            if let Some(mut sink) = sink {
+                sink.set_volume(Volume::Linear(level));
+            }
+            if !in_the_lodge && music.fade <= 0.0 {
+                info!("Audio: the lodge music has faded out for the hunt");
+                commands.entity(entity).despawn();
+            }
+        }
+        None => {
+            if in_the_lodge && let Some(score) = music.score.clone() {
+                info!("Audio: the lodge music starts, from the top");
+                music.fade = 0.0;
+                commands.spawn((
+                    AudioPlayer(score),
+                    PlaybackSettings::LOOP.with_volume(Volume::Linear(0.0)),
+                    MusicVoice,
+                ));
+            }
+        }
+    }
 }
 
 /// Keep the spatial listener on the camera.
