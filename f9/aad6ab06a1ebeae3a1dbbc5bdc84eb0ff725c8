@@ -1,0 +1,33 @@
+RESUME_TOMORROW.md
+  s_02a6ab611bff8a::t_bc26018a77da8b 125-138
+src/creatures/behaviour.rs
+  s_02a6ab611bff8a::t_ccabda90fa354e 783-786
+  s_02a6ab611bff8a::t_f4754877c6a2d3 3477-3478,3487-3500,3511-3517
+  s_02a6ab611bff8a::t_296cf74259074c 1669-1689,3518
+  s_02a6ab611bff8a::t_f0986c2eb741bb 1632-1634
+  s_02a6ab611bff8a::t_0345ebf3576ae1 384-386
+  s_02a6ab611bff8a::t_1e52d487213c06 1813-1818
+  s_02a6ab611bff8a::t_38f41ef34eb4a2 3501-3510
+  s_02a6ab611bff8a::t_a5143446c0bf69 967
+  s_02a6ab611bff8a::t_7053f4e70b5a6b 3519
+DESIGN.md
+  s_02a6ab611bff8a::t_3e62cd77af0c82 1909-1920
+  s_02a6ab611bff8a::t_50c2901434f0de 3031-3037
+  s_02a6ab611bff8a::t_b0bf5fad16836d 663,667-668
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f9aad6ab06a1ebeae3a1dbbc5bdc84eb0ff725c8",
+  "prompts": {},
+  "sessions": {
+    "s_02a6ab611bff8a": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d7b931f20ffepHPrxGfBqx5uyO",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
