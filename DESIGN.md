@@ -628,8 +628,8 @@ parts**:
   - **Scatter:** no volcano, and always a lake. Sparse snow-capped conifers,
     more and larger boulders, short straw tufts.
   - **Look:** a grey sky, closer whiteish fog and a steel sea.
-  - **Wind:** unchanged, because its numbers are Andrew's specification.
-    Whether the glacier should be windier is his call.
+  - **Wind:** unchanged, because its numbers are Andrew's specification. He
+    kept it as it is on 2026-12-17, so the glacier is no windier.
   - **How to choose it:** `--island glacier` or the panel's biome selector.
 
 ### Detroit (Carnivores: Cityscape 2002)
@@ -1580,8 +1580,9 @@ trophy progression, M5). Counts, magazines, powers, the crossbow's 80 m and
     the steadier-aim perk. The reticle, the sights and the shot all move
     with the same sway, so what you see is still where it goes.
   - **Slow:** walking (or hurrying) is capped at **2.0 m/s**. **Holding
-    Shift to run drops the sights** and runs at full pace — my pick of the
-    two options.
+    Shift to run drops the sights** and runs at full pace. That was my pick
+    of the two options, and Andrew confirmed it on 2026-12-17, with the
+    rest of these numbers as built.
   - **Dropped by itself** when the hunter starts to run, swims, climbs a
     trunk or a ladder (a perch is fine), is stunned, flies the dev camera,
     when the hunt ends or the hub opens, and when the weapon changes.
@@ -2753,7 +2754,7 @@ floor spec with budget to spare.
     | Heavy semi-auto | 4 | 5 rounds, 2× a round, louder |
     | .600 Nitro double | 4 | 2 barrels, 6× a round, slow reload, an enormous report |
     | Crossbow | 4 | silent like the bow, 1.2× a round, 80 m, 2 s reload |
-    | Shotgun | 6 (Andrew chose it but gave no count; mine) | short range, a spread of pellets |
+    | Shotgun | 6 (Andrew chose the gun; the count was mine, and he confirmed it on 2026-12-17) | short range, a spread of pellets |
   - **Tranquiliser upgrades**, because trophy hunts are the only way to earn
     unlocks and the dart is their only weapon: a longer-range dart rifle,
     then faster-acting darts.
@@ -2932,6 +2933,33 @@ floor spec with budget to spare.
   - **No slipping on surfaces.** There is no ice footing and no frozen-lake
     surface: no environment change alters how the hunter or an animal keeps
     its feet. Surfaces still change how far footsteps carry, as built.
+  - **The questions left open since 12-11 and 12-14, answered:**
+    - **Kept as built.** He confirmed these as they are, so they are not to
+      be reopened:
+      - aim sway, and its size;
+      - running drops the sights;
+      - a reload lowers them;
+      - the 2 m/s sighted walk and the 1.3× open sights;
+      - the shotgun at 6 trophies;
+      - "slower scent spread" shortening only the distance, not the plume;
+      - switching hunters saving their half-made choices;
+      - the glacier's wind, unchanged;
+      - the starting island being generated twice.
+    - **Mouse look while walking** "looked good when tested last". This is
+      closed.
+    - **Delete removes the hunter's file** ("delete the file as well"). This
+      was built the same day (see "Named profiles").
+    - **The lodge's music** should be reminiscent of Rammstein, "songs like
+      Deutschland, Ich tu dir weh, Links 2 3 4". On sampling the records he
+      owns, his call was: "we will skip the sampling .. let's just use
+      original score you create". So it is an original score in that style,
+      synthesised in code like every other sound, with nothing of theirs in
+      it. See "Lodge music, as built".
+    - **Not answered yet:**
+      - the terrain panel's reset also resets compound siting;
+      - a decoy caller and a flare, from the 12-01 gear plan, are unbuilt;
+      - the two 12-03 derivations: a wounded animal is slower, and some
+        herbivores outrun some carnivores.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,
@@ -3058,7 +3086,8 @@ floor spec with budget to spare.
   - **The hub** shows a perks card under the hunt page: the four, the held
     ones lit, what each does, and "next: ... in N more trophies".
     `--perks-shot` photographs it for a sample hunter with five trophies.
-  - **Aim sway — a decision for Andrew to review.** There was no aim sway or
+  - **Aim sway, as built. Andrew kept it as it is on 2026-12-17**, having
+    been asked to review it. There was no aim sway or
     spread before this, so "steadier aim" had nothing to steady. Added: the
     shot's direction wanders in a slow figure of eight with the breath.
     **0.05° rested and standing** (10 cm at 100 m), up to **0.3° more** at a

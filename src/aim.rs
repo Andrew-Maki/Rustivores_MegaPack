@@ -3,8 +3,8 @@
 //!
 //! Added 2026-12-14 so the "steadier aim" perk has something to steady —
 //! before it there was no sway or spread at all: a shot left exactly along
-//! the camera's forward. Kept small, and a decision for Andrew to review
-//! (DESIGN.md, the trophy-progression entry):
+//! the camera's forward. Kept small; Andrew reviewed it and kept it as built
+//! on 2026-12-17 (DESIGN.md, the trophy-progression entry):
 //!
 //! * **Rested and standing, barely anything** — 0.05°, a tenth of a metre at
 //!   100 m. A hunter who stalks in and settles is not robbed of the shot.

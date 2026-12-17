@@ -90,39 +90,34 @@ footing and no frozen-lake surface, and no environment change of that
 kind. This is recorded in DESIGN.md's 12-17 calls, and the glacier plan and
 M7 now say so.
 
-**Still open from before, and put to Andrew on 12-17.** An earlier draft of
-this note said only the trophy-room bite was open. That was wrong. A sweep
-of both files found questions from 12-11 and 12-14 that were never
-answered, most of them never even put to him. Record his answers here and
-in DESIGN.md when they come:
-- **Aim sway:** keep it, and at its size (DESIGN.md, "Aim sway — a
-  decision for Andrew to review")?
-- **Sights:**
-  - Running drops them (my pick). The alternative was that Shift does
-    nothing while they are up.
-  - A reload lowers them.
-  - The sighted walk is 2 m/s.
-  - Open sights zoom 1.3×.
-- **Shotgun at 6 trophies:** Andrew picked the shotgun, but the count is
-  mine.
-- **The scent perk:** "slower scent spread" shortens the downwind
-  distance only. Should it narrow the plume too?
-- **Hunters:**
-  - Delete renames the file `.ron.deleted` rather than removing it.
-  - A switch saves the half-made hub choices.
-- **Glacier wind:** should it be windier, or does "glacier climate has no
-  effect on play" (12-15) cover it?
-- **Mouse look while walking** on his other machine (touchpad palm
-  rejection, `AAPThreshold`): did it check out?
-- **Minor:**
-  - The hub's music slider has no music.
-  - The startup island is built twice.
-  - The terrain panel's reset also resets compound siting.
-- **Old:**
-  - A decoy caller and a flare are in the 12-01 gear plan and are not
-    built.
-  - Two 12-03 derivations were flagged as mine: wounded animals move
-    slower, and some herbivores outrun some carnivores.
+**The questions still open from before were put to Andrew on 12-17, and he
+answered the first twelve.** An earlier draft of this note said only the
+trophy-room bite was open. That was wrong: a sweep of both files found
+questions from 12-11 and 12-14 that were never answered. His answers are in
+DESIGN.md's 12-17 calls.
+- **Kept as built**, not to be reopened:
+  - aim sway, and its size;
+  - running drops the sights;
+  - a reload lowers them;
+  - the 2 m/s sighted walk and the 1.3× open sights;
+  - the shotgun at 6 trophies;
+  - the scent perk shortening only the distance;
+  - switching hunters saving their half-made choices;
+  - the glacier's wind, unchanged;
+  - the startup island being built twice.
+- **Mouse look while walking:** "looked good when tested last". Closed.
+- **Delete removes the hunter's file.** Built (`31ad1bc`). The prompt asks
+  "... for good?".
+- **Lodge music:** "reminiscent of Rammstein songs like Deutschland, Ich tu
+  dir weh, Links 2 3 4". He first allowed sampling his own records, then
+  decided: "we will skip the sampling .. let's just use original score you
+  create". So it is an original score, synthesised in code, with nothing of
+  theirs in it. Being built.
+- **Not answered yet:**
+  - the terrain panel's reset also resets compound siting;
+  - the decoy caller and the flare (12-01 gear plan, unbuilt);
+  - the two 12-03 derivations: a wounded animal is slower, and some
+    herbivores outrun some carnivores.
 
 Deferred, not questions: the trophy-room bite (`trophy-3.png`) and the
 full test run are for Friday.
