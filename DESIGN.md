@@ -85,8 +85,9 @@ hazard loose in a city rather than as game animals.
 
 ### 1–2. The islands (Carnivores / Carnivores 2 era)
 
-Two large islands of temperate and tropical Mesozoic terrain, each with
-**two walled compounds**. Compounds are nominally safe: ammunition, a
+Two large islands of Mesozoic terrain, each with **two walled compounds**:
+the tropical one, and **arid badlands** with one or two oases (Andrew,
+2026-12-17; see M7 in the roadmap). Compounds are nominally safe: ammunition, a
 re-outfit bench, and an extraction pad. But the gate seals imperfectly, and a
 raptor that gets inside will hunt you through the compound until you reach
 geometry it cannot follow you onto — a roof, a catwalk, a pipe gap too narrow
@@ -3035,6 +3036,13 @@ floor spec with budget to spare.
       - **A wounded animal moves at half speed**, and one strong enough may
         still outrun a carnivore. Built; see "Two derivations" under
         predation.
+  - **M7 shaped, the same evening.**
+    - **The second dinosaur island is arid badlands:** red-rock canyons and
+      mesas, dry river beds, sparse scrub and cycads, hard bright light.
+    - **Oases:** "add patches of flora/fauna around an oasis maybe one or
+      two per map. about 50-100 hectares in size each".
+    - **It is picked in the hub**, a third choice on the island row.
+    - **The glacier is done as built.** No Ice Age rules are left to build.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,
@@ -3228,19 +3236,25 @@ floor spec with budget to spare.
   Chasmosaurus, and flyers over every island: Pteranodon and Dimorphodon
   over the dinosaur islands, ravens and golden eagles over the glacier.
   Built 2026-12-17; see "Ambient life, as built" under Species.
-- **M7 — Second island & glacier.** A second dinosaur island with the same
-  dinosaurs and a new landscape (Andrew, 2026-12-17), and the Ice Age rules.
-  Two things are excluded:
-  - climate rules: no cold and no whiteout (Andrew, 2026-12-15);
-  - slipping on surfaces: no ice footing and no frozen-lake surface
-    (Andrew, 2026-12-17).
+- **M7 — The second dinosaur island: badlands.** The same dinosaurs and
+  pterosaurs as the first, with a new landscape (Andrew, 2026-12-17). The
+  **glacier is done as built**: with cold, whiteout and slipping all cut,
+  no Ice Age rules are left to build. His calls, 2026-12-17:
+  - **Arid badlands:** red-rock canyons and mesas, dry river beds, sparse
+    scrub and cycads, and hard, bright light.
+  - **"Patches of flora/fauna around an oasis, maybe one or two per map,
+    about 50-100 hectares in size each"** (0.5 to 1 km²): green ground and
+    dense plants round water, and the animals drawn to them.
+  - **Picked in the hub**, as a third choice on the island row beside
+    tropical and glacier.
 - **M8 — Detroit.** City generator and Siege mode.
 
 The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
 `F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
 Tuning animal behaviour without it would have meant a rebuild per guess.
 
-Current milestone: **Ambient life**, built 2026-12-17; M7 is next. M6
+Current milestone: **M7, the badlands island**, from 2026-12-17. Ambient
+life was built that day. M6
 (Objectives) was the milestone from 2026-12-14, and all three objectives
 (cull, photograph, recovery) were built by 2026-12-16. M4 (the compound) and
 M5 (the hub: armoury, quarry pick, the saved trophy room, named hunters,

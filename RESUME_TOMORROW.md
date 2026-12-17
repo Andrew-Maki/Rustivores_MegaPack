@@ -137,6 +137,17 @@ DESIGN.md's 12-17 calls.
 
 Nothing is waiting on Andrew now except how the lodge music sounds.
 
+**Next: M7, the badlands island** (Andrew, 2026-12-17, and DESIGN.md's
+roadmap):
+- **The landscape:** the same dinosaurs and pterosaurs as the tropical
+  island, on arid badlands: red-rock canyons and mesas, dry river beds,
+  sparse scrub and cycads, and hard bright light.
+- **Oases:** one or two per map, "about 50-100 hectares in size each",
+  with dense green plants round water and the animals drawn to them.
+- **The hub:** it is picked there, as a third choice on the island row.
+- **The glacier is done as built.** No Ice Age rules are left.
+- Pushed through `f9aad6a`. The M7 notes are committed locally.
+
 Deferred, not questions: the trophy-room bite (`trophy-3.png`) and the
 full test run are for Friday.
 
