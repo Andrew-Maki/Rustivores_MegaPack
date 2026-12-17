@@ -381,9 +381,9 @@ pub struct Behaviour {
     ///
     /// DESIGN.md: any wounded creature attacks, herbivores included, and it
     /// "calms down after about a minute, exhausted". So this is both the fury
-    /// timer and the thing that makes an animal catchable — a wounded animal
-    /// moves slower and is the second of Andrew's two routes to a kill, the
-    /// one that does not need an ambush.
+    /// timer and what slows it to half speed, which is the second of
+    /// Andrew's routes to a kill: it cannot get away, unless it is fast
+    /// enough that half is still more than the predator has.
     pub wounded_for: f32,
     /// The carcass this animal is working through, if it has one.
     ///
@@ -780,10 +780,10 @@ pub struct BehaviourParams {
     /// How long a wounded animal stays furious, in seconds. DESIGN.md: about a
     /// minute, then exhausted.
     pub wounded_seconds: f32,
-    /// What fraction of its speed a wounded animal keeps.
-    ///
-    /// This is "unable to get away", as a number. A derivation rather than
-    /// Andrew's instruction, flagged as such in DESIGN.md.
+    /// What fraction of its speed a wounded animal keeps: half. Andrew,
+    /// 2026-12-17: "wounded animals move at half speed and if they are
+    /// strong enough, may still outrun the carnivores". So a wounded animal
+    /// is taken only by a predator faster than what it has left ([`takes`]).
     pub wounded_speed: f32,
     /// What fraction of its speed an animal keeps out of its depth.
     ///
@@ -964,7 +964,7 @@ impl Default for BehaviourParams {
             feed_seconds: 25.0,
             carcass_meals: 5,
             wounded_seconds: 60.0,
-            wounded_speed: 0.55,
+            wounded_speed: 0.5,
             swim_speed: 0.35,
             // Four times the Allosaurus's 3.2 m reach, so the warning comes
             // from far enough out to be worth something.
@@ -1629,7 +1629,9 @@ pub fn strike_the_hunter(
 /// if they are different species." So three routes to a kill, none automatic:
 ///
 /// 1. **Ambush** — the quarry was head-down and never saw it coming.
-/// 2. **The wounded** — it saw, but could not get away.
+/// 2. **The wounded** — it saw, but at half speed could not get away. A
+///    strong enough animal still can (Andrew, 2026-12-17), so this is the
+///    third route at half the quarry's speed: see [`takes`].
 /// 3. **Run down** — it saw and ran, and the hunter is simply faster.
 ///
 /// The third is the newest and it is the one that makes the roster's charge
@@ -1664,6 +1666,27 @@ pub fn strike_the_hunter(
 /// weapons yet. DESIGN.md already specifies gunfire pulling predators 30 m
 /// closer from 300 m away, so when weapons land this gets that for free and
 /// the fights will cluster where the player has been shooting.
+/// How fast an animal can run now: its charge, or half of it wounded
+/// ([`BehaviourParams::wounded_speed`]).
+pub fn top_speed(charge: f32, wounded: bool, params: &BehaviourParams) -> f32 {
+    if wounded {
+        charge * params.wounded_speed.clamp(0.0, 1.0)
+    } else {
+        charge
+    }
+}
+
+/// Whether a predator that has reached its quarry takes it: if it caught it
+/// unaware, or if it is faster than the quarry can run now. The wounded
+/// route is the run-down route at half speed, not a route of its own.
+/// Andrew, 2026-12-17: "wounded animals move at half speed and if they are
+/// strong enough, may still outrun the carnivores". Hurt, a fast animal can
+/// still get away from a slow or a hurt predator, and a hurt predator is
+/// slower too.
+pub fn takes(ambushed: bool, hunter_speed: f32, quarry_speed: f32) -> bool {
+    ambushed || hunter_speed > quarry_speed
+}
+
 pub fn hunt_the_herd(
     params: Res<BehaviourParams>,
     mut commands: Commands,
@@ -1787,10 +1810,12 @@ pub fn hunt_the_herd(
 
             // **Predation**, and it still needs one of the three routes.
             let was_ambushed = quarry.caught_napping || ambushed.contains(&quarry.entity);
-            // "Run down if seen": it saw, it ran, and the hunter is faster.
-            // An alert animal that is also quicker is not caught at all.
-            let run_down = hunter.charge > quarry.charge;
-            if !(was_ambushed || quarry.wounded || run_down) {
+            // "Run down if seen": it saw, it ran, and the hunter is faster
+            // than it can run now, which wounded is half its speed. An alert
+            // animal that is quicker, hurt or not, is not caught at all.
+            let hunter_speed = top_speed(hunter.charge, hunter.wounded, &params);
+            let quarry_speed = top_speed(quarry.charge, quarry.wounded, &params);
+            if !takes(was_ambushed, hunter_speed, quarry_speed) {
                 continue;
             }
 
@@ -3449,13 +3474,47 @@ mod tests {
         animal.act = Act::Feed;
         assert!(animal.unaware(), "and so is a feeding one");
 
-        // Running, but hurt: the second route, which needs no ambush.
+        // Running, but hurt: the second route, which needs no ambush, for
+        // anything faster than what it has left.
         animal.act = Act::Flee;
         animal.wounded_for = params.wounded_seconds;
         assert!(
             !animal.unaware() && animal.wounded(),
             "wounded and running is still takeable",
         );
+    }
+
+    /// **Wounded, half speed, and a strong enough animal still gets away.**
+    /// Andrew, 2026-12-17: "wounded animals move at half speed and if they
+    /// are strong enough, may still outrun the carnivores". The numbers are
+    /// the roster's.
+    #[test]
+    fn a_wounded_animal_runs_at_half_speed_and_may_still_get_away() {
+        let params = BehaviourParams::default();
+        assert_eq!(params.wounded_speed, 0.5, "half speed, as Andrew gave it");
+        let allosaurus = 9.5;
+        let (stegosaurus, triceratops, gallimimus) = (7.5, 9.8, 14.0);
+        let now = |charge, wounded| top_speed(charge, wounded, &params);
+        assert_eq!(now(gallimimus, true), 7.0);
+
+        // Unhurt: the fast escape, the slow are run down.
+        assert!(!takes(
+            false,
+            now(allosaurus, false),
+            now(triceratops, false)
+        ));
+        assert!(takes(
+            false,
+            now(allosaurus, false),
+            now(stegosaurus, false)
+        ));
+        // Wounded, the Triceratops is run down by what it outran.
+        assert!(takes(false, now(allosaurus, false), now(triceratops, true)));
+        // But a hurt Allosaurus is slower too, and a hurt Gallimimus, strong
+        // enough, still outruns it.
+        assert!(!takes(false, now(allosaurus, true), now(gallimimus, true)));
+        // Caught unaware, speed does not come into it.
+        assert!(takes(true, now(allosaurus, true), now(gallimimus, false)));
     }
 
     /// A wounded animal attacks whatever it is, which is DESIGN.md's rule in

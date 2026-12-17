@@ -660,11 +660,12 @@ interesting one, because it interacts with our perception model in both
 directions.
 
 Gear is about information and survival: binoculars and rangefinder, a motion
-tracker, scent masking, a decoy caller, a thermal scope, a flare, and a
+tracker, scent masking, a thermal scope, and a
 **corner minimap** showing your position, terrain, compound locations, and
 detected animal contacts — contact fidelity depends on which detection gear
 you brought, so the map is a reward for a loadout choice rather than free
-omniscience.
+omniscience. (A decoy caller and a flare were on this list until Andrew
+de-scoped both on 2026-12-17.)
 
 ---
 
@@ -1905,6 +1906,18 @@ has to work mechanically; and that **some herbivores are faster than some
 carnivores** is what makes the first route a real contest rather than a
 formality.
 
+**Andrew confirmed both on 2026-12-17, with a number:** "wounded animals move
+at half speed and if they are strong enough, may still outrun the
+carnivores". So `wounded_speed` is 0.5 (it was 0.55), and the wounded route
+is no longer automatic.
+- **How a kill is judged now.** A wounded quarry is taken only by a predator
+  faster than its half speed (`behaviour::takes`, `top_speed`). A predator's
+  own wound halves it too.
+- **Examples:**
+  - a hurt Triceratops, at 4.9 m/s, is run down by the Allosaurus it
+    outran unhurt;
+  - a hurt Gallimimus, at 7.0, still outruns a hurt Allosaurus, at 4.75.
+
 #### Feeding, and what a carcass is
 
 Andrew, 2026-12-03: "Herbivores do stop and eat on a regular basis. A carnivore
@@ -3015,11 +3028,13 @@ floor spec with budget to spare.
       original score you create". So it is an original score in that style,
       synthesised in code like every other sound, with nothing of theirs in
       it. See "Lodge music, as built".
-    - **Not answered yet:**
-      - the terrain panel's reset also resets compound siting;
-      - a decoy caller and a flare, from the 12-01 gear plan, are unbuilt;
-      - the two 12-03 derivations: a wounded animal is slower, and some
-        herbivores outrun some carnivores.
+    - **The last three, answered the same evening:**
+      - **The terrain panel's reset** stays as it is, whether or not it
+        resets compound siting.
+      - **The decoy caller and the flare are de-scoped.**
+      - **A wounded animal moves at half speed**, and one strong enough may
+        still outrun a carnivore. Built; see "Two derivations" under
+        predation.
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,

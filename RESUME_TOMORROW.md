@@ -122,11 +122,20 @@ DESIGN.md's 12-17 calls.
     out for the hunt and starting again.
   - **Not yet heard by anyone.** The first thing to ask him is how it
     sounds.
-- **Not answered yet:**
-  - the terrain panel's reset also resets compound siting;
-  - the decoy caller and the flare (12-01 gear plan, unbuilt);
-  - the two 12-03 derivations: a wounded animal is slower, and some
-    herbivores outrun some carnivores.
+- **The last three, answered the same evening:**
+  - The terrain panel's reset stays as it is.
+  - The decoy caller and the flare are de-scoped.
+  - **A wounded animal moves at half speed**, "and if they are strong
+    enough, may still outrun the carnivores". Built:
+    - `wounded_speed` 0.55 → 0.5;
+    - `behaviour::takes` and `top_speed`: a wounded quarry is taken only by
+      a predator faster than its half speed, and a hurt predator is halved
+      too;
+    - tested by the new `a_wounded_animal_runs_at_half_speed_and_may_still_get_away`,
+      the 27 behaviour tests, and `--predation-test`, `--behaviour-test` and
+      `--attack-test`, all exiting 0.
+
+Nothing is waiting on Andrew now except how the lodge music sounds.
 
 Deferred, not questions: the trophy-room bite (`trophy-3.png`) and the
 full test run are for Friday.
