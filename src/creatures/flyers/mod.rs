@@ -157,7 +157,8 @@ pub struct FlyerBody {
 #[derive(Clone, Debug, PartialEq)]
 pub struct FlyerSpecies {
     pub name: String,
-    /// The kind of island it flies over.
+    /// The kind of island it flies over. A pterosaur's `Tropical` means both
+    /// dinosaur islands ([`flies_over`]).
     pub island: Biome,
     pub body: FlyerBody,
     /// How many flocks an island has.
@@ -564,6 +565,13 @@ pub struct FlyerCalled {
     pub distance: f32,
 }
 
+/// Whether a kind whose island is `home` flies over an island of `biome`:
+/// its own, and for the pterosaurs either dinosaur island, as the dinosaurs
+/// under them are the same on both (Andrew, 2026-12-17).
+pub fn flies_over(home: Biome, biome: Biome) -> bool {
+    home == biome || (home.is_mesozoic() && biome.is_mesozoic())
+}
+
 /// Keeping the flocks, steering them, flying them and beating their wings,
 /// as a set.
 #[derive(SystemSet, Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -612,7 +620,8 @@ mod tests {
         assert_eq!(names.len(), all.len(), "two flyers share a name");
         for biome in Biome::ALL {
             assert!(
-                all.iter().any(|it| it.island == biome && it.flocks > 0),
+                all.iter()
+                    .any(|it| flies_over(it.island, biome) && it.flocks > 0),
                 "nothing flies over the {} island",
                 biome.name()
             );
@@ -621,7 +630,9 @@ mod tests {
             let name = &flyer.name;
             let body = &flyer.body;
             match flyer.island {
-                Biome::Tropical => assert_eq!(body.wing, Wing::Membrane, "{name}"),
+                Biome::Tropical | Biome::Badlands => {
+                    assert_eq!(body.wing, Wing::Membrane, "{name}")
+                }
                 Biome::Glacier => {
                     assert!(matches!(body.wing, Wing::Feathered { .. }), "{name}")
                 }

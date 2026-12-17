@@ -177,6 +177,26 @@ impl BiomeLook {
         }
     }
 
+    /// The badlands: hard, bright light (Andrew, 2026-12-17). A strong sun
+    /// against a low share of sky light, so shadows fall dark and sharp off
+    /// every mesa; a deep blue zenith; a warm dust haze, and clearer air
+    /// than the tropics, so the canyons read a long way off. The sea, and
+    /// so the oases' ponds, a little greener.
+    pub fn badlands() -> Self {
+        Self {
+            sun_illuminance: 30_000.0,
+            ambient_brightness: 4_500.0,
+            ambient_color: [0.82, 0.78, 0.80],
+            zenith_color: [0.14, 0.34, 0.78],
+            sky_gradient: 0.65,
+            fog_color: [0.84, 0.76, 0.66],
+            sun_glow_color: [1.0, 0.88, 0.68],
+            sun_glow: 0.55,
+            fog_scale: 1.25,
+            sea_color: [0.07, 0.30, 0.36, 0.86],
+        }
+    }
+
     /// Copy this look into the sky, rescaling the fog from `from`'s share of
     /// the preset to this one's. Everything else in `SkyParams` — the sun's
     /// position, shadows — belongs to the player and the presets and is left
@@ -204,6 +224,7 @@ impl BiomeLook {
 pub struct BiomeLooks {
     pub tropical: BiomeLook,
     pub glacier: BiomeLook,
+    pub badlands: BiomeLook,
 }
 
 impl Default for BiomeLooks {
@@ -211,6 +232,7 @@ impl Default for BiomeLooks {
         Self {
             tropical: BiomeLook::default(),
             glacier: BiomeLook::glacier(),
+            badlands: BiomeLook::badlands(),
         }
     }
 }
@@ -220,6 +242,7 @@ impl BiomeLooks {
         match biome {
             Biome::Tropical => &self.tropical,
             Biome::Glacier => &self.glacier,
+            Biome::Badlands => &self.badlands,
         }
     }
 }

@@ -235,16 +235,25 @@ fn build_world(
 
     info!(
         "Island built in {:.2?}: {chunks} chunks, {} palms, {} conifers, {} ferns, \
-         {} boulders, {}{}",
+         {} cycads, {} scrub, {} boulders, {}{}",
         rebuild.last_build,
         scatter.palms,
         scatter.conifers,
         scatter.ferns,
+        scatter.cycads,
+        scatter.scrub,
         scatter.boulders,
         if rebuild.stats.has_volcano {
             "volcano".to_string()
         } else if let Some(lake) = field.lake() {
             format!("lake {:.0} m across", lake.radius * 2.0)
+        } else if !field.oases().is_empty() {
+            let sizes: Vec<String> = field
+                .oases()
+                .iter()
+                .map(|it| format!("{:.0} ha", it.hectares()))
+                .collect();
+            format!("{} oases of {}", field.oases().len(), sizes.join(" and "))
         } else {
             "no landmark".to_string()
         },

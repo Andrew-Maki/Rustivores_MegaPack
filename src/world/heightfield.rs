@@ -91,6 +91,9 @@ pub struct TerrainParams {
     /// How the glacier island classifies its ground. Read only when `biome`
     /// is [`Biome::Glacier`].
     pub glacier: GlacierParams,
+    /// The badlands' mesas, canyons and oases. Read only when `biome` is
+    /// [`Biome::Badlands`].
+    pub badlands: BadlandsParams,
     /// Where the walled compounds go and how much ground each one flattens.
     /// Structural like the volcano: the pads are cut into this grid. The
     /// walls themselves are not terrain, and live in
@@ -145,15 +148,23 @@ pub enum Biome {
     /// The Ice Age island: a low snow line, open tundra, shingle shores,
     /// sparse snowy conifers, and never a volcano.
     Glacier,
+    /// The second dinosaur island (Andrew, 2026-12-17): arid badlands.
+    /// Red-rock mesas and canyons, dry river beds, sparse scrub and cycads,
+    /// and one or two green oases round water. The same dinosaurs and
+    /// pterosaurs as the tropical island; never a volcano, since the oases
+    /// are its landmark.
+    Badlands,
 }
 
 impl Biome {
-    pub const ALL: [Biome; 2] = [Biome::Tropical, Biome::Glacier];
+    /// In the hub's order: the two dinosaur islands, then the glacier.
+    pub const ALL: [Biome; 3] = [Biome::Tropical, Biome::Badlands, Biome::Glacier];
 
     pub fn name(self) -> &'static str {
         match self {
             Biome::Tropical => "tropical",
             Biome::Glacier => "glacier",
+            Biome::Badlands => "badlands",
         }
     }
 
@@ -164,9 +175,17 @@ impl Biome {
     }
 
     /// Whether this kind of island can roll a volcano at all. A glacier never
-    /// does — it gets the lake instead, so it still has a landmark.
+    /// does — it gets the lake instead, so it still has a landmark — and the
+    /// badlands have their oases.
     pub fn has_volcanoes(self) -> bool {
         matches!(self, Biome::Tropical)
+    }
+
+    /// One of the dinosaur islands: the tropical one and the badlands, which
+    /// roll from one pool of species (Andrew, 2026-12-17: "same dinosaurs,
+    /// new landscape") and have the pterosaurs overhead.
+    pub fn is_mesozoic(self) -> bool {
+        matches!(self, Biome::Tropical | Biome::Badlands)
     }
 }
 
@@ -207,6 +226,104 @@ impl Default for GlacierParams {
             rock_steepness: 0.46,
             snowfield_cover: 0.10,
         }
+    }
+}
+
+/// The badlands island's shape and ground (Andrew, 2026-12-17: "red-rock
+/// canyons and mesas, dry river beds, sparse scrub and cycads", and oases,
+/// "one or two per map. about 50-100 hectares in size each").
+///
+/// The badlands start from the same hills as every island. Those are pressed
+/// down into a desert floor, and flat-topped tablelands rise out of it on
+/// sheer red walls: mesas, with buttes standing on some of them, and here and
+/// there a ramp up instead of a cliff. A network of canyons cuts through the
+/// tablelands to the floor, and the dry beds run along them and on across
+/// the flats. The oases are calm: rolling ground, a hollow and a pond, no
+/// walls and no canyons.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BadlandsParams {
+    /// How much of the hills' relief the desert floor keeps, 0 to 1.
+    pub floor_relief: f32,
+    /// Share of the island under tablelands.
+    pub mesa_cover: f32,
+    /// How high a mesa stands over the floor, metres.
+    pub mesa_height: f32,
+    /// How high a butte stands on top of its mesa, metres.
+    pub butte_height: f32,
+    /// How much less of the island the buttes cover than the mesas, in the
+    /// cover noise's units: larger is fewer.
+    pub butte_gap: f32,
+    /// Share of the tablelands' edges that are ramps rather than walls.
+    pub ramp_share: f32,
+    /// How wide a canyon is through the tablelands, metres.
+    pub canyon_width: f32,
+    /// Roughly how wide a dry bed is, metres.
+    pub wash_width: f32,
+    /// How far apart the river network's courses run, metres.
+    pub river_spacing: f32,
+    /// Steepness past which the ground is bare red rock. Below the
+    /// tropical island's cliffs: this is a country of exposed rock, and
+    /// still above what an animal walks on.
+    pub rock_steepness: f32,
+    /// How many oases an island has, fewest to most, rolled per seed.
+    pub oases: [u32; 2],
+    /// How big each is, hectares of green, smallest to largest.
+    pub oasis_hectares: [f32; 2],
+    /// Radius of the pond's basin in the middle of an oasis, metres. The
+    /// water is the part of it dug below sea level.
+    pub pond_radius: f32,
+    /// Depth of the pond's middle below sea level, metres.
+    pub pond_depth: f32,
+    /// How far an oasis's middle sinks into a hollow, metres.
+    pub oasis_hollow: f32,
+    /// Share of the herds that make their territory at an oasis, where the
+    /// island's life gathers ("patches of flora/fauna around an oasis").
+    pub oasis_herds: f32,
+    /// Share of the predators that keep their territory at one, waiting at
+    /// the water.
+    pub oasis_predators: f32,
+}
+
+impl Default for BadlandsParams {
+    fn default() -> Self {
+        Self {
+            floor_relief: 0.35,
+            mesa_cover: 0.42,
+            mesa_height: 45.0,
+            butte_height: 30.0,
+            butte_gap: 0.10,
+            ramp_share: 0.25,
+            canyon_width: 55.0,
+            wash_width: 20.0,
+            river_spacing: 900.0,
+            rock_steepness: 0.30,
+            oases: [1, 2],
+            oasis_hectares: [50.0, 100.0],
+            pond_radius: 200.0,
+            pond_depth: 6.0,
+            oasis_hollow: 10.0,
+            oasis_herds: 0.65,
+            oasis_predators: 0.30,
+        }
+    }
+}
+
+/// An oasis on the badlands: green ground round a pond, where the island's
+/// life gathers.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Oasis {
+    pub center: Vec2,
+    /// Radius of the green, metres, before its ragged edge.
+    pub radius: f32,
+    /// Radius of the pond's basin, metres. The water is the middle of it.
+    pub pond: f32,
+}
+
+impl Oasis {
+    /// Its size, as Andrew gave it: hectares of green.
+    pub fn hectares(&self) -> f32 {
+        std::f32::consts::PI * self.radius * self.radius / 10_000.0
     }
 }
 
@@ -353,6 +470,7 @@ impl Default for TerrainParams {
             lake: LakeParams::default(),
             biome: Biome::Tropical,
             glacier: GlacierParams::default(),
+            badlands: BadlandsParams::default(),
             compounds: super::compound::CompoundSiting::default(),
         }
     }
@@ -376,6 +494,13 @@ pub enum Surface {
     /// under patchy frost. What Grass and Forest are on the tropical island —
     /// the ground animals live on — and never produced there.
     Tundra,
+    /// The badlands' cliffs and steep ground: banded red sandstone.
+    Redrock,
+    /// The badlands' open ground, where its animals live: sun-baked clay and
+    /// grit, cracked, ochre.
+    Hardpan,
+    /// A dry river bed through the badlands: pale sand, gravel and cobbles.
+    Wash,
 }
 
 /// How the island's outline is formed.
@@ -416,6 +541,11 @@ pub struct Heightfield {
     snow_line: f32,
     volcano: Option<VolcanoSite>,
     lake: Option<LakeSite>,
+    /// The badlands' oases. Empty on any other island.
+    oases: Vec<Oasis>,
+    /// How much of a dry river bed each grid point is, 0 to 1, on the
+    /// badlands. Empty on any other island.
+    wash: Vec<f32>,
     /// Ground levelled for the compounds. Empty out of [`Heightfield::generate`];
     /// cut afterwards by [`super::compound::cut_compounds`], which has to see
     /// the lava flow before it can choose where they go.
@@ -438,6 +568,8 @@ impl Default for Heightfield {
             snow_line: SEA_LEVEL,
             volcano: None,
             lake: None,
+            oases: Vec::new(),
+            wash: Vec::new(),
             pads: Vec::new(),
         }
     }
@@ -527,18 +659,30 @@ impl Heightfield {
             snow_line: SEA_LEVEL,
             volcano: None,
             lake: None,
+            oases: Vec::new(),
+            wash: Vec::new(),
             pads: Vec::new(),
         };
+
+        // The badlands are cut from the same hills: their oases sited on the
+        // hills as they are, then mesas and canyons cut round them, then the
+        // ponds dug. Every other island's ground is left exactly as it was.
+        if params.biome == Biome::Badlands {
+            field.oases = field.find_oases(&params.badlands, params.seed);
+            field.shape_badlands(params);
+            field.dig_ponds(&params.badlands);
+        }
 
         // One landmark per island, and never both: a volcano is the better
         // feature, so the lake is what the other islands get instead of
         // nothing. The volcano can still fail to find a site it fits on, in
         // which case the island falls back to a lake rather than ending up
-        // featureless. A glacier never rolls one at all.
+        // featureless. A glacier never rolls one at all, and the badlands'
+        // landmark is their oases.
         if params.biome.has_volcanoes() && params.volcano.rolled_for(params.seed) {
             field.volcano = field.raise_volcano(&params.volcano, params.seed);
         }
-        if field.volcano.is_none() {
+        if field.volcano.is_none() && field.oases.is_empty() {
             field.lake = field.sink_lake(&params.lake, params.seed);
         }
 
@@ -1014,6 +1158,201 @@ impl Heightfield {
         best.map(|(_, center)| center)
     }
 
+    /// Where the badlands' oases go: one or two, each its own size of 50 to
+    /// 100 hectares, sited on the hills before the mesas are cut. Each wants
+    /// low ground in a hollow, as much of its green on land as can be, and a
+    /// pond whose shore is dry ground all round (a pond, not a cove), and
+    /// keeps clear of the others. Scored, as the lake's site is, so a seed
+    /// always finds the best it has.
+    fn find_oases(&self, params: &BadlandsParams, seed: u32) -> Vec<Oasis> {
+        use std::f32::consts::{PI, TAU};
+        let [few, many] = params.oases;
+        let many = many.max(few);
+        let span = (many - few + 1) as f32;
+        let count = few + ((unit(hash3(seed, 0, 0x0A51_0001)) * span) as u32).min(many - few);
+        let ring = |center: Vec2, radius: f32, samples: usize| -> Vec<f32> {
+            (0..samples)
+                .map(|s| center + Vec2::from_angle(s as f32 / samples as f32 * TAU) * radius)
+                .map(|at| self.height_at(at.x, at.y))
+                .collect()
+        };
+        let mut oases: Vec<Oasis> = Vec::new();
+        for k in 0..count {
+            let [small, large] = params.oasis_hectares;
+            let hectares = small + (large - small).max(0.0) * unit(hash3(seed, k, 0x0A51_0002));
+            let radius = (hectares.max(1.0) * 10_000.0 / PI).sqrt();
+            let mut best: Option<(f32, Vec2)> = None;
+            for attempt in 0..384u32 {
+                let salt = attempt * 7 + k;
+                let angle = unit(hash3(seed, salt, 0x0A51_0003)) * TAU;
+                let distance = unit(hash3(seed, salt, 0x0A51_0004)).sqrt() * WORLD_SIZE * 0.32;
+                let center = Vec2::from_angle(angle) * distance;
+                let middle = self.height_at(center.x, center.y);
+                if !(8.0..90.0).contains(&middle)
+                    || oases
+                        .iter()
+                        .any(|it| it.center.distance(center) < it.radius + radius + 120.0)
+                    || ring(center, params.pond_radius * 1.1, 12)
+                        .iter()
+                        .any(|h| *h < 6.0)
+                {
+                    continue;
+                }
+                let rim = ring(center, radius * 0.85, 16);
+                let land = rim.iter().filter(|h| **h > 2.0).count() as f32 / rim.len() as f32;
+                let mean = rim.iter().sum::<f32>() / rim.len() as f32;
+                let high = rim.iter().copied().fold(f32::MIN, f32::max);
+                let low = rim.iter().copied().fold(f32::MAX, f32::min);
+                let score = land * 60.0 + (mean - middle).clamp(-20.0, 30.0) - (high - low) * 0.25;
+                if best.is_none_or(|(b, _)| score > b) {
+                    best = Some((score, center));
+                }
+            }
+            if let Some((_, center)) = best {
+                oases.push(Oasis {
+                    center,
+                    radius,
+                    pond: params.pond_radius,
+                });
+            }
+        }
+        oases
+    }
+
+    /// Cut the badlands. The hills are pressed down into a desert floor, and
+    /// tablelands rise from it where the cover noise says: a mesa on a sheer
+    /// red wall, a butte standing on the highest of them, and where the ramp
+    /// noise says, a slope up instead of a wall, so the tops are not all
+    /// islands. A network of canyons cuts through the tablelands to the
+    /// floor, and a shallow dry bed runs down the middle of each and on
+    /// across the flats. Calm in the oases. Records how much of a bed each
+    /// grid point is, for the classification.
+    fn shape_badlands(&mut self, params: &TerrainParams) {
+        let badlands = &params.badlands;
+        let cover = Fbm::<Perlin>::new(params.seed.wrapping_add(0xBAD1))
+            .set_octaves(3)
+            .set_frequency(1.0 / 650.0)
+            .set_persistence(0.45);
+        let ramps = Fbm::<Perlin>::new(params.seed.wrapping_add(0xBAD3))
+            .set_octaves(2)
+            .set_frequency(1.0 / 400.0);
+        let spacing = badlands.river_spacing.max(50.0);
+        let river = Fbm::<Perlin>::new(params.seed.wrapping_add(0xBAD2))
+            .set_octaves(2)
+            .set_frequency(1.0 / spacing as f64)
+            .set_persistence(0.35);
+        // Widths in the river noise's own units: it changes about one unit
+        // across a course's spacing.
+        let wash = badlands.wash_width / spacing;
+        let canyon = badlands.canyon_width / spacing;
+        let mesa_edge = 1.0 - badlands.mesa_cover;
+        let butte_edge = mesa_edge + badlands.butte_gap;
+        self.wash = vec![0.0; GRID_VERTS * GRID_VERTS];
+        for j in 0..GRID_VERTS {
+            for i in 0..GRID_VERTS {
+                let index = j * GRID_VERTS + i;
+                let h = self.heights[index];
+                if h <= SEA_LEVEL {
+                    continue;
+                }
+                let x = WORLD_MIN + i as f32 * GRID_SPACING;
+                let z = WORLD_MIN + j as f32 * GRID_SPACING;
+                let at = Vec2::new(x, z);
+                // 0 in an oasis's middle, 1 outside it.
+                let calm = self
+                    .oases
+                    .iter()
+                    .map(|it| {
+                        smoothstep(it.radius * 0.55, it.radius * 1.15, it.center.distance(at))
+                    })
+                    .fold(1.0, f32::min);
+
+                let floor = if h > 6.0 {
+                    6.0 + (h - 6.0) * badlands.floor_relief
+                } else {
+                    h
+                };
+                let c = cover.get([x as f64, z as f64]) as f32 * 0.5 + 0.5;
+                let ramp = smoothstep(
+                    1.0 - badlands.ramp_share - 0.05,
+                    1.0 - badlands.ramp_share + 0.05,
+                    ramps.get([x as f64, z as f64]) as f32 * 0.5 + 0.5,
+                );
+                // A wall is the cover's edge drawn sharp; a ramp is it drawn
+                // soft.
+                let edge = 0.012 + 0.09 * ramp;
+                let tiers = smoothstep(mesa_edge - edge, mesa_edge + edge, c)
+                    * badlands.mesa_height
+                    + smoothstep(butte_edge - edge, butte_edge + edge, c) * badlands.butte_height;
+
+                let r = (river.get([x as f64, z as f64]) as f32).abs();
+                let gorge = 1.0 - smoothstep(canyon * 0.45, canyon, r);
+                let channel = 1.0 - smoothstep(0.0, wash, r);
+                let raised = tiers * smoothstep(4.0, 16.0, h) * calm * (1.0 - gorge);
+                let shaped = floor + raised - 2.5 * channel * calm;
+                // A dry bed stays dry: never cut below a couple of metres
+                // where the ground was above it.
+                self.heights[index] = shaped.max(floor.min(2.0));
+                self.wash[index] = channel * calm;
+            }
+        }
+    }
+
+    /// Sink each oasis into a gentle hollow and dig its pond below sea
+    /// level, which the sea plane then fills, as it fills the lake.
+    fn dig_ponds(&mut self, params: &BadlandsParams) {
+        for oasis in self.oases.clone() {
+            let reach = oasis.radius.max(oasis.pond);
+            let min = ((oasis.center - Vec2::splat(reach) - Vec2::splat(WORLD_MIN)) / GRID_SPACING)
+                .floor()
+                .max(Vec2::ZERO);
+            let max = ((oasis.center + Vec2::splat(reach) - Vec2::splat(WORLD_MIN)) / GRID_SPACING)
+                .ceil()
+                .min(Vec2::splat((GRID_VERTS - 1) as f32));
+            for j in (min.y as usize)..=(max.y as usize) {
+                for i in (min.x as usize)..=(max.x as usize) {
+                    let x = WORLD_MIN + i as f32 * GRID_SPACING;
+                    let z = WORLD_MIN + j as f32 * GRID_SPACING;
+                    let distance = Vec2::new(x, z).distance(oasis.center);
+                    let h = &mut self.heights[j * GRID_VERTS + i];
+                    let hollow = 1.0 - (distance / oasis.radius).min(1.0);
+                    let hollow = hollow * hollow * (3.0 - 2.0 * hollow);
+                    *h = (*h - params.oasis_hollow * hollow).max(h.min(1.5));
+                    let pond = 1.0 - (distance / oasis.pond).min(1.0);
+                    let w = pond * pond * (3.0 - 2.0 * pond);
+                    let target = SEA_LEVEL - params.pond_depth * w;
+                    *h = *h * (1.0 - w) + target * w;
+                }
+            }
+        }
+    }
+
+    /// The badlands' oases.
+    pub fn oases(&self) -> &[Oasis] {
+        &self.oases
+    }
+
+    /// How far into an oasis's green a point is: 1 well inside, 0 outside,
+    /// with a ragged edge, so the green does not end at a drawn circle.
+    pub fn oasis_green(&self, at: Vec2) -> f32 {
+        self.oases
+            .iter()
+            .map(|it| {
+                let wobble = (lattice_noise(at.x, at.y, 90.0, 0x0A51_0005) - 0.5) * 0.35
+                    + (lattice_noise(at.x, at.y, 30.0, 0x0A51_0006) - 0.5) * 0.12;
+                let edge = it.radius * (1.0 + wobble);
+                1.0 - smoothstep(edge * 0.9, edge * 1.02, it.center.distance(at))
+            })
+            .fold(0.0, f32::max)
+    }
+
+    /// How much of a dry river bed a grid sample is, 0 to 1.
+    pub fn wash_at_grid(&self, i: usize, j: usize) -> f32 {
+        let i = i.min(GRID_VERTS - 1);
+        let j = j.min(GRID_VERTS - 1);
+        self.wash.get(j * GRID_VERTS + i).copied().unwrap_or(0.0)
+    }
+
     pub fn volcano(&self) -> Option<&VolcanoSite> {
         self.volcano.as_ref()
     }
@@ -1028,11 +1367,15 @@ impl Heightfield {
     /// `SEA_LEVEL` and differ only in what they mean: DESIGN.md, a lake does
     /// not save you — a predator follows you in — and the sea might, at a
     /// 1-in-5 risk of something worse. The sea's roll and the predators'
-    /// steering both ask here.
+    /// steering both ask here. An oasis's pond is a lake by this rule too.
     pub fn in_lake(&self, at: Vec2) -> bool {
         self.lake
             .as_ref()
             .is_some_and(|lake| lake.center.distance(at) <= lake.radius)
+            || self
+                .oases
+                .iter()
+                .any(|it| it.center.distance(at) <= it.pond)
     }
 
     /// Height at a grid sample, clamped at the borders.
@@ -1145,8 +1488,10 @@ impl Heightfield {
             }
         }
 
-        if params.biome == Biome::Glacier {
-            return self.glacier_surface(i, j, h, steepness, params);
+        match params.biome {
+            Biome::Glacier => return self.glacier_surface(i, j, h, steepness, params),
+            Biome::Badlands => return self.badlands_surface(i, j, h, steepness, params),
+            Biome::Tropical => {}
         }
 
         if h <= SEA_LEVEL {
@@ -1218,6 +1563,58 @@ impl Heightfield {
         }
 
         Surface::Tundra
+    }
+
+    /// The badlands' ground, a hard country's rules:
+    ///
+    /// - **Water is seabed**, and the coast is sand.
+    /// - **An oasis is green**: inside its ragged edge the ground is Grass,
+    ///   and Forest on the flats near the water, so the tropical island's
+    ///   palms, ferns and grass grow there by the tropical island's own
+    ///   rules. Its pond has a narrow strand of sand.
+    /// - **Anything steeper than `rock_steepness` is Redrock**: every mesa's
+    ///   riser and every canyon wall.
+    /// - **The dry beds are Wash.**
+    /// - **Everything else is Hardpan**, the open ground the animals walk.
+    fn badlands_surface(
+        &self,
+        i: usize,
+        j: usize,
+        h: f32,
+        steepness: f32,
+        params: &TerrainParams,
+    ) -> Surface {
+        if h <= SEA_LEVEL {
+            return Surface::Seabed;
+        }
+        let at = Vec2::new(
+            WORLD_MIN + i as f32 * GRID_SPACING,
+            WORLD_MIN + j as f32 * GRID_SPACING,
+        );
+        if self.oasis_green(at) > 0.5 {
+            let near_water = self
+                .oases
+                .iter()
+                .any(|it| it.center.distance(at) < it.radius * 0.6);
+            return if h < 1.2 {
+                Surface::Sand
+            } else if steepness > params.badlands.rock_steepness {
+                Surface::Redrock
+            } else if steepness < 0.12 && near_water {
+                Surface::Forest
+            } else {
+                Surface::Grass
+            };
+        }
+        if h < params.beach_height * 0.8 {
+            Surface::Sand
+        } else if steepness > params.badlands.rock_steepness {
+            Surface::Redrock
+        } else if self.wash_at_grid(i, j) > 0.5 {
+            Surface::Wash
+        } else {
+            Surface::Hardpan
+        }
     }
 
     /// The mission drop zone: gentle, dry ground reasonably near the island's
@@ -1328,6 +1725,12 @@ impl Surface {
             // Frozen tussock and a crust of frost over gravel: it crunches.
             // Louder than tropical grass, quieter than the shingle shore.
             Surface::Tundra => 0.60,
+            // Loose grit and flakes off the sandstone: as loud as any rock.
+            Surface::Redrock => 0.70,
+            // Baked crust and grit: quieter than rock, louder than grass.
+            Surface::Hardpan => 0.50,
+            // Gravel and cobbles in the dry bed: they clatter.
+            Surface::Wash => 0.65,
         }
     }
 
@@ -1349,6 +1752,13 @@ impl Surface {
             // Pale straw-grey: dead grass and moss under frost. Well below
             // the snow, so the snow line reads from across the island.
             Surface::Tundra => LinearRgba::rgb(0.31, 0.30, 0.24),
+            // Red sandstone, the colour of the badlands from across the
+            // island.
+            Surface::Redrock => LinearRgba::rgb(0.46, 0.17, 0.08),
+            // Ochre clay, paler and yellower than the rock it weathered from.
+            Surface::Hardpan => LinearRgba::rgb(0.52, 0.32, 0.17),
+            // Pale sand and gravel: the dry beds show as light threads.
+            Surface::Wash => LinearRgba::rgb(0.62, 0.50, 0.36),
         }
     }
 }
@@ -1712,6 +2122,120 @@ mod tests {
             let field = Heightfield::generate(&params);
             assert!(field.volcano().is_none(), "seed {seed}");
             assert!(field.lake().is_some(), "seed {seed} has no landmark");
+        }
+    }
+
+    /// The badlands, as Andrew gave them on 2026-12-17, over several seeds:
+    /// - one or two oases of 50 to 100 hectares, each a pond of water that
+    ///   is a lake by [`Heightfield::in_lake`], with green round it of
+    ///   about the oases' size;
+    /// - red rock, hardpan and dry beds over the rest, hardpan the commonest
+    ///   ground of all;
+    /// - tablelands standing well over the desert floor;
+    /// - never a volcano or a lake, even told to always have a volcano.
+    #[test]
+    fn the_badlands_have_mesas_dry_beds_and_their_oases() {
+        for seed in [1u32, 2, 3, 7, 11] {
+            let params = TerrainParams {
+                seed,
+                biome: Biome::Badlands,
+                volcano: VolcanoParams {
+                    chance: 1.0,
+                    ..VolcanoParams::default()
+                },
+                ..TerrainParams::default()
+            };
+            let field = Heightfield::generate(&params);
+            assert!(field.volcano().is_none(), "seed {seed}: a volcano");
+            assert!(field.lake().is_none(), "seed {seed}: a lake as well");
+            let oases = field.oases();
+            assert!(
+                (1..=2).contains(&oases.len()),
+                "seed {seed}: {} oases",
+                oases.len()
+            );
+            for oasis in oases {
+                let hectares = oasis.hectares();
+                assert!(
+                    (50.0..=100.0).contains(&hectares),
+                    "seed {seed}: an oasis of {hectares:.0} ha"
+                );
+                assert!(
+                    field.height_at(oasis.center.x, oasis.center.y) < SEA_LEVEL,
+                    "seed {seed}: the pond is dry"
+                );
+                assert!(
+                    field.in_lake(oasis.center),
+                    "seed {seed}: the pond is not a lake"
+                );
+            }
+
+            let mut counts = [0usize; super::super::ground::LAYERS.len()];
+            let (mut floor, mut tops) = (Vec::new(), 0usize);
+            for j in 0..GRID_VERTS {
+                for i in 0..GRID_VERTS {
+                    let surface = field.surface_at_grid(i, j, &params);
+                    counts[super::super::ground::layer_of(surface) as usize] += 1;
+                    if surface == Surface::Hardpan {
+                        floor.push(field.at(i, j));
+                    }
+                    if field.at(i, j) > 60.0 {
+                        tops += 1;
+                    }
+                }
+            }
+            let count = |surface: Surface| counts[super::super::ground::layer_of(surface) as usize];
+            let cell = GRID_SPACING * GRID_SPACING / 10_000.0;
+            let green = (count(Surface::Grass) + count(Surface::Forest)) as f32 * cell;
+            let nominal: f32 = oases.iter().map(Oasis::hectares).sum();
+            assert!(
+                green > nominal * 0.5 && green < nominal * 1.6,
+                "seed {seed}: {green:.0} ha of green for {nominal:.0} ha of oasis"
+            );
+            let land_total: usize = super::super::ground::LAYERS
+                .iter()
+                .filter(|it| **it != Surface::Seabed)
+                .map(|it| count(*it))
+                .sum();
+            println!(
+                "seed {seed}: land {land_total}, hardpan {}, red rock {}, wash {}, green {green:.0} ha \
+                 for {nominal:.0}, sand {}, tops {tops}",
+                count(Surface::Hardpan),
+                count(Surface::Redrock),
+                count(Surface::Wash),
+                count(Surface::Sand),
+            );
+            for surface in [Surface::Redrock, Surface::Wash] {
+                assert!(
+                    count(surface) * 200 > land_total,
+                    "seed {seed}: hardly any {surface:?}"
+                );
+            }
+            for surface in [
+                Surface::Tundra,
+                Surface::Alpine,
+                Surface::Rock,
+                Surface::Basalt,
+            ] {
+                assert_eq!(
+                    count(surface),
+                    0,
+                    "seed {seed}: {surface:?} on the badlands"
+                );
+            }
+            let land = |surface: &Surface| !matches!(surface, Surface::Seabed);
+            let commonest = super::super::ground::LAYERS
+                .iter()
+                .filter(|it| land(it))
+                .max_by_key(|it| count(**it))
+                .copied();
+            assert_eq!(commonest, Some(Surface::Hardpan), "seed {seed}");
+            floor.sort_by(f32::total_cmp);
+            let median = floor[floor.len() / 2];
+            assert!(
+                tops > 5000,
+                "seed {seed}: no tablelands standing over {median:.0} m"
+            );
         }
     }
 

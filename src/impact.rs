@@ -105,6 +105,11 @@ pub fn dust_colour(surface: Surface) -> Color {
         // Frost and grit off frozen ground: paler and greyer than the soil
         // of the tropical lowland.
         Surface::Tundra => Color::srgb(0.86, 0.85, 0.80),
+        // Red grit off the sandstone, pale ochre off the clay, sand off the
+        // dry bed: each lighter than the ground it came from.
+        Surface::Redrock => Color::srgb(0.88, 0.62, 0.50),
+        Surface::Hardpan => Color::srgb(0.93, 0.80, 0.64),
+        Surface::Wash => Color::srgb(0.96, 0.90, 0.78),
     }
 }
 
@@ -410,6 +415,9 @@ mod tests {
             Surface::Basalt,
             Surface::Lava,
             Surface::Tundra,
+            Surface::Redrock,
+            Surface::Hardpan,
+            Surface::Wash,
         ] {
             let ground = surface.albedo();
             let dust = dust_colour(surface).to_linear();

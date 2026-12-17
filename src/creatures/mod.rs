@@ -783,10 +783,12 @@ impl Species {
         ]
     }
 
-    /// The pool for a kind of island.
+    /// The pool for a kind of island. Both dinosaur islands roll from the
+    /// one pool (Andrew, 2026-12-17: "same dinosaurs, new landscape").
     pub fn pool_for(biome: crate::world::heightfield::Biome) -> Vec<Species> {
         match biome {
-            crate::world::heightfield::Biome::Tropical => Self::island_pool(),
+            crate::world::heightfield::Biome::Tropical
+            | crate::world::heightfield::Biome::Badlands => Self::island_pool(),
             crate::world::heightfield::Biome::Glacier => Self::glacier_pool(),
         }
     }
@@ -2297,6 +2299,9 @@ fn maintain_herd(
     // would be 25 times the draw batches for identical geometry.
     let mut placed: Vec<Vec2> = Vec::new();
     let mut index = 0u32;
+    // Groups whose territory is at an oasis, for the log: on the badlands
+    // the island's life gathers at the water, and this says it did.
+    let (mut at_oases, mut all_groups) = (0usize, 0usize);
     // Ivory, shared by every carnivore: the contrast against a dark hide is
     // what lets teeth read at all. Double-sided because each tooth is an open
     // three-sided spike, and a spike seen from inside would vanish. A little
@@ -2359,14 +2364,26 @@ fn maintain_herd(
             groups += 1;
             remaining -= size;
             // A pack hunter makes its territory by a compound's gate, so the
-            // packs DESIGN.md has leaking in actually come by.
-            let haunt = crate::world::compound::haunt(&field, &compounds, species, groups)
+            // packs DESIGN.md has leaking in actually come by; on the
+            // badlands most herds, and some predators, make theirs at an
+            // oasis.
+            let by_a_gate = crate::world::compound::haunt(&field, &compounds, species, groups);
+            let by_water = by_a_gate
+                .is_none()
+                .then(|| oasis_haunt(&field, &terrain, species, slot, groups, drop_zone.0.xz()))
+                .flatten();
+            let haunt = by_a_gate
+                .or(by_water)
                 .and_then(|near| place_near(&field, &terrain, near, species, &[], index));
             let Some(anchor) =
                 haunt.or_else(|| place(&field, &terrain, drop_zone.0, &placed, index))
             else {
                 continue;
             };
+            all_groups += 1;
+            if by_water.is_some() && haunt.is_some() {
+                at_oases += 1;
+            }
             let mut members: Vec<Vec2> = Vec::new();
             for member in 0..size {
                 let spot = if member == 0 {
@@ -2414,6 +2431,9 @@ fn maintain_herd(
         params.total_count(),
         params.summary(),
     );
+    if !field.oases().is_empty() {
+        info!("Creatures: {at_oases} of {all_groups} groups make their territory at an oasis");
+    }
 }
 
 /// A species' hide tint, laid over its skin pattern.
@@ -2966,6 +2986,45 @@ fn spawn_one(
     }
 
     entities[0]
+}
+
+/// Where a group on the badlands makes its territory, if at an oasis: the
+/// island's life gathers at the water (Andrew, 2026-12-17: "patches of
+/// flora/fauna around an oasis"). `BadlandsParams::oasis_herds` of the herds
+/// and `oasis_predators` of the predators, each group to an oasis hashed for
+/// it, somewhere on its green clear of the pond, and as [`place`] keeps
+/// everything, out of sight of where the hunter lands: the drop zone can be
+/// in an oasis. `None` for the rest, and on an island with no oases.
+fn oasis_haunt(
+    field: &Heightfield,
+    terrain: &TerrainParams,
+    species: &Species,
+    slot: usize,
+    group: u32,
+    drop_zone: Vec2,
+) -> Option<Vec2> {
+    let oases = field.oases();
+    if oases.is_empty() {
+        return None;
+    }
+    let share = if species.temperament == behaviour::Temperament::Dangerous {
+        terrain.badlands.oasis_predators
+    } else {
+        terrain.badlands.oasis_herds
+    };
+    let slot = slot as u32;
+    if unit(hash3(0x0A51_0010, slot, group)) >= share {
+        return None;
+    }
+    let oasis = oases[hash3(0x0A51_0011, slot, group) as usize % oases.len()];
+    let room = (oasis.radius * 0.85 - oasis.pond).max(10.0);
+    (0..12u32).find_map(|attempt| {
+        let salt = group * 16 + attempt;
+        let angle = unit(hash3(0x0A51_0012, slot, salt)) * TAU;
+        let distance = oasis.pond + unit(hash3(0x0A51_0013, slot, salt)).sqrt() * room;
+        let spot = oasis.center + Vec2::from_angle(angle) * distance;
+        (spot.distance(drop_zone) > 160.0).then_some(spot)
+    })
 }
 
 /// Somewhere for the next member of a group, near the first: the same dry,

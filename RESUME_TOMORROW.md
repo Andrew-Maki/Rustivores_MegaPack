@@ -137,16 +137,38 @@ DESIGN.md's 12-17 calls.
 
 Nothing is waiting on Andrew now except how the lodge music sounds.
 
-**Next: M7, the badlands island** (Andrew, 2026-12-17, and DESIGN.md's
-roadmap):
+**M7, the badlands island, is built** (Andrew, 2026-12-17; DESIGN.md, "2.
+The badlands, as built"):
 - **The landscape:** the same dinosaurs and pterosaurs as the tropical
-  island, on arid badlands: red-rock canyons and mesas, dry river beds,
-  sparse scrub and cycads, and hard bright light.
-- **Oases:** one or two per map, "about 50-100 hectares in size each",
-  with dense green plants round water and the animals drawn to them.
-- **The hub:** it is picked there, as a third choice on the island row.
+  island, on arid badlands. The desert floor has red-walled tablelands,
+  canyons cut through them and dry beds on.
+- **Oases:** one or two per seed, each 50-100 ha of green round a pond that
+  is a lake for every rule. Palms, ferns and grass grow there; most herds
+  and some predators make their territory there.
+- **Ground and plants:** three new surfaces (`Redrock`, `Hardpan`, `Wash`),
+  with cycads, scrub and red boulders.
+- **Look:** hard bright light.
+- **The hub:** a third choice on its island row (`--island badlands`).
 - **The glacier is done as built.** No Ice Age rules are left.
-- Pushed through `f9aad6a`. The M7 notes are committed locally.
+- **Tested:**
+  - 115 unit tests, including the new badlands test over five seeds;
+  - `--compound-test` (8 checks) and `--flyer-test` on the badlands, all
+    passing;
+  - `--hub-shot`.
+- **Looked at:**
+  - an aerial view;
+  - the hardpan with mesas behind (seed 3);
+  - the oasis from its edge and from its pond (`--view-lake` now finds a
+    pond);
+  - the hub's island row.
+- **Not yet:**
+  - The scrub is the fern mesh in a dusty green, and a cycad is a short
+    palm.
+  - The drop zone can fall in an oasis, as it did on the default seed.
+  - Only two seeds have been looked at.
+- **Next is M8, Detroit.** The full test run is Friday; it should include
+  `--island badlands` runs.
+- Pushed through `f9aad6a`. The M7 work is committed locally.
 
 Deferred, not questions: the trophy-room bite (`trophy-3.png`) and the
 full test run are for Friday.

@@ -423,7 +423,7 @@ pub fn maintain_flyers(
 
     let mut homes: Vec<Vec2> = Vec::new();
     for (kind, species) in params.species.iter().enumerate() {
-        if species.island != terrain.biome || species.flocks == 0 {
+        if !super::flies_over(species.island, terrain.biome) || species.flocks == 0 {
             continue;
         }
         // One set of meshes and one material per kind, shared by the flock.

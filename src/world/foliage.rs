@@ -56,6 +56,20 @@ pub struct FoliageParams {
     /// Boulders on the glacier, in place of `rock_density`: erratics the ice
     /// left behind, so more of them and bigger.
     pub glacier_rock_density: f32,
+    /// The badlands' oases: fraction of tree candidates on their green that
+    /// become a palm. Thicker than the tropical island's: an oasis is a
+    /// grove.
+    pub oasis_tree_density: f32,
+    /// The badlands' open ground: fraction of tree candidates on the hardpan
+    /// and in the dry beds that become a cycad, a short thick trunk under a
+    /// crown of stiff fronds. Too low to climb; cover for a crouching hunter.
+    pub cycad_density: f32,
+    /// Fraction of undergrowth candidates on the hardpan and the dry beds
+    /// that grow a dusty scrub bush, cover for a crouching hunter.
+    pub scrub_density: f32,
+    /// Boulders on the badlands, in place of `rock_density`: red rock fallen
+    /// off the mesas.
+    pub badlands_rock_density: f32,
 }
 
 impl Default for FoliageParams {
@@ -75,6 +89,10 @@ impl Default for FoliageParams {
             glacier_tree_density: 0.40,
             glacier_stand_cover: 0.30,
             glacier_rock_density: 0.60,
+            oasis_tree_density: 0.62,
+            cycad_density: 0.07,
+            scrub_density: 0.10,
+            badlands_rock_density: 0.50,
         }
     }
 }
@@ -463,6 +481,9 @@ pub struct ScatterStats {
     pub conifers: usize,
     pub ferns: usize,
     pub boulders: usize,
+    /// The badlands' cycads and scrub, which are cover but not trees.
+    pub cycads: usize,
+    pub scrub: usize,
 }
 
 /// A palm is two entities: trunk and crown. The crown has to be seated on top
@@ -520,6 +541,21 @@ pub(super) fn scatter(
         .collect();
 
     let glacier = terrain.biome == Biome::Glacier;
+    let badlands = terrain.biome == Biome::Badlands;
+    // The badlands' cycads: a palm's crown of shorter, stiffer fronds on a
+    // stump of a trunk.
+    let cycads: Vec<PalmVariant> = [1.1_f32, 1.6, 2.2]
+        .iter()
+        .enumerate()
+        .map(|(i, &height)| {
+            let lean_dir = Vec2::from_angle(i as f32 * 2.3) * 0.25;
+            PalmVariant {
+                trunk: meshes.add(plants::palm_trunk(height, 0.36, 0.28, lean_dir)),
+                crown: meshes.add(plants::palm_crown(15, 1.7, 0.28, 0.7, 0xC1_CAD0 + i as u32)),
+                top: plants::palm_top_offset(height, lean_dir),
+            }
+        })
+        .collect();
     let conifers: Vec<Handle<Mesh>> = CONIFER_SIZES
         .iter()
         .map(|&(h, r)| {
@@ -567,13 +603,35 @@ pub(super) fn scatter(
         ..default()
     });
     let stone = materials.add(StandardMaterial {
-        // The glacier's erratics are paler, frost-rimed granite.
+        // The glacier's erratics are paler, frost-rimed granite; the
+        // badlands' are the red sandstone of the mesas they fell from.
         base_color: if glacier {
             Color::srgb(0.47, 0.47, 0.48)
+        } else if badlands {
+            Color::srgb(0.55, 0.29, 0.18)
         } else {
             Color::srgb(0.38, 0.36, 0.34)
         },
         perceptual_roughness: 0.80,
+        ..default()
+    });
+    let cycad_bark = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.30, 0.25, 0.19),
+        perceptual_roughness: 0.95,
+        ..default()
+    });
+    let cycad_frond = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.15, 0.29, 0.12),
+        perceptual_roughness: 0.6,
+        double_sided: true,
+        cull_mode: None,
+        ..default()
+    });
+    let scrub = materials.add(StandardMaterial {
+        base_color: Color::srgb(0.40, 0.43, 0.31),
+        perceptual_roughness: 0.9,
+        double_sided: true,
+        cull_mode: None,
         ..default()
     });
 
@@ -582,6 +640,8 @@ pub(super) fn scatter(
     let mut stats = ScatterStats::default();
     let tree_density = if glacier {
         params.glacier_tree_density
+    } else if badlands {
+        params.oasis_tree_density.max(params.cycad_density)
     } else {
         params.tree_density
     };
@@ -590,7 +650,8 @@ pub(super) fn scatter(
     let steps = (WORLD_SIZE / params.tree_spacing) as i32;
     for j in 0..steps {
         for i in 0..steps {
-            if unit(hash_grid(i, j, 0x7a11_0001)) > tree_density {
+            let roll = unit(hash_grid(i, j, 0x7a11_0001));
+            if roll > tree_density {
                 continue;
             }
 
@@ -614,6 +675,47 @@ pub(super) fn scatter(
                 {
                     continue;
                 }
+            } else if badlands {
+                // Palms in the oases, a cycad here and there on the open
+                // ground, nothing on the rock.
+                match surface {
+                    Surface::Grass | Surface::Forest if roll <= params.oasis_tree_density => {}
+                    Surface::Hardpan | Surface::Wash if roll <= params.cycad_density => {
+                        if Vec2::new(x, z).distance(clearing) < params.clearing_radius {
+                            continue;
+                        }
+                        let variant = &cycads[(hash_grid(i, j, 0x3333) as usize) % cycads.len()];
+                        let yaw = Quat::from_rotation_y(unit(hash_grid(i, j, 0x4444)) * TAU);
+                        let scale = 0.8 + unit(hash_grid(i, j, 0x5555)) * 0.5;
+                        let ground = Vec3::new(x, y, z);
+                        commands
+                            .spawn((
+                                Mesh3d(variant.trunk.clone()),
+                                MeshMaterial3d(cycad_bark.clone()),
+                                Transform {
+                                    translation: ground,
+                                    rotation: yaw,
+                                    scale: Vec3::splat(scale),
+                                },
+                                Foliage,
+                                WorldEntity,
+                            ))
+                            .with_child((
+                                Mesh3d(variant.crown.clone()),
+                                MeshMaterial3d(cycad_frond.clone()),
+                                Transform::from_translation(variant.top),
+                                Foliage,
+                            ));
+                        // A crouching hunter hides in one as in a fern.
+                        cover.ferns.push(Fern {
+                            base: ground,
+                            radius: 1.4 * scale,
+                        });
+                        stats.cycads += 1;
+                        continue;
+                    }
+                    _ => continue,
+                }
             } else if matches!(
                 surface,
                 Surface::Rock | Surface::Seabed | Surface::Alpine | Surface::Basalt | Surface::Lava
@@ -631,9 +733,9 @@ pub(super) fn scatter(
 
             // Palms on the warm lowlands, conifers above; the altitude of the
             // transition is fuzzed so the boundary is not a visible contour.
-            // A glacier has no warm lowland.
+            // A glacier has no warm lowland, and an oasis is all palms.
             let blend = (unit(hash_grid(i, j, 0x6161)) - 0.5) * 22.0;
-            if !glacier && y < params.palm_max_altitude + blend {
+            if !glacier && (badlands || y < params.palm_max_altitude + blend) {
                 let variant = &palms[(pick as usize) % palms.len()];
 
                 // The crown is a child of the trunk, sitting at the trunk's
@@ -719,7 +821,37 @@ pub(super) fn scatter(
 
             // Thick in forest, sparse on open grass, absent elsewhere — which
             // includes the glacier's tundra: no ferns on an ice-age island.
-            let thinning = match field.surface_at_world(x, z, terrain) {
+            // The badlands' open ground grows the odd dusty scrub bush.
+            let surface = field.surface_at_world(x, z, terrain);
+            if badlands && matches!(surface, Surface::Hardpan | Surface::Wash) {
+                if unit(hash_grid(i, j, 0xb2b2))
+                    > params.scrub_density / params.fern_density.max(0.01)
+                    || Vec2::new(x, z).distance(clearing) < params.clearing_radius * 0.5
+                {
+                    continue;
+                }
+                let size = 0.5 + unit(hash_grid(i, j, 0xe5e5)) * 0.45;
+                commands.spawn((
+                    Mesh3d(ferns[(hash_grid(i, j, 0xc3c3) as usize) % ferns.len()].clone()),
+                    MeshMaterial3d(scrub.clone()),
+                    Transform {
+                        translation: Vec3::new(x, y, z),
+                        rotation: Quat::from_rotation_y(unit(hash_grid(i, j, 0xd4d4)) * TAU),
+                        scale: Vec3::new(size, size * 0.8, size),
+                    },
+                    VisibilityRange::abrupt(0.0, params.undergrowth_draw_distance),
+                    NotShadowCaster,
+                    Foliage,
+                    WorldEntity,
+                ));
+                cover.ferns.push(Fern {
+                    base: Vec3::new(x, y, z),
+                    radius: FERN_REACH * size,
+                });
+                stats.scrub += 1;
+                continue;
+            }
+            let thinning = match surface {
                 Surface::Forest => 1.0,
                 Surface::Grass => 0.55,
                 _ => continue,
@@ -767,11 +899,20 @@ pub(super) fn scatter(
     // --- Boulders ---
     let rock_density = if glacier {
         params.glacier_rock_density
+    } else if badlands {
+        params.badlands_rock_density
     } else {
         params.rock_density
     };
-    // Erratics run larger than the tropical island's boulders.
-    let rock_spread = if glacier { 3.6 } else { 2.6 };
+    // Erratics run larger than the tropical island's boulders, and the
+    // badlands' fallen blocks nearly as large.
+    let rock_spread = if glacier {
+        3.6
+    } else if badlands {
+        3.0
+    } else {
+        2.6
+    };
     let steps = (WORLD_SIZE / params.rock_spacing) as i32;
     for j in 0..steps {
         for i in 0..steps {

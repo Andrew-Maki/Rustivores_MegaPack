@@ -426,6 +426,99 @@ fn panel_ui(
                             }
                         }
                     });
+                    // The badlands' own shape, oases and the life at them.
+                    // Each range takes in its default, as egui clamps a
+                    // value to its slider the moment it is drawn.
+                    if terrain.biome == Biome::Badlands {
+                        ui.label("the badlands");
+                        let badlands = &mut terrain.badlands;
+                        released |= slide(
+                            ui,
+                            &mut badlands.floor_relief,
+                            0.0..=1.0,
+                            "the floor keeps relief",
+                            "",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.mesa_cover,
+                            0.0..=0.9,
+                            "tablelands cover",
+                            "",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.mesa_height,
+                            0.0..=120.0,
+                            "mesas stand",
+                            " m",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.butte_height,
+                            0.0..=80.0,
+                            "buttes on them",
+                            " m",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.ramp_share,
+                            0.0..=1.0,
+                            "edges that are ramps",
+                            "",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.canyon_width,
+                            5.0..=200.0,
+                            "canyons",
+                            " m wide",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.wash_width,
+                            2.0..=80.0,
+                            "dry beds",
+                            " m wide",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.rock_steepness,
+                            0.1..=0.6,
+                            "bare rock past",
+                            "",
+                        );
+                        released |= slide(ui, &mut badlands.oases[0], 0..=3, "oases, fewest", "");
+                        released |= slide(ui, &mut badlands.oases[1], 0..=3, "and most", "");
+                        released |= slide(
+                            ui,
+                            &mut badlands.oasis_hectares[0],
+                            10.0..=200.0,
+                            "an oasis, smallest",
+                            " ha",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.oasis_hectares[1],
+                            10.0..=200.0,
+                            "and largest",
+                            " ha",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.oasis_herds,
+                            0.0..=1.0,
+                            "herds at an oasis",
+                            "",
+                        );
+                        released |= slide(
+                            ui,
+                            &mut badlands.oasis_predators,
+                            0.0..=1.0,
+                            "predators at one",
+                            "",
+                        );
+                    }
 
                     released |= slide(
                         ui,

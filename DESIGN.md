@@ -230,6 +230,76 @@ generation time and foliage count all go up by the square. At 3 km an island
 generates in roughly 200 ms, which keeps the dev panel's regenerate button
 responsive enough to tune with.
 
+### 2. The badlands, as built (2026-12-17)
+
+M7's second dinosaur island, as Andrew shaped it on 2026-12-17: the same
+dinosaurs and pterosaurs as the tropical island, on "red-rock canyons and
+mesas, dry river beds, sparse scrub and cycads", with "patches of
+flora/fauna around an oasis maybe one or two per map. about 50-100 hectares
+in size each". It is picked in the hub, a third choice on the island row
+(`Biome::Badlands`, `--island badlands`).
+
+- **The land** (`Heightfield::shape_badlands`, `BadlandsParams`). The same
+  hills as every island, then cut:
+  - the hills pressed down into a desert floor;
+  - tablelands rising from it on sheer red walls, mesas with buttes on the
+    highest, and a share of their edges ramps instead of walls, so the
+    tops are reachable;
+  - a network of canyons cut through the tablelands to the floor, with a
+    shallow dry bed down each one and on across the flats.
+
+  It never has a volcano or a lake. The oases are its landmark.
+- **The oases** (`find_oases`, `dig_ponds`). One or two per seed, each 50
+  to 100 hectares of green.
+  - **Siting:** on low ground in a hollow, as much of it on land as can be,
+    with a pond whose shore is dry all round, and apart from each other.
+  - **Inside:** calm ground, with no walls or canyons, sunk into a gentle
+    hollow round a pond dug below sea level. The pond is a lake for every
+    rule (`in_lake`: a predator follows you in, and there is no sea roll).
+  - **The green's edge is ragged** (`oasis_green`).
+  - **Size:** measured green is within 50% to 160% of the nominal hectares
+    in the test.
+- **The ground** (`badlands_surface`). Three new surfaces, each with a
+  colour, a detail layer, a minimap colour, miss dust, a footfall and a
+  noise:
+  - `Redrock`: banded red sandstone on anything steeper than 0.30, which is
+    every wall and canyon side;
+  - `Hardpan`: cracked ochre clay, the commonest ground, where the animals
+    live;
+  - `Wash`: the dry beds' sand and cobbles.
+
+  Oases are the tropical island's `Grass`, and `Forest` near the water, so
+  its palms, ferns and grass grow there by its own rules. The shore is
+  `Sand`.
+- **The plants** (`foliage.rs`, `grass.rs`):
+  - palms thick in the oases (`oasis_tree_density`);
+  - cycads scattered on the hardpan and in the beds, too low to climb and
+    cover for a crouching hunter;
+  - dusty scrub bushes, the same;
+  - red boulders;
+  - a few straw tufts on the open ground.
+- **The life:**
+  - **Herds:** 65% of them make their territory at an oasis
+    (`oasis_herds`), out of sight of where the hunter lands.
+  - **Predators:** 30% keep theirs at one (`oasis_predators`), waiting at
+    the water.
+  - **Compounds:** two, as on the tropical island.
+  - **Pterosaurs:** the tropical island's fly over it (`flyers::flies_over`),
+    and Pteranodons fish the ponds.
+- **The look** (`BiomeLook::badlands`): a strong sun against little sky
+  light, so shadows fall hard off the mesas; a deep blue zenith; a warm dust
+  haze; clearer air than the tropics. The sea, and so the ponds, a little
+  greener.
+- **Tunables:** `BadlandsParams` in the panel's terrain section when the
+  island is the badlands, and the plant densities in `FoliageParams` and
+  `GrassParams`.
+- **Tests:**
+  - `the_badlands_have_mesas_dry_beds_and_their_oases`, over five seeds:
+    oasis count and size, ponds that are water and lakes, green area,
+    surfaces, Hardpan commonest, tablelands present, no volcano or lake.
+  - `--compound-test` and `--flyer-test` on the badlands.
+  - `--view-lake` shows an oasis's pond when there is no lake.
+
 ### 3. The glacier island (Ice Age era)
 
 A larger, harsher island. Pleistocene megafauna, period flora, snow and ice
@@ -3236,8 +3306,9 @@ floor spec with budget to spare.
   Chasmosaurus, and flyers over every island: Pteranodon and Dimorphodon
   over the dinosaur islands, ravens and golden eagles over the glacier.
   Built 2026-12-17; see "Ambient life, as built" under Species.
-- **M7 — The second dinosaur island: badlands.** The same dinosaurs and
-  pterosaurs as the first, with a new landscape (Andrew, 2026-12-17). The
+- **M7 — The second dinosaur island: badlands.** Built 2026-12-17; see "2.
+  The badlands, as built" under Worlds. The same dinosaurs and pterosaurs
+  as the first, with a new landscape (Andrew, 2026-12-17). The
   **glacier is done as built**: with cold, whiteout and slipping all cut,
   no Ice Age rules are left to build. His calls, 2026-12-17:
   - **Arid badlands:** red-rock canyons and mesas, dry river beds, sparse
@@ -3253,8 +3324,8 @@ The live tuning panel was pulled forward out of M4 and built on 2026-12-02:
 `F1` in game, a slider for every tunable, and island regeneration in ~90 ms.
 Tuning animal behaviour without it would have meant a rebuild per guess.
 
-Current milestone: **M7, the badlands island**, from 2026-12-17. Ambient
-life was built that day. M6
+Current milestone: **M7, the badlands island**, built 2026-12-17; M8
+(Detroit) is next. Ambient life was built the same day. M6
 (Objectives) was the milestone from 2026-12-14, and all three objectives
 (cull, photograph, recovery) were built by 2026-12-16. M4 (the compound) and
 M5 (the hub: armoury, quarry pick, the saved trophy room, named hunters,

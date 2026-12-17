@@ -169,6 +169,9 @@ pub fn map_colour(field: &Heightfield, terrain: &TerrainParams, x: f32, z: f32) 
             Surface::Basalt => Vec3::new(0.22, 0.21, 0.22),
             Surface::Lava => Vec3::new(0.95, 0.35, 0.08),
             Surface::Seabed => Vec3::new(0.30, 0.40, 0.45),
+            Surface::Redrock => Vec3::new(0.66, 0.30, 0.18),
+            Surface::Hardpan => Vec3::new(0.72, 0.52, 0.33),
+            Surface::Wash => Vec3::new(0.82, 0.72, 0.56),
         };
         // Hill-shading from the north-west, so ridges and valleys — the
         // ground the whole wind mechanic is read off — show as shape.

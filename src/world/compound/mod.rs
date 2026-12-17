@@ -44,7 +44,7 @@ use crate::perception::HunterSignals;
 use crate::player::PlayerParams;
 use crate::util::{hash3, unit};
 
-use super::heightfield::{Biome, Heightfield, Pad, TerrainParams, WORLD_SIZE};
+use super::heightfield::{Heightfield, Pad, TerrainParams, WORLD_SIZE};
 use super::volcano::LavaParams;
 
 mod build;
@@ -273,9 +273,10 @@ pub fn cut_compounds(
     pads.len()
 }
 
+/// Both dinosaur islands have their compounds (DESIGN.md, "two walled
+/// compounds" each); the glacier only if its checkbox says so.
 fn wants_compounds(terrain: &TerrainParams) -> bool {
-    terrain.compounds.count > 0
-        && (terrain.biome == Biome::Tropical || terrain.compounds.on_glacier)
+    terrain.compounds.count > 0 && (terrain.biome.is_mesozoic() || terrain.compounds.on_glacier)
 }
 
 /// Where the compounds would go, without cutting anything. Pure, and hashed

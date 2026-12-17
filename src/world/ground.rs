@@ -46,7 +46,7 @@ const LAYER_SIZE: u32 = 256;
 /// The surfaces, in layer order. A layer per surface, so the splat map holds
 /// a surface's index here and the shader picks the layer by it. New surfaces
 /// go on the end, so the existing layers keep their indices.
-pub const LAYERS: [Surface; 9] = [
+pub const LAYERS: [Surface; 12] = [
     Surface::Seabed,
     Surface::Sand,
     Surface::Grass,
@@ -56,6 +56,9 @@ pub const LAYERS: [Surface; 9] = [
     Surface::Basalt,
     Surface::Lava,
     Surface::Tundra,
+    Surface::Redrock,
+    Surface::Hardpan,
+    Surface::Wash,
 ];
 
 pub fn layer_of(surface: Surface) -> u8 {
@@ -392,6 +395,44 @@ fn texel(surface: Surface, u: f32, v: f32) -> [f32; 3] {
                 rgb[c] += (frost_white[c] - rgb[c]) * frost;
             }
             rgb
+        }
+        // Sandstone: broad mottling, grit, and the soft curved lines of its
+        // bedding, a shade darker and redder in the seams.
+        Surface::Redrock => {
+            let broad = fbm(u, v, 4, 5, 101) - 0.5;
+            let grit = tile_noise(u, v, 128, 102) - 0.5;
+            let bend = (fbm(u, v, 4, 3, 104) - 0.5) * 2.0;
+            let bedding = ((v * 9.0 + bend) * std::f32::consts::TAU).sin();
+            let k = 1.0 + broad * 0.45 + grit * 0.16 + bedding * 0.07;
+            [k * (1.0 + bedding * 0.03), k, k * (1.0 - bedding * 0.04)]
+        }
+        // Baked clay crazed into plates by its cracks, with grit on it and
+        // the odd pebble.
+        Surface::Hardpan => {
+            let wu = u + (fbm(u, v, 4, 3, 111) - 0.5) * 0.08;
+            let wv = v + (fbm(u, v, 4, 3, 112) - 0.5) * 0.08;
+            let (near, next, id) = cells(wu.rem_euclid(1.0), wv.rem_euclid(1.0), 14, 113);
+            let crack = 1.0 - ((next - near) / 0.045).clamp(0.0, 1.0);
+            let plate = unit(hash3(id, 0, 114)) - 0.5;
+            let grit = tile_noise(u, v, 128, 115) - 0.5;
+            let (stone, _, _) = cells(u, v, 40, 116);
+            let pebble =
+                (1.0 - stone / 0.18).clamp(0.0, 1.0) * smoothstep(0.55, 0.7, fbm(u, v, 4, 3, 117));
+            grey(1.0 + plate * 0.12 + grit * 0.18 - crack * 0.32 + pebble * 0.25)
+        }
+        // A dry bed: sand rippled by the last water, and cobbles strewn
+        // where the current dropped them.
+        Surface::Wash => {
+            let grain = tile_noise(u, v, 128, 121) - 0.5;
+            let warp = fbm(u, v, 4, 2, 122) * 3.0;
+            let ripple = ((u * 20.0 + warp) * std::f32::consts::TAU).sin();
+            let (near, _, id) = cells(u, v, 22, 123);
+            let cobble =
+                (1.0 - near / 0.3).clamp(0.0, 1.0) * smoothstep(0.45, 0.6, fbm(u, v, 4, 3, 124));
+            let shade = 0.8 + unit(hash3(id, 0, 125)) * 0.5;
+            let k = 1.0 + grain * 0.2 + ripple * 0.06;
+            let k = k + (shade - k) * cobble;
+            grey(k)
         }
     }
 }

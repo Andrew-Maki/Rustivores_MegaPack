@@ -1,6 +1,6 @@
 use super::*;
 use crate::creatures::{Population, Species};
-use crate::world::heightfield::SEA_LEVEL;
+use crate::world::heightfield::{Biome, SEA_LEVEL};
 
 /// A compound on a made-up pad at the origin, gate to the south (-Z), so the
 /// geometry tests do not depend on where any island put one.

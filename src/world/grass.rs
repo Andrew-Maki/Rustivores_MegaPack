@@ -55,6 +55,10 @@ pub struct GrassParams {
     pub tundra_scale: f32,
     /// The tundra tuft's colour: dead, frost-bleached straw, sRGB.
     pub tundra_color: [f32; 3],
+    /// Share of the badlands' hardpan that grows a dry tuft, in the same
+    /// straw as the tundra's. Sparser in the dry beds. The oases' grass is
+    /// green and full.
+    pub hardpan_share: f32,
 }
 
 impl Default for GrassParams {
@@ -69,6 +73,7 @@ impl Default for GrassParams {
             tundra_share: 0.30,
             tundra_scale: 0.75,
             tundra_color: [0.62, 0.57, 0.43],
+            hardpan_share: 0.12,
         }
     }
 }
@@ -279,11 +284,14 @@ fn update_patch(
 
             // Thickest on open grass, thinner under the canopy where ferns
             // already cover the ground, absent on sand, rock and lava. On the
-            // glacier, a scatter of short straw tussocks over the tundra.
+            // glacier, a scatter of short straw tussocks over the tundra; on
+            // the badlands, fewer still over the hardpan and the dry beds.
             let (thinning, tundra) = match field.surface_at_world(x, z, &terrain) {
                 Surface::Grass => (1.0, false),
                 Surface::Forest => (0.75, false),
                 Surface::Tundra => (params.tundra_share, true),
+                Surface::Hardpan => (params.hardpan_share, true),
+                Surface::Wash => (params.hardpan_share * 0.4, true),
                 _ => continue,
             };
             if unit(hash_grid(i, j, 0x4c4c)) > thinning {

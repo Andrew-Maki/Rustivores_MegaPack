@@ -253,7 +253,13 @@ impl Footfall {
         match surface {
             Surface::Sand => Footfall::Soft,
             Surface::Grass | Surface::Forest | Surface::Tundra => Footfall::Brush,
-            Surface::Rock | Surface::Alpine | Surface::Basalt | Surface::Lava => Footfall::Hard,
+            Surface::Rock
+            | Surface::Alpine
+            | Surface::Basalt
+            | Surface::Lava
+            | Surface::Redrock
+            | Surface::Hardpan
+            | Surface::Wash => Footfall::Hard,
             Surface::Seabed => Footfall::Water,
         }
     }
@@ -941,6 +947,15 @@ mod tests {
         // Frozen tussock crunches like brush; the glacier's snow is hard.
         assert_eq!(Footfall::for_surface(Surface::Tundra), Footfall::Brush);
         assert_eq!(Footfall::for_surface(Surface::Alpine), Footfall::Hard);
+        // The badlands are hard going all over: sandstone, baked clay and
+        // the gravel of the dry beds.
+        for surface in [Surface::Redrock, Surface::Hardpan, Surface::Wash] {
+            assert_eq!(
+                Footfall::for_surface(surface),
+                Footfall::Hard,
+                "{surface:?}"
+            );
+        }
     }
 
     /// A hit is a thump and a reload is clicks, and neither may sound like

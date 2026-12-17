@@ -2243,18 +2243,20 @@ pub fn forced_wind_bearing() -> Option<f32> {
     }
 }
 
-/// `--island glacier|tropical` picks the kind of island, so the glacier can
-/// be looked at and tested without touching the panel. Public so a test
-/// flag that pins its own seed can keep the biome asked for.
+/// `--island tropical|badlands|glacier` picks the kind of island, so any of
+/// them can be looked at and tested without touching the panel. Public so a
+/// test flag that pins its own seed can keep the biome asked for.
 pub fn forced_biome() -> Option<crate::world::heightfield::Biome> {
+    use crate::world::heightfield::Biome;
     let args: Vec<String> = std::env::args().collect();
     let index = args.iter().position(|arg| arg == "--island")?;
     let name = args.get(index + 1)?;
 
-    match crate::world::heightfield::Biome::parse(name) {
+    match Biome::parse(name) {
         Some(biome) => Some(biome),
         None => {
-            warn!("--island {name} is not one of tropical, glacier");
+            let names: Vec<&str> = Biome::ALL.iter().map(|it| it.name()).collect();
+            warn!("--island {name} is not one of {}", names.join(", "));
             None
         }
     }
@@ -2583,9 +2585,14 @@ impl Plugin for DevToolsPlugin {
                 fern_density: 0.0,
                 rock_density: 0.0,
                 // The glacier has its own, or `--bare` there leaves the
-                // erratics standing in front of the subject.
+                // erratics standing in front of the subject, and so do the
+                // badlands.
                 glacier_tree_density: 0.0,
                 glacier_rock_density: 0.0,
+                oasis_tree_density: 0.0,
+                cycad_density: 0.0,
+                scrub_density: 0.0,
+                badlands_rock_density: 0.0,
                 ..default()
             })
             .insert_resource(GrassParams {
@@ -5788,7 +5795,17 @@ fn frame_lake(
     }
     state.done = true;
 
-    let Some(site) = field.lake().copied() else {
+    // No lake on the badlands: their first oasis's pond instead, whose water
+    // is about the middle half of its basin.
+    let pond = field
+        .oases()
+        .first()
+        .map(|it| crate::world::heightfield::LakeSite {
+            center: it.center,
+            radius: it.pond * 0.5,
+            surface: crate::world::heightfield::SEA_LEVEL,
+        });
+    let Some(site) = field.lake().copied().or(pond) else {
         warn!("--view-lake: this island has no lake, showing it from above instead");
         aerial_vantage(&field, params.stand_eye_height, player);
         return;
