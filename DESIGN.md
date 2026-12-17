@@ -383,13 +383,17 @@ older than any dinosaur on the island by some 50 million years.
     hillside they land on, the circle brought over their head was held 29 m
     over their ground, out of reach.
   - **`--view-flyer NAME`** puts the camera under one flyer for a `--shot`.
-- **Open, for Andrew:**
-  - **Should the island's pterosaurs come to kills?** The Pteranodon was a
-    fish-eater and the evidence for pterosaur scavenging is thin, so only
-    the glacier has the cue.
-  - **Should a flushed flock alarm the animals under it?** Not built. Flyers
-    change nothing on the ground.
-  - **Rounds pass through flyers.** There is no shooting one.
+- **Andrew's calls on it, 2026-12-17.** These settle the questions left open
+  when it was built:
+  - **Kills are circled as built.** Only the glacier's ravens come to them.
+    The island's pterosaurs do not, and no more work goes into this. The
+    Pteranodon was a fish-eater, and the evidence for pterosaur scavenging
+    is thin.
+  - **A flushed flock alarms nothing on the ground.** This was not built,
+    and it is not to be built. Flyers change nothing on the ground.
+  - **Rounds pass through flyers, as built.** That is acceptable, and there
+    is no shooting one.
+  - **Moschops and Dimetrodon stay off the roster.**
 
 ### Reference rosters: where to find more animals
 
@@ -2907,6 +2911,15 @@ floor spec with budget to spare.
     second one comes, even if the first is darted.
   - **A bitten specimen still pays, as built.** The only stake in holding
     the site is a clean mount, and that is the weight he wants.
+  - **On ambient life, once it was built**, he answered the four questions
+    left open:
+    - **Kill circling stays as written.** Only the glacier's ravens come to
+      kills, and the island's pterosaurs do not. No extra effort goes into
+      it.
+    - **A flushed flock alarming the animals under it was not written, so
+      it is not to be written.**
+    - **Rounds passing through flyers is acceptable**, as written.
+    - **Moschops and Dimetrodon left out is fine.**
 
   **Weapons and dart upgrades, built 2026-12-14 (branch `guns`):
   `src/progression.rs`, `src/gun_shots.rs`.** The numbers are in "Weapons,

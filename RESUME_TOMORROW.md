@@ -74,13 +74,16 @@ Species.
   specks against the slope. The test's numbers are what verify the
   behaviour there, not the photograph.
 
-**Open for Andrew** (in DESIGN.md too):
-- Should the island's pterosaurs come to kills? For now only the glacier
-  has that cue.
-- Should a flushed flock alarm the animals under it? Not built.
-- Rounds pass through flyers.
-- Moschops and Dimetrodon, from the source roster, were left off as
-  Permian.
+**Andrew answered all four ambient-life questions the same day.** They are
+recorded in DESIGN.md and are not to be reopened:
+- **Kill circling is fine as written.** Only the glacier's ravens circle
+  kills, and no extra effort goes into it.
+- **A flushed flock alarming the animals under it was not written, so do
+  not write it.**
+- **Rounds passing through flyers is acceptable as written.**
+- **Leaving out Moschops and Dimetrodon is fine.**
+
+Nothing about ambient life is waiting on him.
 
 **Still open from before:** `flattest_near` does not avoid compound pads.
 The trophy-room bite (`trophy-3.png`) is for Friday. Ice footing and a
