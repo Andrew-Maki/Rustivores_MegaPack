@@ -1,0 +1,39 @@
+src/audio/score/sheet.rs
+  s_02a6ab611bff8a::t_c677500cd0d620 355-356,359
+  s_02a6ab611bff8a::t_d19b82eacdcb62 461
+  s_02a6ab611bff8a::t_7497e8dcdcdc0e 481-482
+src/creatures/flyers/selftest.rs
+  s_02a6ab611bff8a::t_dc1e085c6f9760 347
+  s_02a6ab611bff8a::t_d3a6160ceb1b34 102-109
+src/recovery.rs
+  s_02a6ab611bff8a::t_76670bd57528b4 255
+  s_02a6ab611bff8a::t_934dadbcb9a771 626-633
+  s_02a6ab611bff8a::t_f87c6bdac80496 342-353,355
+  s_02a6ab611bff8a::t_21cca3bacef35d 185-189
+src/devtools.rs
+  s_02a6ab611bff8a::t_3ae7cb07498b97 2920,2923-2933
+  s_02a6ab611bff8a::t_a1dc4227c17920 3233-3236,3238-3243,3250-3254,3260
+  s_02a6ab611bff8a::t_9698a0556a7ece 4339-4341
+  s_02a6ab611bff8a::t_956546a5a2fc9b 4562-4586
+  s_02a6ab611bff8a::t_2ad4368f171a94 141-146
+  s_02a6ab611bff8a::t_935bcb152d48af 4327-4333
+  s_02a6ab611bff8a::t_bcf738e8c01bea 3219
+RESUME_TOMORROW.md
+  s_02a6ab611bff8a::t_bbebabcba6889f 8-35
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bb935719c8e3277df1c9831b6926947109bc2d7f",
+  "prompts": {},
+  "sessions": {
+    "s_02a6ab611bff8a": {
+      "agent_id": {
+        "tool": "opencode",
+        "id": "ses_d7b931f20ffepHPrxGfBqx5uyO",
+        "model": "anthropic.claude-opus-5-5"
+      },
+      "human_author": "Andrew-Maki <43380302+Andrew-Maki@users.noreply.github.com>"
+    }
+  }
+}
