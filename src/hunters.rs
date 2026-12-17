@@ -24,8 +24,10 @@
 //! * Every write goes through [`Profile::write`]'s `.partial` file and rename.
 //! * A file that will not read is renamed aside (`.ron.unreadable`) and never
 //!   written over.
-//! * Deleting a hunter renames their file aside (`.ron.deleted`) rather than
-//!   removing it: the game forgets them, the disk does not.
+//! * Deleting a hunter removes their file, once the hub has asked ("... for
+//!   good?"). It used to rename it aside (`.ron.deleted`), until Andrew,
+//!   2026-12-17: "delete the file as well". That is the one way a player's
+//!   trophies leave the disk, and only on purpose.
 //! * The old single `userdata/profile.ron` is migrated on the first run that
 //!   finds no index: it becomes the hunter "Hunter" and is renamed
 //!   `profile.ron.migrated`, never deleted.
@@ -736,9 +738,11 @@ impl Hunters {
         Ok(())
     }
 
-    /// Forget a hunter. Their file is renamed aside, not removed. Deleting
-    /// the active one makes the next (or the one before) active; deleting
-    /// the last of them leaves a fresh [`DEFAULT_NAME`] in their place.
+    /// Forget a hunter, and remove their file: Andrew, 2026-12-17, "delete
+    /// the file as well". The hub asks first ("... for good?").
+    /// Deleting the active one makes the next (or the one before) active;
+    /// deleting the last of them leaves a fresh [`DEFAULT_NAME`] in their
+    /// place.
     pub fn delete(&mut self, at: usize, profile: &mut Profile) -> Result<(), String> {
         if !self.can_add() {
             return Err("a --profile run keeps a single hunter".into());
@@ -756,11 +760,12 @@ impl Hunters {
         }
         match self.file_of(&hunter.slug) {
             Some(file) if file.exists() => {
-                let aside = set_aside(&file, "deleted")?;
+                fs::remove_file(&file)
+                    .map_err(|err| format!("could not remove {}: {err}", file.display()))?;
                 info!(
-                    "Hunters: {} deleted; their file is kept as {}",
+                    "Hunters: {} deleted, and their file {}",
                     hunter.name,
-                    aside.display()
+                    file.display()
                 );
             }
             Some(_) => {}
@@ -1099,7 +1104,8 @@ mod tests {
     }
 
     /// Deleting: the active one hands over to another; the last one leaves
-    /// a fresh default; the file is kept aside, never removed.
+    /// a fresh default; the file goes too, with nothing set aside (Andrew,
+    /// 2026-12-17: "delete the file as well").
     #[test]
     fn deleting_the_last_hunter_leaves_a_fresh_one() {
         let root = temp_root("delete");
@@ -1114,13 +1120,9 @@ mod tests {
         assert_eq!(hunters.list.len(), 2);
         assert_eq!(hunters.active, 0);
         assert!(!dir.join("muldoon.ron").exists());
-        assert_eq!(
-            Profile::read(&dir.join("muldoon.ron.deleted"))
-                .expect("read")
-                .expect("kept")
-                .trophies
-                .len(),
-            9
+        assert!(
+            !dir.join("muldoon.ron.deleted").exists(),
+            "the file is removed, not set aside"
         );
         hunters
             .delete(1, &mut profile)
@@ -1131,16 +1133,22 @@ mod tests {
         assert_eq!(profile.name, DEFAULT_NAME);
         assert!(profile.trophies.is_empty());
         assert_eq!(hunters.active_path(), Some(dir.join("hunter.ron")));
-        // Deleted twice under one name: both kept.
+        // Made again under the same name and deleted again: still nothing
+        // left of either.
         hunters.create("Ellie", &mut profile).expect("again");
         let again = hunters.list.iter().position(|it| it.name == "Ellie");
         hunters
             .delete(again.expect("there"), &mut profile)
             .expect("delete again");
-        assert!(dir.join("ellie.ron.deleted").exists());
-        assert!(dir.join("ellie.ron.deleted-2").exists());
+        let mut left: Vec<String> = fs::read_dir(&dir)
+            .expect("the hunters' directory")
+            .filter_map(|entry| entry.ok())
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["hunter.ron"], "only the one hunter left has a file");
         let (read, _) = Hunters::load(Store::Directory(root.clone()), HunterParams::default());
-        assert_eq!(read.list.len(), 1, "set-aside files are not hunters");
+        assert_eq!(read.list.len(), 1);
         fs::remove_dir_all(&root).ok();
 
         // In memory, the same.

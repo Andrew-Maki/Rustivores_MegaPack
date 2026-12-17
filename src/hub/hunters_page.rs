@@ -626,7 +626,13 @@ pub(super) fn page(
                             });
                             text(
                                 it,
-                                &format!("Delete {name} and their {}?", trophies_label(trophies)),
+                                // "For good": the file goes too, since
+                                // 2026-12-17. Short enough that the
+                                // buttons stay on the line.
+                                &format!(
+                                    "Delete {name} and their {} for good?",
+                                    trophies_label(trophies)
+                                ),
                                 font * 0.9,
                                 LIGHT,
                             );
@@ -814,8 +820,9 @@ enum Expect {
     DefaultChoices,
     /// The index on disk lists these, the last one active.
     OnDisk(&'static [&'static str], &'static str),
-    /// A hunter's file is set aside, not removed.
-    SetAside(&'static str),
+    /// A deleted hunter's file is gone from the disk, and nothing is set
+    /// aside in its place.
+    Removed(&'static str),
 }
 
 impl ProfilesShot {
@@ -900,7 +907,7 @@ impl ProfilesShot {
                     &["muldoon", "ellie", "newcomer"],
                     "newcomer",
                 )),
-                Step::Expect(Expect::SetAside("alan-grant")),
+                Step::Expect(Expect::Removed("alan-grant")),
                 Step::Photograph("profiles-after"),
                 Step::Wait(1.0),
                 Step::Exit,
@@ -995,12 +1002,15 @@ impl Seen<'_> {
                     }
                 }
             }
-            Expect::SetAside(slug) => {
+            Expect::Removed(slug) => {
                 let file = self.hunters.file_of(slug).ok_or("no directory")?;
                 let mut aside = file.as_os_str().to_owned();
                 aside.push(".deleted");
-                if file.exists() || !std::path::Path::new(&aside).exists() {
-                    return Err(format!("expected {} set aside as .deleted", file.display()));
+                if file.exists() || std::path::Path::new(&aside).exists() {
+                    return Err(format!(
+                        "expected {} removed, with nothing set aside",
+                        file.display()
+                    ));
                 }
             }
         }
@@ -1100,7 +1110,7 @@ fn describe(expect: &Expect) -> String {
         }
         Expect::DefaultChoices => "the default choices".into(),
         Expect::OnDisk(order, active) => format!("index {order:?}, {active} active"),
-        Expect::SetAside(slug) => format!("{slug} set aside"),
+        Expect::Removed(slug) => format!("{slug}'s file removed"),
     })
 }
 

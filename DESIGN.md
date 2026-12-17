@@ -3000,12 +3000,15 @@ floor spec with budget to spare.
     intact. The old file is renamed `profile.ron.migrated`, never deleted,
     and is never migrated twice. A first launch with nothing creates "Hunter"
     silently.
-  - **Nothing is lost.** Writes go through `.partial` and a rename. A hunter
-    file that will not read is renamed `.ron.unreadable` and never written
-    over (a set-aside name that is taken gets `-2`, `-3`…). **Delete renames
-    the file `.ron.deleted`**: the game forgets the hunter, the disk keeps
-    them. Deleting the active hunter switches to the next one, and deleting
-    the last leaves a fresh "Hunter".
+  - **Nothing is lost by accident.** Writes go through `.partial` and a
+    rename. A hunter file that will not read is renamed `.ron.unreadable`
+    and never written over (a set-aside name that is taken gets `-2`,
+    `-3`…).
+  - **Delete removes the hunter's file** (Andrew, 2026-12-17: "delete the
+    file as well"). It used to be renamed `.ron.deleted` and kept. The hub
+    asks first ("Delete Ellie and their 2 trophies for good?"). Deleting the
+    active hunter switches to the next one, and deleting the last leaves a
+    fresh "Hunter".
   - **Stores** (`hunters::store_for`). `--profile <file>` is one hunter in one
     file, as before (rename works, new and delete do not). `--profiles-dir
     <dir>` is a whole set elsewhere. An automated run keeps its hunters in
