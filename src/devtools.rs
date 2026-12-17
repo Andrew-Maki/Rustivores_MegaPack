@@ -138,6 +138,12 @@ struct PerceptionTest {
     tree: Option<crate::world::foliage::TreeSpot>,
     /// The heading to turn the animal to next frame, facing that tree.
     turn: Option<f32>,
+    /// Where the animal is held for the whole test. Turned to face a tree it
+    /// walked to it, and by the control placement the hunter's stand was on
+    /// top of it, "0.1 m off" and outside its cone (2026-12-17); turned
+    /// toward the hunter it walks at them. The placements only mean what they
+    /// say from where it stood.
+    pinned: Option<Vec3>,
 }
 
 /// One placement, and what the animal ought to make of it.
@@ -2911,10 +2917,20 @@ impl Plugin for DevToolsPlugin {
                 target: None,
                 tree: None,
                 turn: None,
+                pinned: None,
             })
             // After perception, so the senses judged are this frame's rather
-            // than the ones from before the hunter was placed.
-            .add_systems(Update, perception_test.after(crate::perception::Sensing));
+            // than the ones from before the hunter was placed; and after the
+            // animals decide, so the turn and the pin written here are the
+            // last word before the next frame's senses. Unordered against
+            // them, the animal's own steering overwrote the turn on some
+            // runs, and saw nothing dead ahead at 30 m (2026-12-17).
+            .add_systems(
+                Update,
+                perception_test
+                    .after(crate::perception::Sensing)
+                    .after(crate::creatures::Deciding),
+            );
         }
         if has("--benchmark") {
             app.insert_resource(Benchmark {
@@ -3200,7 +3216,7 @@ fn perception_test(
     // The animals to read, and — for the tree placements, which turn the
     // animal to face the tree — the same animals to write. A `ParamSet`, as
     // the two may not be borrowed at once.
-    mut queries: ParamSet<(PerceivingAnimals, Query<&mut Creature>)>,
+    mut queries: ParamSet<(PerceivingAnimals, Query<(&mut Creature, &mut Transform)>)>,
     // `Without<Creature>` is load-bearing: both queries touch `Transform`, and
     // Bevy rejects a system holding one mutably and one immutably unless it
     // can prove they cannot overlap. It panics at startup rather than at the
@@ -3214,23 +3230,34 @@ fn perception_test(
         return;
     }
 
-    // Last frame's turn, for a tree placement: face the tree.
-    if let (Some(target), Some(heading)) = (state.target, state.turn)
-        && let Ok(mut creature) = queries.p1().get_mut(target)
+    // Last frame's turn, for a tree placement: face the tree. And the animal
+    // held where it stood.
+    if let Some(target) = state.target
+        && let Ok((mut creature, mut transform)) = queries.p1().get_mut(target)
     {
-        creature.heading = heading;
+        if let Some(heading) = state.turn {
+            creature.heading = heading;
+        }
+        if let Some(at) = state.pinned {
+            transform.translation = at;
+        }
     }
     let creatures = queries.p0();
 
     let target = match state.target {
         Some(target) => target,
         None => {
-            let Some(first) = creatures.iter().next().map(|(entity, ..)| entity) else {
+            let Some((first, at)) = creatures
+                .iter()
+                .next()
+                .map(|(entity, transform, ..)| (entity, transform.translation))
+            else {
                 warn!("--perception-test: no creatures on this island");
                 exit.write(AppExit::error());
                 return;
             };
             state.target = Some(first);
+            state.pinned = Some(at);
             state.started = now;
             first
         }
@@ -4297,18 +4324,21 @@ fn lake_test(
     };
 
     if state.phase == 0 {
-        let Some(lake) = field.lake().copied() else {
+        // The badlands have no lake, and their oases' ponds are lakes by
+        // every rule: the first one stands in.
+        let Some(centre) = field
+            .lake()
+            .map(|it| it.center)
+            .or_else(|| field.oases().first().map(|it| it.center))
+        else {
             warn!("--lake-test: FAIL — this island has a volcano and no lake; try --seed 2");
             exit.write(AppExit::error());
             state.phase = 3;
             return;
         };
-        let Some((hold, spot)) = lake_test_site(
-            &field,
-            |_| lake.center,
-            true,
-            player_params.stand_eye_height,
-        ) else {
+        let Some((hold, spot)) =
+            lake_test_site(&field, |_| centre, true, player_params.stand_eye_height)
+        else {
             warn!("--lake-test: FAIL — no shore round the lake with room to stand");
             exit.write(AppExit::error());
             state.phase = 3;
@@ -4529,8 +4559,31 @@ fn shoot_test(
     };
 
     if state.phase == 0 {
-        let ground = field.height_at(hunter.translation.x, hunter.translation.z);
-        let anchor = Vec3::new(hunter.translation.x, ground, hunter.translation.z);
+        // On the badlands the landing spot can be beside a mesa's wall or
+        // on a bench over a drop, and the darts at 40 m went into the
+        // ground at 13 (2026-12-17): there the stand is level ground under
+        // every placement the test makes. The tropical island's stand is
+        // the one every earlier run was judged from, and stays.
+        let landed = hunter.translation.xz();
+        let landed = if field.oases().is_empty() {
+            landed
+        } else {
+            let (stand, rise) = crate::recovery::level_stand(
+                &field,
+                landed,
+                &[
+                    Vec2::new(40.0, 0.0),
+                    Vec2::new(40.0, 15.0),
+                    Vec2::new(40.0, -15.0),
+                    Vec2::new(25.0, -30.0),
+                    Vec2::new(0.0, 150.0),
+                ],
+            );
+            info!("--shoot-test: standing on level ground, within {rise:.1} m of every placement");
+            stand
+        };
+        let ground = field.height_at(landed.x, landed.y);
+        let anchor = Vec3::new(landed.x, ground, landed.y);
         hunter.translation = anchor + Vec3::Y * 1.75;
         state.anchor = anchor;
 

@@ -99,6 +99,14 @@ type Hunter<'w, 's> = Single<
     (Without<Flyer>, Without<Creature>),
 >;
 
+/// The animal phase 5 kills, kept apart from the hunter and the flyers.
+type Animals<'w, 's> = Query<
+    'w,
+    's,
+    (Entity, &'static mut Transform),
+    (With<Creature>, Without<Player>, Without<Flyer>),
+>;
+
 /// Put the camera under a flyer, a little ahead of it and to one side,
 /// looking up at it against the sky as the hunter sees one: the shape of
 /// its wings, and both wingtips in the picture. From above, a dark wing was
@@ -336,7 +344,7 @@ fn flyer_test(
     mut flocks: ResMut<Flocks>,
     mut state: ResMut<FlyerTest>,
     mut flyers: Flyers,
-    mut animals: Query<(Entity, &mut Transform), (With<Creature>, Without<Player>, Without<Flyer>)>,
+    mut animals: Animals,
     hunter: Hunter,
     signals: Res<crate::perception::HunterSignals>,
     mut shots: MessageWriter<crate::weapons::Gunshot>,

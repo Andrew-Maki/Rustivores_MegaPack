@@ -5,6 +5,34 @@ Working notes for picking this up cold. Design rationale lives in
 
 ## 2026-12-17 — pick up here
 
+**Testing is set aside for the time being** (Andrew, the evening of 12-17:
+"let's skip the testing. We will revert to user acceptance"). He tests by
+playing. The run brought forward from Friday got this far:
+- **`cargo test`:** 304 passed, 1 ignored (the mix measurement).
+- **`cargo fmt --check`:** clean.
+- **`cargo clippy --all-targets`:** 11 warnings fixed (the score's
+  `is_multiple_of`, the flyer and recovery tests' complex types, an
+  `#[expect]` and a collapsed `if`). Clean now.
+- **Self-test sweep, tropical:** all 26 flags exit 0.
+  - `--perception-test` failed about one run in three. The animal walked to
+    the tree it was turned to, and the control stand landed on top of it.
+    The test now holds the animal in place and runs after `Deciding`: 6 of
+    6 runs pass.
+- **On the badlands:**
+  - **Passing:** `--shot`, `--perception-test`, `--predation-test`,
+    `--climb-test`, `--session-test`, `--recovery-test`, `--scatter-test`,
+    `--compound-test`, `--flyer-test`, and `--lake-test`, which now uses an
+    oasis's pond when there is no lake.
+  - **Still failing, left for later:**
+    - **`--behaviour-test`:** its first animal, made a predator, stands by a
+      herd at an oasis and charges it with the hunter nowhere near. That is
+      the test's isolation, not the rule.
+    - **`--shoot-test`:** the double rifle's rounds go "into the ground 4 m
+      out" in phase 2. On the badlands the test now stands on level ground,
+      which fixed phase 1. The miss comes just as phase 1's kill
+      photograph is taken; `photos.rs` was being looked at.
+- Not run: `--benchmark`, and the glacier sweep.
+
 **Friday 2026-12-18 is the full test run** (the 12-16 agreement below):
 the full `cargo test`, `cargo clippy --all-targets` and the whole
 self-test sweep, now including `--flyer-test`. Until then, only what is new

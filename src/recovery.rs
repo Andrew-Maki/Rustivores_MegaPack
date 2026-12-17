@@ -182,6 +182,11 @@ fn send_for_specimens(
 /// specimen is ruined — a bite out of it, there on the island and kept into
 /// the trophy room. It is not lost: the ship still comes, and it still pays
 /// (Andrew, 2026-12-16).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "guarding a specimen reads the clock, the rules and the session, \
+              finds what is feeding on it, and builds the bite's meshes"
+)]
 fn guard_the_specimens(
     mut commands: Commands,
     time: Res<Time>,
@@ -247,10 +252,7 @@ fn lift_the_specimens(
     mut session: ResMut<Session>,
     mut specimens: Query<(Entity, &mut Specimen, &mut Transform, &Species), Without<SpecimenShip>>,
     mut ships: Query<&mut Transform, (With<SpecimenShip>, Without<Specimen>)>,
-    mut beams: Query<
-        (&mut Transform, &mut Visibility),
-        (With<SpecimenBeam>, Without<SpecimenShip>, Without<Specimen>),
-    >,
+    mut beams: Beams,
     mut predators: Query<&mut Behaviour>,
 ) {
     if session.over() {
@@ -337,12 +339,20 @@ fn lift_the_specimens(
     }
 }
 
+/// Each specimen's beam, kept apart from the ships and the specimens.
+type Beams<'w, 's> = Query<
+    'w,
+    's,
+    (&'static mut Transform, &'static mut Visibility),
+    (With<SpecimenBeam>, Without<SpecimenShip>, Without<Specimen>),
+>;
+
+/// The ships that are done and leaving.
+type LeavingShips<'w, 's> =
+    Query<'w, 's, (Entity, &'static mut Transform), (With<SpecimenShip>, With<Departing>)>;
+
 /// A ship that is done climbs away, and is gone.
-fn fly_home(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut ships: Query<(Entity, &mut Transform), (With<SpecimenShip>, With<Departing>)>,
-) {
+fn fly_home(mut commands: Commands, time: Res<Time>, mut ships: LeavingShips) {
     for (entity, mut transform) in &mut ships {
         transform.translation.y += DEPARTING_SPEED * time.delta_secs();
         if transform.translation.y > SHIP_START + 200.0 {
@@ -613,12 +623,14 @@ fn recovery_test(
                 .get(specimen)
                 .ok()
                 .and_then(|(.., specimen, _)| specimen.copied());
-            if elapsed > 1.0 && waiting.is_none() && session.recovered == 0 {
-                if animals.get(specimen).is_ok() {
-                    fail(&mut state, "the capture never became a specimen".into());
-                    state.phase = 9;
-                    return;
-                }
+            if elapsed > 1.0
+                && waiting.is_none()
+                && session.recovered == 0
+                && animals.get(specimen).is_ok()
+            {
+                fail(&mut state, "the capture never became a specimen".into());
+                state.phase = 9;
+                return;
             }
             if let Some(waiting) = waiting
                 && let Some(t) = waiting.lift

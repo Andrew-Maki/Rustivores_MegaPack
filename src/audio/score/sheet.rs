@@ -352,11 +352,11 @@ fn riff(notes: &mut Vec<Note>) {
             riff_bar(
                 notes,
                 bar,
-                if k % 2 == 0 { RIFF_A } else { RIFF_B },
-                k % 2 == 0,
+                if k.is_multiple_of(2) { RIFF_A } else { RIFF_B },
+                k.is_multiple_of(2),
             );
         }
-        if k % 4 == 0 {
+        if k.is_multiple_of(4) {
             notes.push(hit(
                 Sound::Crash,
                 at(bar, 0),
@@ -458,7 +458,7 @@ fn chorus(notes: &mut Vec<Note>) {
             1.0,
         );
         drum(notes, bar, Sound::ClosedHat, "5.4.5.4.5.4.5.4.", 1.0);
-        if k % 4 == 0 {
+        if k.is_multiple_of(4) {
             notes.push(hit(Sound::Crash, at(bar, 0), 0.9));
         }
     }
@@ -478,8 +478,8 @@ fn reprise(notes: &mut Vec<Note>) {
             riff_bar(
                 notes,
                 bar,
-                if k % 2 == 0 { RIFF_A } else { RIFF_B },
-                k % 2 == 0,
+                if k.is_multiple_of(2) { RIFF_A } else { RIFF_B },
+                k.is_multiple_of(2),
             );
             if k == 0 {
                 notes.push(hit(Sound::Crash, at(bar, 0), 1.0));
